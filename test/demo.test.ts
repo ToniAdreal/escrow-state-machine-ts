@@ -1682,6 +1682,11 @@ test("demo shows Retry-After parsing: both hint forms normalize to milliseconds 
     { value: "Fri, 06 Mar 2026 08:16:59 GMT", parsed: 0 },
     { value: "-5", parsed: undefined },
     { value: "banana", parsed: undefined },
+    // Over-ceiling hints clamp to the Node timer ceiling (2^31 - 1
+    // ms), on both branches — the huge delay-seconds value and the
+    // 30-day-out HTTP-date both wait the ceiling (backlog #1476).
+    { value: "999999999999999999999", parsed: 2147483647 },
+    { value: "Sun, 05 Apr 2026 08:17:00 GMT", parsed: 2147483647 },
     { value: null, parsed: undefined },
   ];
   assert.deepEqual(retryAfterParsed, EXPECTED);
@@ -1716,6 +1721,11 @@ test("demo shows Retry-After parsing: both hint forms normalize to milliseconds 
       "  sender rule: on a 429 the parsed hint, clamped by maxRetryDelayMs, sets the wait before the next attempt; undefined — absent or unparsable — falls back to exponential backoff",
     ),
   );
+  assert.ok(
+    text.includes(
+      "  sender rule: a hint past the Node timer ceiling (2^31 - 1 ms, ~24.8 days) waits the ceiling instead of misfiring after ~1ms — an over-large hint never becomes an immediate retry",
+    ),
+  );
   const dedupeAt = text.indexOf("Receiver dedupe (SettlementEventDedupe");
   const retryAt = text.indexOf("Retry-After parsing (parseRetryAfter");
   const disputeAt = text.indexOf("Dispute branch (DISPUTE");
@@ -1731,10 +1741,10 @@ test("demo Retry-After segment is deterministic: two runs print byte-identical p
   const a = await runDemo();
   const b = await runDemo();
   const segA = segment(a.lines);
-  // Header + fixed-now line + 7 corpus lines + the sender-rule line;
-  // every value is derived from the fixed corpus and the injected
-  // fixed now alone, so no normalization is needed.
-  assert.equal(segA.length, 10);
+  // Header + fixed-now line + 9 corpus lines + two sender-rule
+  // lines; every value is derived from the fixed corpus and the
+  // injected fixed now alone, so no normalization is needed.
+  assert.equal(segA.length, 13);
   assert.deepEqual(segA, segment(b.lines));
   assert.deepEqual(a.retryAfterParsed, b.retryAfterParsed);
 });

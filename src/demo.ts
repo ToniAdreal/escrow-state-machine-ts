@@ -3545,7 +3545,9 @@ export interface DemoResult {
    * corpus order, parsed against {@link DEMO_RETRY_AFTER_NOW_MS}:
    * delay-seconds and HTTP-date hints normalized to milliseconds,
    * a past date at 0, and the signed / garbage / null values at
-   * `undefined` (the fallback-to-backoff cue).
+   * `undefined` (the fallback-to-backoff cue); the two over-ceiling
+   * hints — a huge delay-seconds value and a 30-day-out HTTP-date —
+   * both clamp to the Node timer ceiling, 2^31 - 1 ms (2147483647).
    */
   retryAfterParsed: Array<{
     value: string | null;
@@ -7135,7 +7137,7 @@ export async function runDemo(): Promise<DemoResult> {
   // `deliverSettlementWebhook` reads its `Retry-After` header through
   // `parseRetryAfter` before the next attempt — but the demo never
   // runs a live delivery, so the two hint forms were never shown.
-  // A fixed 7-value corpus is parsed against one injected fixed now
+  // A fixed 9-value corpus is parsed against one injected fixed now
   // (DEMO_RETRY_AFTER_NOW_MS — the webhook's `at`, second-aligned so
   // the HTTP-date strings below land exactly). Hand-pinned
   // expectations, written from the documented semantics
@@ -7143,13 +7145,19 @@ export async function runDemo(): Promise<DemoResult> {
   // max(0, date - now); signed numbers, garbage, and absent values
   // -> undefined), never derived by calling parseRetryAfter itself
   // (the demo tests cross-check the printed results against the
-  // bench fixture's independently pinned corpus as well):
+  // bench fixture's independently pinned corpus as well). The last
+  // two cases pin the Node timer ceiling (backlog #1476):
+  // `parseRetryAfter` clamps both branches to 2^31 - 1 ms, so an
+  // over-ceiling delay-seconds hint and a far-future HTTP-date both
+  // wait the ceiling instead of misfiring after ~1ms:
   //   "2"                                    -> 2000
   //   " 30 " (whitespace is trimmed)         -> 30000
   //   "Fri, 06 Mar 2026 08:17:05 GMT" (+5 s) -> 5000
   //   "Fri, 06 Mar 2026 08:16:59 GMT" (-1 s) -> 0
   //   "-5" (signed)                          -> undefined
   //   "banana"                               -> undefined
+  //   "999999999999999999999" (over ceiling)  -> 2147483647
+  //   "Sun, 05 Apr 2026 08:17:00 GMT" (+30 d)-> 2147483647
   //   null                                   -> undefined
   const RETRY_AFTER_CASES: ReadonlyArray<string | null> = [
     "2",
@@ -7158,6 +7166,8 @@ export async function runDemo(): Promise<DemoResult> {
     new Date(DEMO_RETRY_AFTER_NOW_MS - 1000).toUTCString(),
     "-5",
     "banana",
+    "999999999999999999999",
+    new Date(DEMO_RETRY_AFTER_NOW_MS + 30 * 24 * 60 * 60 * 1000).toUTCString(),
     null,
   ];
   const retryAfterParsed = RETRY_AFTER_CASES.map((value) => ({
@@ -7177,6 +7187,7 @@ export async function runDemo(): Promise<DemoResult> {
   }
   lines.push(
     "  sender rule: on a 429 the parsed hint, clamped by maxRetryDelayMs, sets the wait before the next attempt; undefined — absent or unparsable — falls back to exponential backoff",
+    "  sender rule: a hint past the Node timer ceiling (2^31 - 1 ms, ~24.8 days) waits the ceiling instead of misfiring after ~1ms — an over-large hint never becomes an immediate retry",
   );
 
   // --- Dispute branch: DISPUTED -> quorum arbitration -> REFUNDED ---

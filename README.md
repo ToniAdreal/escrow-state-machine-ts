@@ -100,11 +100,15 @@ as duplicates and the unseen id as new — the signed restore does not reopen th
 `Retry-After` hints with `parseRetryAfter` on the same fixed
 clock: a fixed corpus (delay-seconds, a whitespace-padded value,
 future and past HTTP-dates, a signed value, a garbage string,
+an over-ceiling delay-seconds value, a 30-day-out HTTP-date,
 and null) is printed value by value — both hint forms normalize
 to milliseconds, a past date yields 0, and unparsable or absent
 values yield `undefined`, the sender's cue to fall back to
 exponential backoff (on a 429 the parsed hint, clamped by
-`maxRetryDelayMs`, sets the wait before the next attempt).
+`maxRetryDelayMs`, sets the wait before the next attempt); the two
+over-ceiling hints both clamp to the Node timer ceiling
+(2^31 - 1 ms), so a server-prescribed long backoff waits the
+ceiling instead of misfiring after ~1ms.
 A second escrow then walks
 the dispute branch: `VERIFY_FAIL` into `DISPUTED`, a 2-of-3 arbitrator
 quorum collected vote by vote — `remainingApprovals()` is read before
