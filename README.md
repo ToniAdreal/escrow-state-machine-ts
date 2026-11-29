@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3096 tests, all local
+npm test   # 3103 tests, all local
 ```
 
 ## Quickstart
@@ -1397,7 +1397,13 @@ A hand-built report is validated before it is signed: `buildSettlementWebhook` (
 `checkAndRecord(eventId)` returns `false` on first sighting and `true`
 for a repeat within the TTL ("true = is a replay"); at exactly `ttlMs`
 the record has expired and the id counts as unseen again, and a
-duplicate hit never extends the window. At capacity, expired entries
+duplicate hit never extends the window.
+A first sighting is stamped at the latest time the store has observed,
+never earlier: if the clock jumps backwards (NTP correction, a VM
+restore), an id recorded during the rewind keeps its nominal TTL
+instead of expiring early, and a restart restores the same floor from
+the snapshot — the rewind shortens no window and retains no entry past
+its TTL. At capacity, expired entries
 are reclaimed before the least recently seen entry is evicted.
 Illegal configuration (`ttlMs` not a positive finite number,
 `maxEntries` not a positive integer) throws at construction, and an
@@ -2370,7 +2376,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3096 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3103 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

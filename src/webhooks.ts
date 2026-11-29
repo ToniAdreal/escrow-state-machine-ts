@@ -1738,6 +1738,23 @@ export class SettlementEventDedupe {
   private readonly clock: () => number;
   /** eventId -> first-seen-at (ms). Insertion order = LRU order. */
   private readonly seenAt = new Map<string, number>();
+  /**
+   * Monotonic clock floor (backlog #1464): the latest time this
+   * store has ever observed from its injected clock, or
+   * `Number.NEGATIVE_INFINITY` before any clock read. A first
+   * sighting is never recorded earlier than this floor — when the
+   * clock jumps backwards (NTP correction, a VM restore), an id
+   * recorded during the rewind is stamped at the floor instead of
+   * the rewound reading, so the rewind cannot silently shorten
+   * its nominal TTL. The floor only ever moves forward; it is
+   * advanced by every injected-clock read (`resolveNow` without
+   * an explicit `now`), seeded from a restored snapshot's entries
+   * (`restore`), and deliberately *not* reset by `clear()` — a
+   * cleared store has still observed the later time. An explicit
+   * `now` passed to `has()` is a one-off probe and never moves
+   * the floor, so probing stays read-only.
+   */
+  private highestSeenAt = Number.NEGATIVE_INFINITY;
   private hits = 0;
   private misses = 0;
   private evictions = 0;
@@ -1793,7 +1810,12 @@ export class SettlementEventDedupe {
    * never silently reopen the deduplication window — `NaN` would
    * make `t - prev < ttlMs` false for every recorded id, and an
    * `Infinity` reading would make every id look live forever.
-   * `prune(t)` only ever receives a value resolved here.
+   * `prune(t)` only ever receives a value resolved here. Every
+   * injected-clock read also advances the monotonic floor
+   * (`highestSeenAt`, backlog #1464): the store never forgets the
+   * latest time it has observed, so a later clock rewind cannot
+   * backdate a new record. An explicit `now` is a one-off probe
+   * value and never moves the floor.
    */
   private resolveNow(now?: number): number {
     if (now !== undefined) {
@@ -1810,6 +1832,7 @@ export class SettlementEventDedupe {
         `SettlementEventDedupe: clock must return a finite number of milliseconds since the epoch, got ${String(t)}`,
       );
     }
+    if (t > this.highestSeenAt) this.highestSeenAt = t;
     return t;
   }
 
@@ -1832,6 +1855,17 @@ export class SettlementEventDedupe {
    * dedupe key must stay bounded, and a caller that needs a longer
    * reference should store it out-of-band and deduplicate on a short
    * id instead.
+   *
+   * A first sighting is recorded at the monotonic floor
+   * (`highestSeenAt`, backlog #1464), never earlier than the latest
+   * time this store has observed: when the injected clock jumps
+   * backwards (NTP correction, a VM restore), an id recorded during
+   * the rewind is stamped at the floor instead of the rewound
+   * reading, so the rewind cannot silently shorten its nominal TTL
+   * — the entry still expires exactly `ttlMs` after the floor, not
+   * after the rewound reading. The duplicate direction needs no
+   * clamp: a negative `t - prev` still counts as a duplicate, so a
+   * rewound clock can never re-admit an id it has already seen.
    */
   checkAndRecord(eventId: string): boolean {
     if (typeof eventId !== "string" || eventId.length === 0) {
@@ -1861,7 +1895,12 @@ export class SettlementEventDedupe {
       this.seenAt.delete(eventId);
     }
     this.prune(t);
-    this.seenAt.set(eventId, t);
+    // Clamp the recorded timestamp to the monotonic floor (#1464):
+    // `resolveNow` already advanced the floor to `t` when `t` is
+    // the latest time seen, so this is a no-op on a healthy clock
+    // and only bites after a rewind, where it stamps the record at
+    // the latest observed time instead of the rewound reading.
+    this.seenAt.set(eventId, Math.max(t, this.highestSeenAt));
     this.misses++;
     return false;
   }
@@ -1926,7 +1965,13 @@ export class SettlementEventDedupe {
     return n;
   }
 
-  /** Drop all tracked ids and reset the observability counters. */
+  /**
+   * Drop all tracked ids and reset the observability counters. The
+   * monotonic clock floor (`highestSeenAt`, backlog #1464) is
+   * deliberately kept: the process has still observed the later
+   * time, so a cleared store still refuses to backdate a new record
+   * before it — clearing forgets ids, not the clock's history.
+   */
   clear(): void {
     this.seenAt.clear();
     this.hits = 0;
@@ -2119,6 +2164,15 @@ export class SettlementEventDedupe {
       kept = kept.filter((_, i) => !drop.has(i));
     }
     for (const [eventId, at] of kept) dedupe.seenAt.set(eventId, at);
+    // Seed the monotonic clock floor from the restored entries
+    // (#1464): a restart onto a rewound clock must not backdate
+    // new records before the latest time already recorded in the
+    // snapshot — the floor is the max of the restore-time clock
+    // reading (already applied by `resolveNow` above) and every
+    // kept entry's timestamp.
+    for (const [, at] of kept) {
+      if (at > dedupe.highestSeenAt) dedupe.highestSeenAt = at;
+    }
     return dedupe;
   }
 
