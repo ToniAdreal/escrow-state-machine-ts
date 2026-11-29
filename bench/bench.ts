@@ -1855,6 +1855,27 @@
  *      agreement with the dollar `settleArbitrationSplit` at exactly
  *      x100, and the over-gross refusal are pinned once, outside the
  *      timed loop.
+ * 103. strict settlement webhook verification —
+ *      `verifySettlementWebhookStrict` with `{ secrets: [secret], now }`
+ *      over the fixed webhook fixture (signed at the fixed `WEBHOOK_NOW`
+ *      with the fixed `WEBHOOK_EVENT_ID`, so the payload carries a usable
+ *      dedupe key): the three strict defaults — 5-minute `maxAgeMs`,
+ *      60-second `maxFutureSkewMs`, `requireEventId: true` — are resolved
+ *      on every call from the options object (only `secrets` and `now`
+ *      are passed), and the measured op pins `true` on every iteration.
+ *      This is the recommended receiver path's steady-state cost: the
+ *      signature is checked first, then the age gate, the future-skew
+ *      gate, and the event-id gate — a cost the plain and single-gate
+ *      verify rows never exercise together. Outside the timed loop, the
+ *      same signed body 1 ms past the 5-minute window is pinned to
+ *      `false` while the signature itself still verifies under the
+ *      legacy verifier (only the strict age gate rejects it), the exact
+ *      5-minute boundary still verifies (inclusive), and the keyless
+ *      twin from the requireEventId fixture is pinned to `false`
+ *      (fail-closed: a verified signature with no dedupe key is
+ *      refused). No network, no randomness, and no wall clock: the
+ *      signed fixtures are built once from pinned secret / timestamp /
+ *      eventId.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -1945,6 +1966,7 @@ import {
   staleEscrows,
   stateAtFromHistory,
   stateDiagram,
+  STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS,
   stuckEscrows,
   transitionTable,
   transitionTableJson,
@@ -1954,6 +1976,7 @@ import {
   unreconciledSettlements,
   verifyHistoryChain,
   verifySettlementWebhook,
+  verifySettlementWebhookStrict,
   type EscrowEvent,
   type EscrowHistoryEntry,
   type EscrowSignedSnapshotEnvelope,
@@ -2011,6 +2034,18 @@ const WEBHOOK_MAX_FUTURE_SKEW_ILLEGAL_ERROR =
 const WEBHOOK_REQUIRE_EVENT_ID_OPTS = {
   secrets: [WEBHOOK_SECRET],
   requireEventId: true,
+};
+// Strict webhook verification fixture clock: the main webhook above
+// was built at WEBHOOK_NOW, so its payload `at` is BASE + 60s; the
+// timed options inject now = at + 60s, fresh under the strict
+// defaults (5-minute maxAgeMs, 60-second maxFutureSkewMs,
+// requireEventId true). Only `secrets` and `now` are passed — the
+// three gates resolve to their library defaults on every call, which
+// is the cost the strict row measures.
+const WEBHOOK_STRICT_NOW_MS = BASE_MS + 60_000 + 60_000;
+const WEBHOOK_STRICT_OPTS = {
+  secrets: [WEBHOOK_SECRET],
+  now: WEBHOOK_STRICT_NOW_MS,
 };
 const DELIVERY_ABORTED_ERROR = "webhook delivery aborted";
 const DELIVERY_BAD_SIGNAL_ERROR =
@@ -2777,6 +2812,66 @@ if (
 ) {
   throw new Error(
     "benchmark fixture failed: webhook keyless without requireEventId must verify",
+  );
+}
+// Strict settlement webhook verification fixture checks, outside the
+// timed loop: the main webhook above was built at WEBHOOK_NOW, so its
+// payload `at` is BASE + 60s; the timed options inject now = at + 60s
+// under the strict defaults (5-minute maxAgeMs, 60-second
+// maxFutureSkewMs, requireEventId true), so it must verify. The same
+// signed body 1 ms past the 5-minute window must return false while
+// the signature itself still verifies under the legacy verifier (only
+// the strict age gate rejects it), the exact 5-minute boundary must
+// still verify (inclusive), and the keyless twin from the
+// requireEventId fixture must return false (fail-closed: a verified
+// signature with no dedupe key is refused). The strict window is read
+// off the library default (`STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS`),
+// not re-pinned here, so the fixture tracks the documented default.
+if (
+  verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    WEBHOOK_STRICT_OPTS,
+  ) !== true
+) {
+  throw new Error("benchmark fixture failed: webhook strict verify");
+}
+if (
+  verifySettlementWebhookStrict(webhookBody, webhook.signature, {
+    secrets: [WEBHOOK_SECRET],
+    now: BASE_MS + 60_000 + STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS + 1,
+  })
+) {
+  throw new Error(
+    "benchmark fixture failed: webhook strict over-age must be false",
+  );
+}
+if (
+  !verifySettlementWebhook(webhookBody, webhook.signature, WEBHOOK_SECRET)
+) {
+  throw new Error(
+    "benchmark fixture failed: webhook strict stale signature-only control must verify",
+  );
+}
+if (
+  verifySettlementWebhookStrict(webhookBody, webhook.signature, {
+    secrets: [WEBHOOK_SECRET],
+    now: BASE_MS + 60_000 + STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS,
+  }) !== true
+) {
+  throw new Error(
+    "benchmark fixture failed: webhook strict age boundary must verify",
+  );
+}
+if (
+  verifySettlementWebhookStrict(
+    webhookKeylessBody,
+    webhookKeylessSignature,
+    WEBHOOK_STRICT_OPTS,
+  )
+) {
+  throw new Error(
+    "benchmark fixture failed: webhook strict keyless must be false",
   );
 }
 const ndjsonEscrow = runNdjsonLifecycle();
@@ -12908,6 +13003,22 @@ function benchVerifySettlementWebhookRequireEventId(): number {
   }, ITERATIONS);
 }
 
+function benchVerifySettlementWebhookStrict(): number {
+  return measure(() => {
+    if (
+      verifySettlementWebhookStrict(
+        webhookBody,
+        webhook.signature,
+        WEBHOOK_STRICT_OPTS,
+      ) !== true
+    ) {
+      throw new Error(
+        "benchmark self-check failed: verifySettlementWebhookStrict",
+      );
+    }
+  }, ITERATIONS);
+}
+
 function benchParseRetryAfter(): number {
   return measure(() => {
     checkRetryAfterCorpus();
@@ -17789,6 +17900,7 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "verifySettlementWebhook (maxAgeMs freshness window)", ops: benchVerifySettlementWebhookMaxAge() },
   { path: "verifySettlementWebhook (maxFutureSkewMs future-skew window)", ops: benchVerifySettlementWebhookMaxFutureSkew() },
   { path: "verifySettlementWebhook (requireEventId gate)", ops: benchVerifySettlementWebhookRequireEventId() },
+  { path: "verifySettlementWebhookStrict (recommended receiver path, 3 gates on)", ops: benchVerifySettlementWebhookStrict() },
   { path: "verifySettlementWebhook x SettlementEventDedupe receiver flow", ops: benchVerifySettlementWebhookDedupe() },
   { path: "parseRetryAfter (11-value corpus)", ops: benchParseRetryAfter() },
   { path: "historyToNdjson (8 entries)", ops: benchHistoryToNdjson() },
