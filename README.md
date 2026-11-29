@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3116 tests, all local
+npm test   # 3118 tests, all local
 ```
 
 ## Quickstart
@@ -72,7 +72,12 @@ and verifies it the way a receiver would. It then re-verifies that
 webhook under `requireEventId: true` — the keyed payload passes,
 while a twin with `eventId` stripped and re-signed is refused even
 though its signature is valid, and still verifies with the option
-off (the legacy signature-only behavior). The receiver side then
+off (the legacy signature-only behavior). It then runs that same
+webhook through `verifySettlementWebhookStrict` — the recommended
+receiver path with all three gates on by default — which passes
+fresh (1 minute after `at`), refuses the identical signed body 10
+minutes later, and refuses the keyless twin at the fresh instant.
+The receiver side then
 runs that webhook's `eventId` through `SettlementEventDedupe` on a
 fixed clock (1-hour TTL, starting at the webhook's `at`): the first
 delivery is new and booked, an immediate redelivery is a duplicate
@@ -2390,7 +2395,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3116 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3118 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

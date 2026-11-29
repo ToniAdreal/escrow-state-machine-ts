@@ -453,11 +453,14 @@ import {
   DEMO_WEBHOOK_ROTATION_NEW_SECRET,
   DEMO_WEBHOOK_ROTATION_UNRELATED_SECRET,
   DEMO_WEBHOOK_SECRET,
+  DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
+  DEMO_WEBHOOK_STRICT_STALE_NOW_MS,
 } from "../src/demo.js";
 import {
   Escrow,
   GENESIS_PREV_HASH,
   MAX_OUTBOX_ERROR_LENGTH,
+  STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS,
   SettlementEventDedupe,
   allowedEvents,
   approvalStatement,
@@ -494,6 +497,7 @@ import {
   transitionTableJson,
   verifyHistoryChain,
   verifySettlementWebhook,
+  verifySettlementWebhookStrict,
 } from "../src/index.js";
 import { readmeDiagramInSync } from "../src/diagram.js";
 
@@ -1235,6 +1239,145 @@ test("demo shows webhook requireEventId gate: keyed passes, keyless refused unde
   const gateAt = text.indexOf("Webhook eventId gate (verifySettlementWebhook");
   const dedupeAt = text.indexOf("Receiver dedupe (SettlementEventDedupe");
   assert.ok(rotationAt < gateAt && gateAt < dedupeAt);
+});
+
+test("demo shows strict webhook verification: fresh passes, 10-minute-old and keyless refused", async () => {
+  const {
+    webhook,
+    webhookStrictFresh,
+    webhookStrictStale,
+    webhookStrictKeyless,
+    lines,
+  } = await runDemo();
+
+  // The three verdicts: the fresh main webhook passes under the
+  // strict defaults, the identical signed body 10 minutes after
+  // `at` is refused, and the keyless twin is refused at the fresh
+  // instant.
+  assert.equal(webhookStrictFresh, true);
+  assert.equal(webhookStrictStale, false);
+  assert.equal(webhookStrictKeyless, false);
+
+  // The injected instants sit on either side of the strict default
+  // window: 1 minute after `at` is inside the 5-minute maxAgeMs,
+  // 10 minutes after `at` is past it.
+  assert.equal(DEMO_WEBHOOK_STRICT_FRESH_NOW_MS, Date.parse(DEMO_WEBHOOK_AT) + 60_000);
+  assert.equal(DEMO_WEBHOOK_STRICT_STALE_NOW_MS, Date.parse(DEMO_WEBHOOK_AT) + 600_000);
+  assert.ok(
+    DEMO_WEBHOOK_STRICT_FRESH_NOW_MS - Date.parse(DEMO_WEBHOOK_AT) <
+      STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS,
+  );
+  assert.ok(
+    DEMO_WEBHOOK_STRICT_STALE_NOW_MS - Date.parse(DEMO_WEBHOOK_AT) >
+      STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS,
+  );
+
+  // Independent re-verification under the strict defaults, without
+  // trusting the demo's locals: same signed body fresh passes, 10
+  // minutes old is refused, and the keyless twin is refused at the
+  // fresh instant. The stale refusal is the age gate, not the
+  // signature: the same body still verifies signature-only at the
+  // stale instant.
+  const body = JSON.stringify(webhook.payload);
+  const strictOpts = (now: number) => ({
+    secrets: [DEMO_WEBHOOK_SECRET],
+    now,
+  });
+  assert.equal(
+    verifySettlementWebhookStrict(
+      body,
+      webhook.signature,
+      strictOpts(DEMO_WEBHOOK_STRICT_FRESH_NOW_MS),
+    ),
+    true,
+  );
+  assert.equal(
+    verifySettlementWebhookStrict(
+      body,
+      webhook.signature,
+      strictOpts(DEMO_WEBHOOK_STRICT_STALE_NOW_MS),
+    ),
+    false,
+  );
+  assert.equal(
+    verifySettlementWebhook(
+      body,
+      webhook.signature,
+      strictOpts(DEMO_WEBHOOK_STRICT_STALE_NOW_MS),
+    ),
+    true,
+  );
+  const { eventId: _testDroppedEventId, ...keylessPayload } =
+    webhook.payload;
+  const keylessBody = JSON.stringify(keylessPayload);
+  assert.notEqual(keylessBody, body);
+  assert.ok(!keylessBody.includes(DEMO_WEBHOOK_EVENT_ID));
+  const keylessSignature =
+    "sha256=" +
+    createHmac("sha256", DEMO_WEBHOOK_SECRET)
+      .update(keylessBody, "utf8")
+      .digest("hex");
+  assert.equal(
+    verifySettlementWebhookStrict(
+      keylessBody,
+      keylessSignature,
+      strictOpts(DEMO_WEBHOOK_STRICT_FRESH_NOW_MS),
+    ),
+    false,
+  );
+
+  // Printed lines, verbatim, in order between the eventId gate and
+  // the receiver dedupe section.
+  const text = lines.join("\n");
+  assert.match(
+    text,
+    /Strict webhook verification \(verifySettlementWebhookStrict on the main webhook, all three gates on by default\):/,
+  );
+  assert.ok(
+    text.includes(
+      `  fresh (now 1 minute after at ${DEMO_WEBHOOK_AT}) — verifySettlementWebhookStrict: true (signature valid, inside the 5-minute window, eventId present)`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  10 minutes old (now at +600000 ms, past the 5-minute maxAgeMs) — verifySettlementWebhookStrict: false (signature still valid, but the replay window has closed — fail-closed)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  without eventId at the fresh instant — verifySettlementWebhookStrict: false (signature valid, but no key to deduplicate on — fail-closed)",
+    ),
+  );
+  const gateAt = text.indexOf("Webhook eventId gate (verifySettlementWebhook");
+  const strictAt = text.indexOf(
+    "Strict webhook verification (verifySettlementWebhookStrict",
+  );
+  const dedupeAt = text.indexOf("Receiver dedupe (SettlementEventDedupe");
+  assert.ok(gateAt < strictAt && strictAt < dedupeAt);
+});
+
+test("demo strict webhook segment is deterministic: two runs print byte-identical lines", async () => {
+  const segment = (ls: string[]) =>
+    ls.slice(
+      ls.indexOf(
+        "Strict webhook verification (verifySettlementWebhookStrict on the main webhook, all three gates on by default):",
+      ),
+      ls.indexOf(
+        "Receiver dedupe (SettlementEventDedupe on the webhook eventId):",
+      ) - 1,
+    );
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  // Header + 3 verdict lines; every value is derived from the fixed
+  // webhook and the injected fixed instants alone, so no
+  // normalization is needed.
+  assert.equal(segA.length, 4);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(
+    [a.webhookStrictFresh, a.webhookStrictStale, a.webhookStrictKeyless],
+    [b.webhookStrictFresh, b.webhookStrictStale, b.webhookStrictKeyless],
+  );
 });
 
 test("demo receiver dedupe counts the main webhook eventId new, duplicate, then new after the TTL", async () => {

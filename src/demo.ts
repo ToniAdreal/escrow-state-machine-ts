@@ -25,6 +25,13 @@
  * with `eventId` stripped and re-signed over the keyless bytes is
  * refused even though its signature is valid — and still verifies
  * with the option off, pinning the legacy signature-only behavior.
+ * That same webhook is then run through
+ * `verifySettlementWebhookStrict()` — the recommended receiver path,
+ * all three gates on by default (5-minute `maxAgeMs`, 60-second
+ * `maxFutureSkewMs`, `requireEventId`): fresh (1 minute after `at`)
+ * it passes, the identical signed body 10 minutes after `at` is
+ * refused, and the keyless twin is refused at the fresh instant —
+ * the three gates in one call.
  * The receiver side then runs
  * that webhook's `eventId` through `SettlementEventDedupe` on a fixed
  * clock: the first delivery is new (booked), an immediate redelivery
@@ -587,6 +594,7 @@ import {
   unreconciledSettlements,
   verifyHistoryChain,
   verifySettlementWebhook,
+  verifySettlementWebhookStrict,
   type ApprovalLogEntry,
   type ArbitrationSplitSettlementCents,
   type BuildSettlementWebhooksResult,
@@ -777,6 +785,18 @@ export const DEMO_WEBHOOK_FRESHNESS_EXPIRED_NOW_MS =
   DEMO_DEDUPE_START_MS + 2 * DEMO_WEBHOOK_FRESHNESS_MAX_AGE_MS;
 export const DEMO_WEBHOOK_FRESHNESS_FUTURE_NOW_MS =
   DEMO_DEDUPE_START_MS - 2 * DEMO_WEBHOOK_FRESHNESS_MAX_FUTURE_SKEW_MS;
+
+/**
+ * Strict-webhook fixtures: the two injected instants for the
+ * `verifySettlementWebhookStrict` segment. The fresh instant sits
+ * 1 minute after the main webhook's `at` — inside the strict
+ * 5-minute default `maxAgeMs` — and the stale instant sits 10
+ * minutes after `at` — past it. Both derive from the pinned `at`;
+ * no wall clock enters the segment.
+ */
+export const DEMO_WEBHOOK_STRICT_FRESH_NOW_MS = DEMO_DEDUPE_START_MS + 60_000;
+export const DEMO_WEBHOOK_STRICT_STALE_NOW_MS =
+  DEMO_DEDUPE_START_MS + 600_000;
 
 /**
  * Webhook secret-rotation fixtures: the receiver-side rotation
@@ -3370,6 +3390,25 @@ export interface DemoResult {
    * the old behavior the gate closes.
    */
   webhookKeylessLegacy: boolean;
+  /**
+   * Strict verdict on the main webhook at the fresh instant (now 1
+   * minute after `at`) under the strict defaults (5-minute
+   * `maxAgeMs`, 60-second `maxFutureSkewMs`, `requireEventId`):
+   * `true` — signature valid, inside the window, eventId present.
+   */
+  webhookStrictFresh: boolean;
+  /**
+   * Strict verdict on the identical signed body at the stale
+   * instant (now 10 minutes after `at`): `false` — the signature
+   * is still valid, but the 5-minute replay window has closed.
+   */
+  webhookStrictStale: boolean;
+  /**
+   * Strict verdict on the keyless twin at the fresh instant:
+   * `false` — the signature is valid, but there is no dedupe key,
+   * so the eventId gate refuses fail-closed.
+   */
+  webhookStrictKeyless: boolean;
   /**
    * Receiver-side dedupe store after the demo's three deliveries of
    * the main webhook's `eventId` (new, duplicate, new-after-TTL):
@@ -6782,6 +6821,60 @@ export async function runDemo(): Promise<DemoResult> {
     `  with eventId (${DEMO_WEBHOOK_EVENT_ID}), requireEventId: true — verifySettlementWebhook: ${webhookKeyedRequireEventId} (the dedupe key is present, so the gate passes)`,
     `  without eventId (same payload, eventId stripped, re-signed), requireEventId: true — verifySettlementWebhook: ${webhookKeylessRequireEventId} (signature valid, but no key to deduplicate on — fail-closed)`,
     `  without eventId, requireEventId off (legacy) — verifySettlementWebhook: ${webhookKeylessLegacy} (verifies on its signature alone — the old behavior the gate closes)`,
+  );
+
+  // --- Strict webhook verification: all three gates on at once ---
+  // The freshness, rotation, and eventId sections above each prove
+  // one receiver gate in isolation — but the recommended receiver
+  // path is `verifySettlementWebhookStrict()`, which switches all
+  // three on by default in a single call (5-minute `maxAgeMs`,
+  // 60-second `maxFutureSkewMs`, `requireEventId: true`). The same
+  // signed main webhook is verified three ways under the strict
+  // defaults on the fixed clock: fresh (now 1 minute after `at`)
+  // it passes; the identical signed body 10 minutes after `at` is
+  // refused — the signature is still valid, the replay window has
+  // closed; and the keyless twin from the eventId section is
+  // refused at the fresh instant — no dedupe key, fail-closed.
+  // All three verdicts are asserted outside the printing.
+  const webhookStrictFresh = verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
+    },
+  );
+  const webhookStrictStale = verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_STALE_NOW_MS,
+    },
+  );
+  const webhookStrictKeyless = verifySettlementWebhookStrict(
+    webhookKeylessBody,
+    webhookKeylessSignature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
+    },
+  );
+  if (
+    webhookStrictFresh !== true ||
+    webhookStrictStale !== false ||
+    webhookStrictKeyless !== false
+  ) {
+    throw new Error(
+      "demo fixture broken: strict webhook verification does not match the pinned shape (the fresh main webhook verifies under the strict defaults, the same signed body 10 minutes after `at` is refused, and the keyless twin is refused at the fresh instant)",
+    );
+  }
+  lines.push(
+    "",
+    "Strict webhook verification (verifySettlementWebhookStrict on the main webhook, all three gates on by default):",
+    `  fresh (now 1 minute after at ${webhook.payload.at}) — verifySettlementWebhookStrict: ${webhookStrictFresh} (signature valid, inside the 5-minute window, eventId present)`,
+    `  10 minutes old (now at +600000 ms, past the 5-minute maxAgeMs) — verifySettlementWebhookStrict: ${webhookStrictStale} (signature still valid, but the replay window has closed — fail-closed)`,
+    `  without eventId at the fresh instant — verifySettlementWebhookStrict: ${webhookStrictKeyless} (signature valid, but no key to deduplicate on — fail-closed)`,
   );
 
   // --- Receiver dedupe: the same eventId delivered three times ---
@@ -15349,6 +15442,9 @@ export async function runDemo(): Promise<DemoResult> {
     webhookKeyedRequireEventId,
     webhookKeylessRequireEventId,
     webhookKeylessLegacy,
+    webhookStrictFresh,
+    webhookStrictStale,
+    webhookStrictKeyless,
     webhookDedupe,
     dedupeHasUnseen,
     dedupeHasFirstRecord,
