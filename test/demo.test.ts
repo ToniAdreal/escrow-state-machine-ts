@@ -21,6 +21,17 @@ import {
   DEMO_APPROVAL_LOG_SECOND_AT,
   DEMO_APPROVAL_LOG_WINDOW_MS,
   DEMO_ARBITRATION_AT,
+  DEMO_ARB_SPLIT_AT,
+  DEMO_ARB_SPLIT_CREATOR_CENTS,
+  DEMO_ARB_SPLIT_CREATOR_NET_CENTS,
+  DEMO_ARB_SPLIT_ESCROW_ID,
+  DEMO_ARB_SPLIT_FUND_AT,
+  DEMO_ARB_SPLIT_GROSS_CENTS,
+  DEMO_ARB_SPLIT_PRO_FEE_CENTS,
+  DEMO_ARB_SPLIT_QUORUM_NOW_MS,
+  DEMO_ARB_SPLIT_SPONSOR_CENTS,
+  DEMO_ARB_SPLIT_SUBMIT_AT,
+  DEMO_ARB_SPLIT_VERIFY_FAIL_AT,
   DEMO_AUDIT_KEY,
   DEMO_AUDIT_KEY_ESCROW_ID,
   DEMO_AUDIT_KEY_FUND_AT,
@@ -451,6 +462,7 @@ import {
   allowedEvents,
   approvalStatement,
   assertNonNegativeMoney,
+  buildSettlementReport,
   buildSettlementWebhook,
   createQuorum,
   deliverSettlementWebhook,
@@ -473,6 +485,7 @@ import {
   renderSettlementReportsSummaryJson,
   restoreQuorum,
   restoreSignedQuorumSnapshot,
+  settleArbitrationSplitCents,
   settlePartialReleases,
   settleRelease,
   stateAtFromHistory,
@@ -3831,6 +3844,200 @@ test("demo settlement-split segment is deterministic: two runs print byte-identi
   assert.equal(segA.length, 4);
   assert.deepEqual(segA, segment(b.lines));
   assert.deepEqual(a.releaseSettlement, b.releaseSettlement);
+});
+
+test("demo shows arbitrated split: disputed escrow split 70/30 by quorum, settled in cents with conservation", async () => {
+  const {
+    arbitrationSplitEscrow,
+    arbitrationSplitSettlement,
+    arbitrationSplitReportError,
+    depositBreakdown,
+    lines,
+  } = await runDemo();
+  const text = lines.join("\n");
+
+  // Hand-pinned expectations — written out here from settlement.ts's
+  // documented arithmetic (the creator leg settles exactly like a
+  // single partial release of the same amount, fee on the creator
+  // share only, half-up BigInt rounding; the sponsor leg is the
+  // release's `remaining`) and stateMachine.ts's split rule (the two
+  // shares sum exactly to the still-locked balance in cents), never
+  // derived by calling settleArbitrationSplitCents itself. The same
+  // split is pinned at another scale by test/arbitrationSplit.test.ts
+  // (golden 70/30 vectors) and by the bench fixture.
+  assert.equal(DEMO_ARB_SPLIT_ESCROW_ID, "DEMO-ESC-045");
+  assert.equal(DEMO_ARB_SPLIT_GROSS_CENTS, 1063000);
+  assert.equal(DEMO_ARB_SPLIT_CREATOR_CENTS, 744100);
+  assert.equal(DEMO_ARB_SPLIT_SPONSOR_CENTS, 318900);
+  assert.equal(DEMO_ARB_SPLIT_PRO_FEE_CENTS, 37205);
+  assert.equal(DEMO_ARB_SPLIT_CREATOR_NET_CENTS, 706895);
+  assert.equal(
+    DEMO_ARB_SPLIT_QUORUM_NOW_MS,
+    Date.parse("2026-03-21T12:00:00.000Z"),
+  );
+  assert.deepEqual(arbitrationSplitSettlement, {
+    grossCents: 1063000,
+    creatorCents: 744100,
+    sponsorCents: 318900,
+    proFeeCents: 37205,
+    referralCreditsCents: 0,
+    creatorNetCents: 706895,
+    totalOutflowCents: 1063000,
+    balanced: true,
+  });
+  // Conservation: every cent of the deposit is accounted for — the
+  // creator net + fee + credits + sponsor refund sum back to the
+  // gross, which is the golden deposit in cents.
+  assert.equal(
+    arbitrationSplitSettlement.creatorNetCents +
+      arbitrationSplitSettlement.proFeeCents +
+      arbitrationSplitSettlement.referralCreditsCents +
+      arbitrationSplitSettlement.sponsorCents,
+    1063000,
+  );
+  // The escrow itself: FUND -> SUBMIT_MILESTONE -> VERIFY_FAIL ->
+  // ARBITRATE_SPLIT, RELEASED with 4 audit entries, the split
+  // recorded verbatim on the terminal entry at the pinned times.
+  assert.equal(arbitrationSplitEscrow.id, DEMO_ARB_SPLIT_ESCROW_ID);
+  assert.equal(arbitrationSplitEscrow.state, "RELEASED");
+  assert.equal(arbitrationSplitEscrow.history.length, 4);
+  assert.deepEqual(
+    arbitrationSplitEscrow.history.map((e) => e.event),
+    ["FUND", "SUBMIT_MILESTONE", "VERIFY_FAIL", "ARBITRATE_SPLIT"],
+  );
+  assert.deepEqual(
+    arbitrationSplitEscrow.history.map((e) => e.at),
+    [
+      DEMO_ARB_SPLIT_FUND_AT,
+      DEMO_ARB_SPLIT_SUBMIT_AT,
+      DEMO_ARB_SPLIT_VERIFY_FAIL_AT,
+      DEMO_ARB_SPLIT_AT,
+    ],
+  );
+  assert.deepEqual(
+    arbitrationSplitEscrow.history[arbitrationSplitEscrow.history.length - 1]
+      .splitCents,
+    { creatorCents: 744100, sponsorCents: 318900 },
+  );
+  // Independent cross-checks: a fresh call on the pinned inputs
+  // reproduces the demo's split, and the settlement report refuses
+  // the split-terminal history with the same pinned error the demo
+  // records — the report has no split branch, so it fails closed
+  // instead of restating the split as a full release.
+  assert.deepEqual(
+    settleArbitrationSplitCents({
+      grossCents: 1063000,
+      creatorCents: 744100,
+      proFeeBps: DEMO_PRO_FEE_BPS,
+    }),
+    arbitrationSplitSettlement,
+  );
+  assert.equal(
+    arbitrationSplitReportError,
+    `cannot build settlement report for ${DEMO_ARB_SPLIT_ESCROW_ID}: state is RELEASED but the last audit event is ARBITRATE_SPLIT`,
+  );
+  assert.throws(
+    () =>
+      buildSettlementReport({
+        escrowId: arbitrationSplitEscrow.id,
+        history: arbitrationSplitEscrow.history,
+        finalState: arbitrationSplitEscrow.state,
+        deposit: depositBreakdown,
+        settlement: { proFeeBps: DEMO_PRO_FEE_BPS },
+      }),
+    /state is RELEASED but the last audit event is ARBITRATE_SPLIT/,
+  );
+  // The party rows assembled from the split result satisfy the same
+  // conservation the report enforces: nets sum to zero — the
+  // sponsor's net is the creator share out (-744100), not the whole
+  // gross, because the sponsor is refunded its 318900 share.
+  assert.equal(-744100 + 706895 + 37205 + 0, 0);
+  // The segment follows the settlement-split segment and precedes
+  // the staged top-up segment, printing all six detail lines
+  // verbatim.
+  const header =
+    "Arbitrated split (a disputed escrow split 70/30 by 2-of-3 quorum — the third arbitration outcome):";
+  const splitAt = text.indexOf(header);
+  assert.ok(splitAt !== -1, "arbitrated-split segment must be printed");
+  assert.ok(
+    splitAt >
+      text.indexOf(
+        "Settlement split (settleRelease on the main escrow deposit):",
+      ),
+    "arbitrated-split segment must follow the settlement-split segment",
+  );
+  assert.ok(
+    splitAt <
+      text.indexOf(
+        "Staged top-up (a separate escrow, funded in two instalments — the main chain untouched):",
+      ),
+    "arbitrated-split segment must precede the staged top-up segment",
+  );
+  assert.ok(
+    text.includes(
+      `  escrow ${DEMO_ARB_SPLIT_ESCROW_ID}: FUND 10630 -> SUBMIT_MILESTONE -> VERIFY_FAIL (DISPUTED) -> ARBITRATE_SPLIT by quorum 2/2 — final state RELEASED (4 audit entries)`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  split recorded on the audit entry: creator 744100 cents / sponsor 318900 cents — the two shares sum to the locked 1063000 cents, nothing stays locked",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  settleArbitrationSplitCents(grossCents 1063000, creatorCents 744100, proFeeBps 500) -> creatorNetCents 706895, proFeeCents 37205, sponsorCents 318900",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  conservation: creatorNetCents 706895 + proFeeCents 37205 + referralCreditsCents 0 + sponsorCents 318900 = 1063000 — equals grossCents 1063000 (every cent of the deposit is accounted for)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  party rows (same conservation the settlement report enforces): sponsor -744100 / creator 706895 / platform 37205 / referrer 0 — inflows 1063000, outflows 1063000, nets sum to 0, balanced true",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  settlement report: buildSettlementReport refuses a split-terminal escrow — cannot build settlement report for ${DEMO_ARB_SPLIT_ESCROW_ID}: state is RELEASED but the last audit event is ARBITRATE_SPLIT (no split branch yet; the split result above is the settlement record, carried on the audit entry)`,
+    ),
+  );
+});
+
+test("demo arbitrated-split segment is deterministic: two runs print byte-identical segment lines", async () => {
+  const header =
+    "Arbitrated split (a disputed escrow split 70/30 by 2-of-3 quorum — the third arbitration outcome):";
+  const segment = (ls: string[]) =>
+    ls.slice(ls.indexOf(header), ls.indexOf(header) + 7);
+  const a = await runDemo();
+  const b = await runDemo();
+  // Header + the six detail lines; every printed value is derived
+  // from the pinned fixtures alone, so no normalization is needed.
+  const segA = segment(a.lines);
+  assert.equal(segA.length, 7);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(
+    a.arbitrationSplitSettlement,
+    b.arbitrationSplitSettlement,
+  );
+  assert.equal(a.arbitrationSplitReportError, b.arbitrationSplitReportError);
+});
+
+test("compiled demo script prints the arbitrated-split section", async () => {
+  const out = execFileSync("node", [path.join(repoRoot, "dist", "src", "demo.js")], {
+    encoding: "utf8",
+  });
+
+  assert.match(
+    out,
+    /Arbitrated split \(a disputed escrow split 70\/30 by 2-of-3 quorum — the third arbitration outcome\):/,
+  );
+  assert.ok(
+    out.includes(
+      "  conservation: creatorNetCents 706895 + proFeeCents 37205 + referralCreditsCents 0 + sponsorCents 318900 = 1063000 — equals grossCents 1063000 (every cent of the deposit is accounted for)",
+    ),
+  );
 });
 
 test("demo shows history NDJSON round-trip: exported lines read back verbatim with a continuous seq chain", async () => {

@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3107 tests, all local
+npm test   # 3110 tests, all local
 ```
 
 ## Quickstart
@@ -227,7 +227,14 @@ golden deposit in isolation — gross 10,630 at the main escrow's
 creator net with zero referral credits, the three parts summing
 back to the deposit exactly — the same split the settlement
 report above was built on, shown as the pure function's own
-input and output. For a partial release, `settlePartialRelease`
+input and output. Right after it, an arbitrated-split segment
+walks the third arbitration outcome: a disputed escrow split
+70/30 by a 2-of-3 quorum, settled in whole cents by
+`settleArbitrationSplitCents` — creator net 706,895 cents,
+platform fee 37,205 cents, sponsor refund 318,900 cents,
+conserving the 1,063,000-cent gross — and shows
+`buildSettlementReport` refusing the split-terminal history
+fail-closed, since the report has no split branch yet. For a partial release, `settlePartialRelease`
 charges the fee on the released amount only and returns the
 remaining locked balance; it is pure arithmetic and does not
 change escrow state — state advancement still goes through
@@ -2380,7 +2387,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3107 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3110 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
