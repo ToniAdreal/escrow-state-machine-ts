@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3103 tests, all local
+npm test   # 3107 tests, all local
 ```
 
 ## Quickstart
@@ -1769,7 +1769,11 @@ verification. The defaults themselves are exported as
 `verifySettlementWebhook()` defaults are unchanged — receivers that
 already rely on signature-only verification keep verifying exactly as
 before. Strict is defense-in-depth only: receivers MUST still
-deduplicate on `eventId` after a successful verify.
+deduplicate on `eventId` after a successful verify. End-to-end replay
+coverage pins the split between the two layers: the same captured
+bytes verify on first delivery, are rejected 1ms past the 5-minute
+window (while the signature itself still verifies), and are caught by
+`SettlementEventDedupe` when replayed inside the window.
 
 Option typos fail closed: the options object is scanned against the
 five known keys (`secrets`, `maxAgeMs`, `maxFutureSkewMs`,
@@ -2376,7 +2380,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3103 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3107 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
