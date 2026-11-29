@@ -36,11 +36,15 @@ import type {
  *    10-minute-old payload); likewise `maxFutureSkewMs`
  *  - the legacy `verifySettlementWebhook()` defaults are untouched: the
  *    same old/keyless payloads still verify on their signature alone
- *  - downgrade guard: explicitly passing `maxAgeMs: undefined` together
- *    with `requireEventId: false` throws a configuration error, so
- *    strict cannot be quietly downgraded to signature-only
+ *  - downgrade guard: explicitly passing `maxAgeMs: undefined` — or
+ *    `maxFutureSkewMs: undefined` — together with `requireEventId:
+ *    false` throws a configuration error, so strict cannot be
+ *    quietly downgraded to signature-only; disabling both windows
+ *    reports the age leg first
  *  - an explicit `maxAgeMs: undefined` on its own falls back to the
- *    5-minute default (it does not disable the window)
+ *    5-minute default (it does not disable the window); likewise an
+ *    explicit `maxFutureSkewMs: undefined` falls back to the
+ *    60-second default
  *  - boundaries are inclusive: exactly 5 minutes old passes, 1ms more
  *    fails; exactly 60 seconds in the future passes, 1ms more fails
  *  - strict composes with secret rotation (`secrets: [new, old]`)
@@ -342,6 +346,84 @@ test("strict: explicit maxAgeMs: undefined with requireEventId: false throws", (
         bothDisabledOpts,
       ),
     /cannot verify settlement webhook \(strict\): maxAgeMs must not be explicitly disabled while requireEventId is false/,
+  );
+});
+
+test("strict: explicit maxFutureSkewMs: undefined with requireEventId: false throws", () => {
+  const { payload, signature } = keyedBody(NOW);
+  // Mirror of the maxAgeMs leg (backlog #1473): the same
+  // `exactOptionalPropertyTypes` cast stands in for a JavaScript
+  // caller passing an explicit `undefined` for the future-skew window
+  // while switching the eventId gate off.
+  const downgradeOpts = {
+    secrets: [SECRET],
+    maxFutureSkewMs: undefined,
+    requireEventId: false,
+    now: NOW,
+  } as unknown as VerifyWebhookOptions;
+  assert.throws(
+    () =>
+      verifySettlementWebhookStrict(
+        JSON.stringify(payload),
+        signature,
+        downgradeOpts,
+      ),
+    /cannot verify settlement webhook \(strict\): maxFutureSkewMs must not be explicitly disabled while requireEventId is false/,
+  );
+  // Both windows explicitly disabled still reports the age leg first.
+  const bothDisabledOpts = {
+    secrets: [SECRET],
+    maxAgeMs: undefined,
+    maxFutureSkewMs: undefined,
+    requireEventId: false,
+    now: NOW,
+  } as unknown as VerifyWebhookOptions;
+  assert.throws(
+    () =>
+      verifySettlementWebhookStrict(
+        JSON.stringify(payload),
+        signature,
+        bothDisabledOpts,
+      ),
+    /cannot verify settlement webhook \(strict\): maxAgeMs must not be explicitly disabled while requireEventId is false/,
+  );
+});
+
+test("strict: explicit maxFutureSkewMs: undefined alone falls back to the 60-second default", () => {
+  // Same `exactOptionalPropertyTypes` cast as the guard test above:
+  // this stands in for a JavaScript caller passing an explicit
+  // `undefined` for the window while leaving the eventId gate on.
+  const unsetSkewOpts = {
+    secrets: [SECRET],
+    maxFutureSkewMs: undefined,
+    now: NOW,
+  } as unknown as VerifyWebhookOptions;
+  const fresh = keyedBody(NOW);
+  assert.equal(
+    verifySettlementWebhookStrict(
+      JSON.stringify(fresh.payload),
+      fresh.signature,
+      unsetSkewOpts,
+    ),
+    true,
+  );
+  const futureEdge = keyedBody(NOW + 60_000);
+  assert.equal(
+    verifySettlementWebhookStrict(
+      JSON.stringify(futureEdge.payload),
+      futureEdge.signature,
+      unsetSkewOpts,
+    ),
+    true,
+  );
+  const tooFuture = keyedBody(NOW + 60_001);
+  assert.equal(
+    verifySettlementWebhookStrict(
+      JSON.stringify(tooFuture.payload),
+      tooFuture.signature,
+      unsetSkewOpts,
+    ),
+    false,
   );
 });
 

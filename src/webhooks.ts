@@ -1110,13 +1110,15 @@ export const STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS = 60_000;
  * (e.g. one hour accepts a 10-minute-old payload), `maxFutureSkewMs`,
  * or `requireEventId: false` and that value is used instead. An
  * explicit `undefined` for a window field means "use the strict
- * default", exactly like omitting it — except for one combination,
- * which is a caller configuration error that throws: explicitly
- * passing `maxAgeMs: undefined` together with `requireEventId: false`
- * would strip two of the three gates at once, so strict refuses to be
- * quietly downgraded back toward signature-only verification
- * (`cannot verify settlement webhook (strict): maxAgeMs must not be
- * explicitly disabled while requireEventId is false …`). The single-secret
+ * default", exactly like omitting it — except for two combinations,
+ * which are caller configuration errors that throw: explicitly
+ * passing `maxAgeMs: undefined` — or `maxFutureSkewMs: undefined` —
+ * together with `requireEventId: false` would strip two of the three
+ * gates at once, so strict refuses to be quietly downgraded back
+ * toward signature-only verification (`cannot verify settlement
+ * webhook (strict): maxAgeMs must not be explicitly disabled while
+ * requireEventId is false …`, and the same sentence with
+ * `maxFutureSkewMs` for the future-skew leg). The single-secret
  * form has no options to downgrade and always runs with the three
  * defaults.
  *
@@ -1151,10 +1153,12 @@ export function verifySettlementWebhookStrict(
     });
   }
   if (secretOrOptions !== null && typeof secretOrOptions === "object") {
-    // Downgrade guard: explicitly disabling the age window while also
-    // switching the eventId gate off strips two of the three strict
-    // gates at once. Refuse it as a configuration error rather than
-    // silently verifying a payload strict was asked to bound.
+    // Downgrade guard: explicitly disabling either freshness window
+    // while also switching the eventId gate off strips two of the
+    // three strict gates at once. Refuse it as a configuration error
+    // rather than silently verifying a payload strict was asked to
+    // bound. The age leg is checked first, so disabling both windows
+    // reports the age leg.
     if (
       "maxAgeMs" in secretOrOptions &&
       secretOrOptions.maxAgeMs === undefined &&
@@ -1162,6 +1166,15 @@ export function verifySettlementWebhookStrict(
     ) {
       throw new Error(
         "cannot verify settlement webhook (strict): maxAgeMs must not be explicitly disabled while requireEventId is false; strict verification cannot be downgraded to signature-only",
+      );
+    }
+    if (
+      "maxFutureSkewMs" in secretOrOptions &&
+      secretOrOptions.maxFutureSkewMs === undefined &&
+      secretOrOptions.requireEventId === false
+    ) {
+      throw new Error(
+        "cannot verify settlement webhook (strict): maxFutureSkewMs must not be explicitly disabled while requireEventId is false; strict verification cannot be downgraded to signature-only",
       );
     }
     return verifySettlementWebhook(body, signature, {

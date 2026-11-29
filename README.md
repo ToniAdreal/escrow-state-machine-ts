@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3110 tests, all local
+npm test   # 3112 tests, all local
 ```
 
 ## Quickstart
@@ -1766,11 +1766,12 @@ payload without a usable `eventId`. Each default is overridable per
 field — pass an explicit `maxAgeMs` (one hour accepts a 10-minute-old
 payload), `maxFutureSkewMs`, or `requireEventId: false` — and an
 explicit `undefined` for a window field means "use the strict
-default". One combination throws a configuration error instead of
-verifying: explicitly passing `maxAgeMs: undefined` together with
-`requireEventId: false`, which would strip two of the three gates at
-once, so strict cannot be quietly downgraded back to signature-only
-verification. The defaults themselves are exported as
+default". Two combinations throw a configuration error instead of
+verifying: explicitly passing `maxAgeMs: undefined` — or
+`maxFutureSkewMs: undefined` — together with `requireEventId: false`,
+which would strip two of the three gates at once, so strict cannot
+be quietly downgraded back to signature-only verification. The
+defaults themselves are exported as
 `STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS` and
 `STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS`. The legacy
 `verifySettlementWebhook()` defaults are unchanged — receivers that
@@ -2387,7 +2388,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3110 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3112 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
