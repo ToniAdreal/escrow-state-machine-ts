@@ -4069,6 +4069,12 @@ export interface WebhookDeliveryResult {
  * bare `TypeError` from `value.trim()` — a garbage *string* ("banana")
  * still returns `undefined` and falls back to exponential backoff, because
  * an unparsable value is tolerated but a wrong-typed value is a caller bug.
+ * The returned delay is clamped to the Node `setTimeout` ceiling
+ * (`MAX_NODE_TIMER_MS`, 2^31 - 1 ms, about 24.8 days) via
+ * {@link clampTimerMs}: a server hint beyond the ceiling waits the ceiling
+ * instead of misfiring after ~1ms, so the exported value is always a delay
+ * a direct caller can arm with `setTimeout` as-is. Values at or below the
+ * ceiling pass through unchanged.
  */
 export function parseRetryAfter(
   value: string | null | undefined,
@@ -4088,7 +4094,8 @@ export function parseRetryAfter(
   const trimmed = value.trim();
   if (/^\d+(\.\d+)?$/.test(trimmed)) {
     const seconds = Number(trimmed);
-    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+    if (Number.isFinite(seconds) && seconds >= 0)
+      return clampTimerMs(seconds * 1000);
     return undefined;
   }
   // "-5" is neither a legal delay-seconds value nor a date; Date.parse
@@ -4096,7 +4103,10 @@ export function parseRetryAfter(
   if (/^[+-]/.test(trimmed)) return undefined;
   const when = Date.parse(trimmed);
   if (Number.isNaN(when)) return undefined;
-  return Math.max(0, when - nowMs);
+  // Same ceiling as the delay-seconds branch: a far-future HTTP-date is
+  // the same misfire hazard (the dataquest mirror, backlog #1471, clamps
+  // both branches for the same reason).
+  return clampTimerMs(Math.max(0, when - nowMs));
 }
 
 /**

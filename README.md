@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3112 tests, all local
+npm test   # 3116 tests, all local
 ```
 
 ## Quickstart
@@ -1864,7 +1864,9 @@ and the fan-out deadline — is additionally capped at the Node `setTimeout`
 ceiling (2^31 - 1 ms, about 24.8 days): an exponential schedule that grows
 past it waits the ceiling instead of misfiring after 1ms, and an
 above-ceiling timeout or deadline still enforces its wait up to the
-ceiling. Other 3xx/4xx throw
+ceiling. The exported `parseRetryAfter` returns a value already clamped
+to the same ceiling, so a caller arming `setTimeout` directly on a
+`Retry-After` hint never hits the 1ms misfire either. Other 3xx/4xx throw
 immediately without retrying, and redirects are never followed: a 3xx
 response is returned as-is (the signed payload is never re-posted to a
 third-party redirect target), surfacing as `failed with status 301 (not
@@ -2388,7 +2390,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3112 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3116 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
