@@ -1839,6 +1839,22 @@
  *      x100 (±0¢) and the over-pay refusal ([60,000, 60,000] against
  *      a gross of 100,000) are pinned once, outside the timed loop,
  *      to throw the exact cumulative error.
+ * 102. arbitrated-split settlement in integer cents —
+ *      `settleArbitrationSplitCents(inputs)` over the #1449 golden
+ *      70/30 split (gross 1,063,000, creator 744,100 at 500 bps).
+ *      One measured op is a single call on that split — the
+ *      arbitration hot path settles two legs per call, so this is
+ *      the per-dispute cost. Every timed iteration checks the split
+ *      against its hand-written expectations (proFee 37,205,
+ *      creator net 706,895, sponsor 318,900, outflow 1,063,000,
+ *      balanced) and the creator leg against the independent
+ *      `settlePartialReleaseCents` call on the same amount. The
+ *      credits variant (10,000 referral credits -> creator net
+ *      696,895, sponsor unchanged), the half-up edge (gross 115 at
+ *      5000 bps -> fee 58, net 57, sponsor 0), the golden split's
+ *      agreement with the dollar `settleArbitrationSplit` at exactly
+ *      x100, and the over-gross refusal are pinned once, outside the
+ *      timed loop.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -1920,6 +1936,8 @@ import {
   settlePartialReleaseCents,
   settlePartialReleases,
   settlePartialReleasesCents,
+  settleArbitrationSplit,
+  settleArbitrationSplitCents,
   settleRefund,
   settlementAging,
   SettlementEventDedupe,
@@ -1950,6 +1968,8 @@ import {
   type PartialSettlementInputs,
   type PartialReleasesInputs,
   type PartialReleasesInputsCents,
+  type ArbitrationSplitSettlementCents,
+  type ArbitrationSplitSettlementInputsCents,
   type SettlementReport,
   type SettlementAgingResult,
   type SettlementEventDedupeSignedSnapshotEnvelope,
@@ -14390,6 +14410,172 @@ function benchSettlePartialReleasesCents(): number {
 }
 
 // ---------------------------------------------------------------------
+// settleArbitrationSplitCents fixture: the #1449 golden 70/30 split
+// in whole cents, plus the two shapes that pin its rounding and its
+// credits rule — hand-computed expectations, never re-derived
+// through settleArbitrationSplitCents itself:
+//   1. golden split: gross 1,063,000, creator 744,100 at 500 bps, no
+//      credits -> proFee 37,205 (744,100 * 500 / 10,000 exactly),
+//      creator net 706,895, sponsor 318,900, total outflow
+//      1,063,000, balanced — the same 70/30 split the dispatch
+//      tests pin, and the creator leg is the single partial release
+//      of 744,100 against the same gross at the same fee.
+//   2. golden split with credits: the same split with 10,000
+//      referral credits -> creator net 696,895, sponsor still
+//      318,900: credits land on the creator leg only, never on the
+//      sponsor share.
+//   3. half-up edge: gross 115, creator 115 at 5000 bps -> the exact
+//      fee is 57.5 cents, half-up rounded to 58, creator net 57,
+//      sponsor 0 — the dollar twin fees 0.57 here (float dust), so
+//      this case is also where the cents and dollar twins diverge.
+// ---------------------------------------------------------------------
+const SETTLE_ARBITRATION_SPLIT_CENTS_CASES: ReadonlyArray<{
+  inputs: ArbitrationSplitSettlementInputsCents;
+  proFeeCents: number;
+  creatorNetCents: number;
+  sponsorCents: number;
+  totalOutflowCents: number;
+}> = [
+  {
+    inputs: { grossCents: 1_063_000, creatorCents: 744_100, proFeeBps: 500 },
+    proFeeCents: 37_205,
+    creatorNetCents: 706_895,
+    sponsorCents: 318_900,
+    totalOutflowCents: 1_063_000,
+  },
+  {
+    inputs: {
+      grossCents: 1_063_000,
+      creatorCents: 744_100,
+      proFeeBps: 500,
+      referralCreditsCents: 10_000,
+    },
+    proFeeCents: 37_205,
+    creatorNetCents: 696_895,
+    sponsorCents: 318_900,
+    totalOutflowCents: 1_063_000,
+  },
+  {
+    inputs: { grossCents: 115, creatorCents: 115, proFeeBps: 5000 },
+    proFeeCents: 58,
+    creatorNetCents: 57,
+    sponsorCents: 0,
+    totalOutflowCents: 115,
+  },
+];
+
+function checkSettleArbitrationSplitCentsCase(
+  result: ArbitrationSplitSettlementCents,
+  expected: (typeof SETTLE_ARBITRATION_SPLIT_CENTS_CASES)[number],
+): void {
+  if (
+    result.grossCents !== expected.inputs.grossCents ||
+    result.creatorCents !== expected.inputs.creatorCents ||
+    result.sponsorCents !== expected.sponsorCents ||
+    result.proFeeCents !== expected.proFeeCents ||
+    result.referralCreditsCents !==
+      (expected.inputs.referralCreditsCents ?? 0) ||
+    result.creatorNetCents !== expected.creatorNetCents ||
+    result.totalOutflowCents !== expected.totalOutflowCents ||
+    result.balanced !== true ||
+    result.creatorNetCents + result.proFeeCents +
+      result.referralCreditsCents + result.sponsorCents !==
+      result.grossCents
+  ) {
+    throw new Error(
+      "benchmark self-check failed: settleArbitrationSplitCents",
+    );
+  }
+}
+
+// Pre-check outside timing: every fixture split settles to its
+// hand-written expectations before any number is reported, the
+// golden split's creator leg cross-checks against the independent
+// settlePartialReleaseCents call and the golden split agrees with
+// the dollar settleArbitrationSplit on the same inputs at exactly
+// x100, and the over-gross split is refused with the exact error
+// (never timed).
+for (const c of SETTLE_ARBITRATION_SPLIT_CENTS_CASES) {
+  checkSettleArbitrationSplitCentsCase(
+    settleArbitrationSplitCents(c.inputs),
+    c,
+  );
+}
+{
+  const golden = SETTLE_ARBITRATION_SPLIT_CENTS_CASES[0];
+  const split = settleArbitrationSplitCents(golden.inputs);
+  const leg = settlePartialReleaseCents({
+    grossCents: golden.inputs.grossCents,
+    releasedCents: golden.inputs.creatorCents,
+    proFeeBps: golden.inputs.proFeeBps,
+  });
+  const dollar = settleArbitrationSplit({
+    gross: golden.inputs.grossCents / 100,
+    creator: golden.inputs.creatorCents / 100,
+    proFeeBps: golden.inputs.proFeeBps,
+  });
+  if (
+    leg.proFeeCents !== split.proFeeCents ||
+    leg.netCents !== split.creatorNetCents ||
+    leg.remainingCents !== split.sponsorCents ||
+    dollar.proFee * 100 !== split.proFeeCents ||
+    dollar.creatorNet * 100 !== split.creatorNetCents ||
+    dollar.sponsor * 100 !== split.sponsorCents ||
+    dollar.totalOutflow * 100 !== split.totalOutflowCents ||
+    dollar.balanced !== split.balanced
+  ) {
+    throw new Error(
+      "benchmark self-check failed: settleArbitrationSplitCents leg cross-check",
+    );
+  }
+}
+try {
+  settleArbitrationSplitCents({
+    grossCents: 1_063_000,
+    creatorCents: 1_063_001,
+    proFeeBps: 500,
+  });
+  throw new Error(
+    "benchmark self-check failed: settleArbitrationSplitCents guard",
+  );
+} catch (e) {
+  if (
+    !(e instanceof Error) ||
+    e.message !== "releasedCents must not exceed grossCents"
+  ) {
+    throw e;
+  }
+}
+
+function benchSettleArbitrationSplitCents(): number {
+  return measure(() => {
+    // One measured op is a single settleArbitrationSplitCents call
+    // on the golden 70/30 split — the arbitration hot path settles
+    // two legs per call, so this is the per-dispute cost. Every
+    // iteration re-checks the split against its hand-written
+    // expectations and the creator leg against the independent
+    // settlePartialReleaseCents call on the same amount.
+    const golden = SETTLE_ARBITRATION_SPLIT_CENTS_CASES[0];
+    const split = settleArbitrationSplitCents(golden.inputs);
+    checkSettleArbitrationSplitCentsCase(split, golden);
+    const leg = settlePartialReleaseCents({
+      grossCents: golden.inputs.grossCents,
+      releasedCents: golden.inputs.creatorCents,
+      proFeeBps: golden.inputs.proFeeBps,
+    });
+    if (
+      leg.proFeeCents !== split.proFeeCents ||
+      leg.netCents !== split.creatorNetCents ||
+      leg.remainingCents !== split.sponsorCents
+    ) {
+      throw new Error(
+        "benchmark self-check failed: settleArbitrationSplitCents leg cross-check",
+      );
+    }
+  }, ITERATIONS);
+}
+
+// ---------------------------------------------------------------------
 // reconcileSettlements fixture: 3 settled reports against a 3-row
 // external ledger, one representative per group (the #863 helper's
 // bench counterpart, mirroring the demo's reconciliation segment
@@ -17567,6 +17753,10 @@ const results: Array<{ path: string; ops: number }> = [
   {
     path: "settlePartialReleasesCents (4 fixed batches, integer cents)",
     ops: benchSettlePartialReleasesCents(),
+  },
+  {
+    path: "settleArbitrationSplitCents (golden 70/30 split, integer cents)",
+    ops: benchSettleArbitrationSplitCents(),
   },
   { path: "buildSettlementReport (4 entries)", ops: benchBuildSettlementReport() },
   { path: "buildSettlementReport releasePath (released report)", ops: benchBuildSettlementReportReleasePath() },
