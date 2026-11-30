@@ -1876,6 +1876,24 @@
  *      refused). No network, no randomness, and no wall clock: the
  *      signed fixtures are built once from pinned secret / timestamp /
  *      eventId.
+ * 104. refund settlement arithmetic in integer cents —
+ *      `settleRefundCents(inputs)` over 4 fixed representative inputs
+ *      in whole cents (the golden 1,063,000, 100,000, a large
+ *      100,000,000, and a 1-cent edge — the dollar row's inputs at
+ *      exactly x100). This is the integer-cents counterpart of the
+ *      dollar refund row and the cents family's only unmeasured
+ *      member: every other cents settlement helper already had a row,
+ *      so the recommended refund path — the one the JSDoc points
+ *      callers at — had no measured baseline. Every timed iteration
+ *      checks the sponsor receives the full deposit in cents, creator
+ *      / platform / referrer are exactly 0, totalOutflowCents equals
+ *      the deposit, and balanced is true, and re-checks the result
+ *      against the dollar `settleRefund` on the same deposit at
+ *      exactly x100. A negative depositCents and a fractional
+ *      depositCents are pinned once, outside the timed loop, to throw
+ *      the exact `depositCents must be a finite non-negative integer
+ *      number of cents` error. Pure safe-integer arithmetic, no float
+ *      round-trip, no state, no network.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -1960,6 +1978,7 @@ import {
   settleArbitrationSplit,
   settleArbitrationSplitCents,
   settleRefund,
+  settleRefundCents,
   settlementAging,
   SettlementEventDedupe,
   SettlementWebhookOutbox,
@@ -1985,6 +2004,7 @@ import {
   type Quorum,
   type QuorumSignedSnapshotEnvelope,
   type RefundSettlementInputs,
+  type RefundSettlementInputsCents,
   type RolePolicy,
   type QuorumSnapshot,
   type SettlementInputs,
@@ -13794,6 +13814,102 @@ function benchSettleRefund(): number {
 }
 
 // ---------------------------------------------------------------------
+// settleRefundCents fixture: 4 fixed representative refund inputs in
+// whole cents — the dollar row's inputs at exactly x100. Hand-computed
+// expectations (refund rule: the sponsor gets the full deposit back,
+// every other party 0, totalOutflowCents equals the deposit, balanced
+// — amounts pass through exactly, no cent rounding, so the
+// expectations are the deposits themselves, written by hand here,
+// never re-derived through settleRefundCents; the dollar twin is
+// re-checked at exactly x100 on every iteration as well):
+//   1. golden case: depositCents 1063000 -> sponsorCents 1063000.
+//   2. mid-size: depositCents 100000 -> sponsorCents 100000.
+//   3. large deposit: depositCents 100000000 -> sponsorCents 100000000.
+//   4. smallest unit: depositCents 1 -> sponsorCents 1 (exact
+//      passthrough, no rounding drift on a single cent).
+// ---------------------------------------------------------------------
+const SETTLE_REFUND_CENTS_CASES: ReadonlyArray<{
+  inputs: RefundSettlementInputsCents;
+  sponsorCents: number;
+}> = [
+  { inputs: { depositCents: 1_063_000 }, sponsorCents: 1_063_000 },
+  { inputs: { depositCents: 100_000 }, sponsorCents: 100_000 },
+  { inputs: { depositCents: 100_000_000 }, sponsorCents: 100_000_000 },
+  { inputs: { depositCents: 1 }, sponsorCents: 1 },
+];
+
+function checkSettleRefundCentsCase(
+  result: {
+    depositCents: number;
+    sponsorCents: number;
+    creatorCents: number;
+    platformCents: number;
+    referrerCents: number;
+    totalOutflowCents: number;
+    balanced: boolean;
+  },
+  expected: (typeof SETTLE_REFUND_CENTS_CASES)[number],
+): void {
+  if (
+    result.depositCents !== expected.inputs.depositCents ||
+    result.sponsorCents !== expected.sponsorCents ||
+    result.creatorCents !== 0 ||
+    result.platformCents !== 0 ||
+    result.referrerCents !== 0 ||
+    result.totalOutflowCents !== expected.inputs.depositCents ||
+    result.balanced !== true
+  ) {
+    throw new Error("benchmark self-check failed: settleRefundCents");
+  }
+  // Dollar-twin agreement at exactly x100: the cents refund of
+  // depositCents must match the dollar refund of depositCents / 100.
+  const dollar = settleRefund({
+    deposit: expected.inputs.depositCents / 100,
+  });
+  if (
+    dollar.sponsor * 100 !== expected.sponsorCents ||
+    dollar.totalOutflow * 100 !== expected.inputs.depositCents ||
+    dollar.balanced !== true
+  ) {
+    throw new Error(
+      "benchmark self-check failed: settleRefundCents dollar agreement",
+    );
+  }
+}
+
+// Pre-check outside timing: every fixture case refunds its deposit in
+// full before any number is reported, and a negative or fractional
+// depositCents is refused with the exact configuration error (never
+// timed).
+for (const c of SETTLE_REFUND_CENTS_CASES) {
+  checkSettleRefundCentsCase(settleRefundCents(c.inputs), c);
+}
+for (const bad of [{ depositCents: -1 }, { depositCents: 1.5 }]) {
+  try {
+    settleRefundCents(bad);
+    throw new Error(
+      "benchmark self-check failed: settleRefundCents invalid input",
+    );
+  } catch (e) {
+    if (
+      !(e instanceof Error) ||
+      e.message !==
+        "depositCents must be a finite non-negative integer number of cents"
+    ) {
+      throw e;
+    }
+  }
+}
+
+function benchSettleRefundCents(): number {
+  return measure(() => {
+    for (const c of SETTLE_REFUND_CENTS_CASES) {
+      checkSettleRefundCentsCase(settleRefundCents(c.inputs), c);
+    }
+  }, ITERATIONS);
+}
+
+// ---------------------------------------------------------------------
 // settlePartialRelease fixture: 4 fixed representative partial-release
 // inputs. Hand-computed expectations (fee charged on the released
 // amount only, via settleRelease with gross = released: proFee =
@@ -17853,6 +17969,10 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "Escrow.fromHistory (4 entries)", ops: benchFromHistory() },
   { path: "settleRelease (4 fixed inputs)", ops: benchSettleRelease() },
   { path: "settleRefund (4 fixed inputs)", ops: benchSettleRefund() },
+  {
+    path: "settleRefundCents (4 fixed inputs, integer cents)",
+    ops: benchSettleRefundCents(),
+  },
   {
     path: "settlePartialRelease (4 fixed inputs, 2 tranches)",
     ops: benchSettlePartialRelease(),
