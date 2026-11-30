@@ -146,3 +146,45 @@ test("ndjson: keyed (HMAC) chains need the audit key on both sides", () => {
   assert.throws(() => historyFromNdjson(text), /hash chain is broken/);
   assert.throws(() => historyFromNdjson(text, "wrong"), /hash chain is broken/);
 });
+
+test("ndjson: a JSON scalar line is rejected as a non-object entry", () => {
+  for (const scalar of ["42", '"x"', "null", "[1,2]"]) {
+    assert.throws(
+      () => historyFromNdjson(`${scalar}\n`),
+      /invalid ndjson: line 1: entry must be an object/
+    );
+  }
+});
+
+test("ndjson: a scalar line after a blank line reports its physical line", () => {
+  assert.throws(
+    () => historyFromNdjson("\n42\n"),
+    /invalid ndjson: line 2: entry must be an object/
+  );
+});
+
+test("ndjson: a scalar after a valid entry reports that entry's physical line", () => {
+  const lines = historyToNdjson(releasedEscrow()).trimEnd().split("\n");
+  assert.throws(
+    () => historyFromNdjson(`${lines[0]}\n42\n`),
+    /invalid ndjson: line 2: entry must be an object/
+  );
+});
+
+test("ndjson: a scalar error is reported before a later broken-chain entry", () => {
+  const lines = historyToNdjson(releasedEscrow()).trimEnd().split("\n");
+  const entry = JSON.parse(lines[1]) as EscrowHistoryEntry;
+  entry.note = "forged note";
+  lines[1] = JSON.stringify(entry);
+  assert.throws(
+    () => historyFromNdjson(`42\n${lines[1]}\n`),
+    /invalid ndjson: line 1: entry must be an object/
+  );
+});
+
+test("ndjson: a non-JSON line still wins over a later scalar line", () => {
+  assert.throws(
+    () => historyFromNdjson("{bad\n42\n"),
+    /invalid ndjson: line 1: not valid JSON/
+  );
+});
