@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3125 tests, all local
+npm test   # 3128 tests, all local
 ```
 
 ## Quickstart
@@ -214,7 +214,15 @@ the deadline and stale axes pick disjoint subsets of this batch
 too. (The executor pins the fixed screening `now` as each `EXPIRE`
 entry's `at`, so the appended entries are deterministic too; the
 demo prints no timestamp for them and its printed output stays
-deterministic.) The demo
+deterministic.) Before either executor runs, the demo rehearses
+both axes with `dryRun: true` over the same batches: the stale axis
+would act on the one stale escrow, the deadline axis would expire
+the past-deadline `FUNDED` escrow and classifies the `DISPUTED`
+one unexpirable — and a closing rehearsal segment prints both
+verdicts, the zero-residue check (no state or history change
+through either dry run), and the rehearsal==live match — the
+"rehearse first, then execute" shape a finance operator runs
+before any batch expiry. The demo
 then prints an allowed-events listing that runs
 `allowedEvents()` over all 8 states in transition-table order and
 prints one line per state — the query an escrow-list UI or a
@@ -2399,7 +2407,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3125 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3128 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

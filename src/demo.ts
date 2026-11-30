@@ -145,7 +145,16 @@
  * executor pins the fixed screening `now` as each EXPIRE entry's `at`
  * (no wall clock enters the audit history); the demo prints each
  * result's entry citation (seq/from/to/at, all pinned to the fixed
- * now), so its printed output stays byte-identical across runs. A stale-patrol section
+ * now), so its printed output stays byte-identical across runs.
+ * Before either executor runs, the demo rehearses both axes with
+ * `dryRun: true` over the SAME batches (backlog #1494) — the stale
+ * axis would act on the one stale escrow, the deadline axis would
+ * expire the FUNDED escrow and classifies the DISPUTED one
+ * unexpirable — and a closing rehearsal segment prints both
+ * verdicts, the zero-residue check (no state or history change
+ * through either dry run), and the rehearsal==live match, so a
+ * finance operator sees the "rehearse first, then execute" shape
+ * before any batch expiry runs for real. A stale-patrol section
  * then screens five more escrows with `staleEscrows` alone under a
  * patrol budget map (CREATED / FUNDED / RELEASED at 7 days, VERIFIED
  * unmapped): only the long-stuck FUNDED escrow is selected — the
@@ -635,6 +644,7 @@ import {
   type SettlementReportsSummaryDiff,
   type SettlementWebhook,
   type SettlementWebhookEndpoint,
+  type StaleEscrowAction,
   type StaleEscrowActionResult,
   type TransitionEdge,
   type WebhookDeliveryResult,
@@ -3952,6 +3962,40 @@ export interface DemoResult {
     escrowId: string;
     entry: EscrowHistoryEntry | undefined;
   }>;
+  /**
+   * Per-escrow outcomes of the `actOnStaleEscrows` dry run (backlog
+   * #1494) over {@link DemoResult.watchdogEscrows}, rehearsed BEFORE
+   * the live action ran: one entry, wouldAct true, acted false, no
+   * error, no entry — the rehearsal predicted exactly the live
+   * attempted set.
+   */
+  staleActionDryRunResults: StaleEscrowActionResult[];
+  /**
+   * True when the stale-axis dry run left every watchdog escrow
+   * untouched: same state and same history length before and after
+   * the rehearsal.
+   */
+  staleDryRunUnchanged: boolean;
+  /**
+   * Per-escrow outcomes of the `expireOverdueEscrows` dry run
+   * (backlog #1494) over {@link DemoResult.deadlineEscrows},
+   * rehearsed BEFORE the live executor ran: the DISPUTED escrow as
+   * `{wouldExpire: false, unexpirable: true}`, the FUNDED escrow as
+   * `{wouldExpire: true}` — both with `expired: false` and no entry.
+   */
+  deadlineExpireDryRunResults: ExpireOverdueResult[];
+  /**
+   * True when the deadline-axis dry run left every deadline escrow
+   * untouched: same state and same history length before and after
+   * the rehearsal.
+   */
+  deadlineDryRunUnchanged: boolean;
+  /**
+   * True when the dry-run selections on both axes equal the live
+   * attempted sets: the rehearsal predicted exactly what the live
+   * runs attempted — the point of rehearsing before executing.
+   */
+  watchdogDryRunMatchesLive: boolean;
   /**
    * The five stale-patrol escrows (backlog #506), in patrol order
    * (stale, exactly-at-budget, terminal, no-history, unmapped):
@@ -8414,6 +8458,25 @@ export async function runDemo(): Promise<DemoResult> {
     `  fan-out: ${fanoutResult.results.length} endpoints, ${fanoutResult.delivered} delivered, ${fanoutResult.failed} failed — every endpoint received byte-identical body bytes, each signature verifies under its own endpoint's secret only`,
   );
 
+  // --- Watchdog dry-run snapshot (backlog #1494): a rehearsal's
+  // zero-residue claim is checkable only against a snapshot taken
+  // BEFORE the dry run — state plus history length per escrow, in
+  // batch order, as one comparable string.
+  const snapshotEscrows = (escrows: readonly Escrow[]): string =>
+    escrows
+      .map((e) => `${e.id}:${e.state}:${e.history.length}`)
+      .join("|");
+  // The stale disposition, shared by the rehearsal and the live run
+  // below so the dry run predicts exactly the action that will run:
+  // dispatch EXPIRE as `watchdog`, pinned to the fixed `now`.
+  const staleExpireAction: StaleEscrowAction = (e) =>
+    e.dispatch(
+      "EXPIRE",
+      "Stale in current state past the 7-day budget — expired by watchdog",
+      undefined,
+      { actor: "watchdog", at: DEMO_STALE_NOW },
+    );
+
   // --- Watchdog screening: staleEscrows (dwell) vs expiredEscrows ---
   // Two production screening axes over one fresh batch of three
   // escrows, all on the fixed DEMO_STALE_NOW — see the fixture
@@ -8483,15 +8546,48 @@ export async function runDemo(): Promise<DemoResult> {
   lines.push(
     `  stale vs expired on the same batch: stale [${staleSelected.map((e) => e.id).join(", ")}], expired [${expiredSelected.map((e) => e.id).join(", ")}] — different axes, different subsets (dwell in the current state vs absolute deadline)`,
   );
+  // --- Watchdog dry-run rehearsal, stale axis (backlog #1494): run
+  // the same stale disposition over the SAME batch with
+  // `dryRun: true` BEFORE the live run — the executor screens the
+  // same set in the same order but calls the action for none of
+  // them, so the rehearsal must predict exactly the live attempted
+  // set (one entry, wouldAct true, acted false, no error, no
+  // entry) and leave every escrow's state and history length
+  // untouched. Any drift fails the demo outright: a rehearsal that
+  // disagrees with the run it previews is worse than no rehearsal.
+  const watchdogSnapshotBeforeDryRun = snapshotEscrows(watchdogEscrows);
+  const staleActionDryRunResults = actOnStaleEscrows(
+    watchdogEscrows,
+    staleExpireAction,
+    staleMaxAgeByState,
+    staleNow,
+    { dryRun: true },
+  );
+  if (
+    staleActionDryRunResults.length !== staleSelected.length ||
+    staleActionDryRunResults.some(
+      (result, i) =>
+        result.escrow !== staleSelected[i] ||
+        result.wouldAct !== true ||
+        result.acted !== false ||
+        result.error !== undefined ||
+        result.entry !== undefined,
+    )
+  ) {
+    throw new Error(
+      "demo fixture broken: actOnStaleEscrows dry run does not predict the live stale selection (expected one result, wouldAct true, acted false, no error, no entry, for the stale escrow)",
+    );
+  }
+  const staleDryRunUnchanged =
+    snapshotEscrows(watchdogEscrows) === watchdogSnapshotBeforeDryRun;
+  if (!staleDryRunUnchanged) {
+    throw new Error(
+      "demo fixture broken: actOnStaleEscrows dry run changed a watchdog escrow (state or history length moved during the rehearsal)",
+    );
+  }
   const staleActionResults = actOnStaleEscrows(
     watchdogEscrows,
-    (e) =>
-      e.dispatch(
-        "EXPIRE",
-        "Stale in current state past the 7-day budget — expired by watchdog",
-        undefined,
-        { actor: "watchdog", at: DEMO_STALE_NOW },
-      ),
+    staleExpireAction,
     staleMaxAgeByState,
     staleNow,
   );
@@ -8577,6 +8673,45 @@ export async function runDemo(): Promise<DemoResult> {
   lines.push(
     `  expiredEscrows selection: [${deadlineExpiredSelected.map((e) => e.id).join(", ")}] — the stale-only escrow ${deadlineStaleEscrow.id} is not selected (its deadline is still ahead)`,
   );
+  // --- Watchdog dry-run rehearsal, deadline axis (backlog #1494):
+  // same shape as the stale axis above — `dryRun: true` over the
+  // SAME batch BEFORE the live executor runs. The prediction must
+  // match the live attempted set exactly: the DISPUTED escrow as
+  // `{wouldExpire: false, unexpirable: true}` (its state has no
+  // EXPIRE edge, so the live run classifies it the same way), the
+  // FUNDED escrow as `{wouldExpire: true}` — both with
+  // `expired: false` and no entry — and the rehearsal must leave
+  // every escrow's state and history length untouched.
+  const deadlineSnapshotBeforeDryRun = snapshotEscrows(deadlineEscrows);
+  const deadlineExpireDryRunResults = expireOverdueEscrows(
+    deadlineEscrows,
+    staleNow,
+    { dryRun: true },
+  );
+  if (
+    deadlineExpireDryRunResults.length !==
+      deadlineExpiredSelected.length ||
+    deadlineExpireDryRunResults.some(
+      (result, i) => result.escrow !== deadlineExpiredSelected[i],
+    ) ||
+    deadlineExpireDryRunResults[0]?.wouldExpire !== false ||
+    deadlineExpireDryRunResults[0]?.unexpirable !== true ||
+    deadlineExpireDryRunResults[1]?.wouldExpire !== true ||
+    deadlineExpireDryRunResults.some(
+      (result) => result.expired !== false || result.entry !== undefined,
+    )
+  ) {
+    throw new Error(
+      "demo fixture broken: expireOverdueEscrows dry run does not predict the live deadline selection (expected the DISPUTED escrow unexpirable and the FUNDED escrow wouldExpire, both expired false with no entry)",
+    );
+  }
+  const deadlineDryRunUnchanged =
+    snapshotEscrows(deadlineEscrows) === deadlineSnapshotBeforeDryRun;
+  if (!deadlineDryRunUnchanged) {
+    throw new Error(
+      "demo fixture broken: expireOverdueEscrows dry run changed a deadline escrow (state or history length moved during the rehearsal)",
+    );
+  }
   const deadlineExpireResults = expireOverdueEscrows(
     deadlineEscrows,
     staleNow,
@@ -8635,6 +8770,45 @@ export async function runDemo(): Promise<DemoResult> {
   lines.push(
     `  deadline vs stale on the same batch: expired [${deadlineExpiredSelected.map((e) => e.id).join(", ")}], stale [${deadlineStaleSelected.map((e) => e.id).join(", ")}] — different axes, different subsets (absolute deadline vs dwell in the current state)`,
     `  non-expired escrows untouched: ${deadlineStaleEscrow.id} still ${deadlineStaleEscrow.state}`,
+  );
+
+  // --- Watchdog dry-run rehearsal (backlog #1494): the closing
+  // segment — both dry runs above already ran, BEFORE the live
+  // executors, over the same batches; this prints what they
+  // predicted, that neither left any residue, and that the
+  // rehearsal matched the live attempted sets on both axes. The
+  // verdicts are computed from the stored dry-run results, not
+  // re-derived, so the printed lines can never disagree with the
+  // rehearsal itself. A finance operator about to expire a batch
+  // runs exactly this shape first: rehearse, read the would-be
+  // set, then execute.
+  const staleDryRunIds = staleActionDryRunResults.map((r) => r.escrow.id);
+  const deadlineDryRunIds = deadlineExpireDryRunResults.map(
+    (r) => r.escrow.id,
+  );
+  const deadlineWouldExpireIds = deadlineExpireDryRunResults
+    .filter((r) => r.wouldExpire === true)
+    .map((r) => r.escrow.id);
+  const deadlineUnexpirableIds = deadlineExpireDryRunResults
+    .filter((r) => r.unexpirable === true)
+    .map((r) => r.escrow.id);
+  const watchdogDryRunMatchesLive =
+    staleDryRunIds.join(",") ===
+      staleActionResults.map((r) => r.escrow.id).join(",") &&
+    deadlineDryRunIds.join(",") ===
+      deadlineExpireResults.map((r) => r.escrow.id).join(",");
+  if (!watchdogDryRunMatchesLive) {
+    throw new Error(
+      "demo fixture broken: watchdog dry-run selections do not match the live attempted sets (rehearsal must predict exactly what the live runs attempted)",
+    );
+  }
+  lines.push(
+    "",
+    "Watchdog dry-run rehearsal (rehearse first, zero side effects, then execute):",
+    `  stale axis: actOnStaleEscrows dry run over the same batch — would act [${staleDryRunIds.join(", ")}], ${staleActionDryRunResults.length} rehearsed, 0 acted, 0 errors, 0 entries appended`,
+    `  deadline axis: expireOverdueEscrows dry run over the same batch — would expire [${deadlineWouldExpireIds.join(", ")}], ${deadlineWouldExpireIds.length} would expire, ${deadlineUnexpirableIds.length} unexpirable (${deadlineUnexpirableIds.join(", ")}, DISPUTED has no EXPIRE edge), 0 expired, 0 entries appended`,
+    `  rehearsal left zero residue: all ${watchdogEscrows.length + deadlineEscrows.length} escrows kept their state and history length through both dry runs`,
+    `  rehearsal matched the live run: dry-run selections [${staleDryRunIds.join(", ")}] / [${deadlineDryRunIds.join(", ")}] equal the live attempted sets on both axes — rehearse, then execute`,
   );
 
   // --- Stale patrol: staleEscrows / maxAgeByState edge forms ---
@@ -15548,6 +15722,11 @@ export async function runDemo(): Promise<DemoResult> {
       escrowId: result.escrow.id,
       entry: result.entry,
     })),
+    staleActionDryRunResults,
+    staleDryRunUnchanged,
+    deadlineExpireDryRunResults,
+    deadlineDryRunUnchanged,
+    watchdogDryRunMatchesLive,
     patrolEscrows,
     patrolStaleSelected,
     patrolStaleActionResults,

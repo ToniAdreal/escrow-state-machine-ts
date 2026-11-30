@@ -3721,6 +3721,145 @@ test("demo deadline watchdog entry citations are deterministic: two runs print b
   assert.deepEqual(a.deadlineExpireEntryRefs, b.deadlineExpireEntryRefs);
 });
 
+test("demo watchdog dry-run rehearsal predicts both live selections and leaves zero residue (backlog #1494)", async () => {
+  const {
+    watchdogEscrows,
+    staleSelected,
+    staleActionResults,
+    staleActionDryRunResults,
+    staleDryRunUnchanged,
+    deadlineEscrows,
+    deadlineExpiredSelected,
+    deadlineExpireResults,
+    deadlineExpireDryRunResults,
+    deadlineDryRunUnchanged,
+    watchdogDryRunMatchesLive,
+  } = await runDemo();
+
+  // Stale axis: the rehearsal ran over the same batch BEFORE the live
+  // action — one result, for the same escrow object as the stale
+  // selection, wouldAct true, acted false, no error, no entry.
+  assert.equal(staleActionDryRunResults.length, 1);
+  assert.equal(staleActionDryRunResults[0].escrow, watchdogEscrows[0]);
+  assert.equal(staleActionDryRunResults[0].escrow, staleSelected[0]);
+  assert.equal(staleActionDryRunResults[0].wouldAct, true);
+  assert.equal(staleActionDryRunResults[0].acted, false);
+  assert.equal(staleActionDryRunResults[0].error, undefined);
+  assert.equal(staleActionDryRunResults[0].entry, undefined);
+  assert.equal(staleDryRunUnchanged, true);
+  // Deadline axis: same batch, same order as the expired selection —
+  // the DISPUTED escrow as unexpirable, the FUNDED escrow as
+  // would-expire, both expired false with no entry.
+  assert.equal(deadlineExpireDryRunResults.length, 2);
+  assert.equal(deadlineExpireDryRunResults[0].escrow, deadlineEscrows[0]);
+  assert.equal(deadlineExpireDryRunResults[0].escrow, deadlineExpiredSelected[0]);
+  assert.equal(deadlineExpireDryRunResults[0].wouldExpire, false);
+  assert.equal(deadlineExpireDryRunResults[0].unexpirable, true);
+  assert.equal(deadlineExpireDryRunResults[0].expired, false);
+  assert.equal(deadlineExpireDryRunResults[0].entry, undefined);
+  assert.equal(deadlineExpireDryRunResults[1].escrow, deadlineEscrows[1]);
+  assert.equal(deadlineExpireDryRunResults[1].escrow, deadlineExpiredSelected[1]);
+  assert.equal(deadlineExpireDryRunResults[1].wouldExpire, true);
+  assert.equal(deadlineExpireDryRunResults[1].expired, false);
+  assert.equal(deadlineExpireDryRunResults[1].entry, undefined);
+  assert.equal(deadlineDryRunUnchanged, true);
+  // The rehearsal predicted exactly what the live runs attempted, on
+  // both axes — the same escrow objects, in the same order.
+  assert.equal(watchdogDryRunMatchesLive, true);
+  assert.deepEqual(
+    staleActionDryRunResults.map((r) => r.escrow.id),
+    staleActionResults.map((r) => r.escrow.id),
+  );
+  assert.deepEqual(
+    deadlineExpireDryRunResults.map((r) => r.escrow.id),
+    deadlineExpireResults.map((r) => r.escrow.id),
+  );
+  // Zero residue, read off the escrows themselves rather than the
+  // flags: the live runs are the only thing that moved anything —
+  // the stale escrow EXPIRED with exactly one appended EXPIRE entry
+  // (history 1 -> 2), the deadline FUNDED escrow likewise (1 -> 2),
+  // and every other escrow in both batches is untouched (the
+  // overdue-only escrow keeps its FUND + SUBMIT entries, 2).
+  assert.deepEqual(
+    watchdogEscrows.map((e) => e.history.length),
+    [2, 2, 1],
+  );
+  assert.deepEqual(
+    deadlineEscrows.map((e) => e.history.length),
+    [2, 2, 1],
+  );
+});
+
+test("demo lines print the watchdog dry-run rehearsal section after the deadline watchdog and before the stale patrol (backlog #1494)", async () => {
+  const { lines } = await runDemo();
+  const text = lines.join("\n");
+
+  assert.match(
+    text,
+    /Watchdog dry-run rehearsal \(rehearse first, zero side effects, then execute\):/,
+  );
+  assert.ok(
+    text.includes(
+      "  stale axis: actOnStaleEscrows dry run over the same batch — would act [DEMO-ESC-004], 1 rehearsed, 0 acted, 0 errors, 0 entries appended",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  deadline axis: expireOverdueEscrows dry run over the same batch — would expire [DEMO-ESC-008], 1 would expire, 1 unexpirable (DEMO-ESC-007, DISPUTED has no EXPIRE edge), 0 expired, 0 entries appended",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  rehearsal left zero residue: all 6 escrows kept their state and history length through both dry runs",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  rehearsal matched the live run: dry-run selections [DEMO-ESC-004] / [DEMO-ESC-007, DEMO-ESC-008] equal the live attempted sets on both axes — rehearse, then execute",
+    ),
+  );
+  // Position: the rehearsal segment closes the watchdog pair — after
+  // the deadline watchdog's summary line, before the stale patrol.
+  const deadlineAt = text.indexOf("Deadline watchdog (expiredEscrows");
+  const rehearsalAt = text.indexOf("Watchdog dry-run rehearsal");
+  const patrolAt = text.indexOf("Stale patrol (staleEscrows");
+  assert.ok(deadlineAt < rehearsalAt);
+  assert.ok(rehearsalAt < patrolAt);
+  assert.ok(
+    text.indexOf("  non-expired escrows untouched: DEMO-ESC-009 still FUNDED") <
+      rehearsalAt,
+    "rehearsal segment must follow the deadline watchdog's closing line",
+  );
+});
+
+test("demo watchdog dry-run rehearsal lines are deterministic: two runs print byte-identical rehearsal lines (backlog #1494)", async () => {
+  const segment = (ls: string[]) => {
+    const start = ls.indexOf(
+      "Watchdog dry-run rehearsal (rehearse first, zero side effects, then execute):",
+    );
+    return ls.slice(start, start + 5);
+  };
+  const a = await runDemo();
+  const b = await runDemo();
+  // Header + one line per axis + zero-residue line + match line; every
+  // value is pinned to the fixed screening `now`, so no normalization
+  // is needed.
+  const segA = segment(a.lines);
+  assert.equal(segA.length, 5);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(
+    a.staleActionDryRunResults.map((r) => r.escrow.id),
+    b.staleActionDryRunResults.map((r) => r.escrow.id),
+  );
+  assert.deepEqual(
+    a.deadlineExpireDryRunResults.map((r) => r.escrow.id),
+    b.deadlineExpireDryRunResults.map((r) => r.escrow.id),
+  );
+  assert.equal(a.staleDryRunUnchanged, b.staleDryRunUnchanged);
+  assert.equal(a.deadlineDryRunUnchanged, b.deadlineDryRunUnchanged);
+  assert.equal(a.watchdogDryRunMatchesLive, b.watchdogDryRunMatchesLive);
+});
+
 test("demo shows the allowed-events listing: every state's events match the hand-pinned table, cross-checked against the transition table", async () => {
   const { allowedEventsByState, mainEscrowAllowedEvents, escrow, lines } =
     await runDemo();
