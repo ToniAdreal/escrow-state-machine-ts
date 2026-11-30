@@ -596,6 +596,7 @@ import {
   staleEscrows,
   stateAtFromHistory,
   stateDiagram,
+  stuckEscrows,
   summarizeSettlementReports,
   transitionTable,
   transitionTableJson,
@@ -3996,6 +3997,21 @@ export interface DemoResult {
    * runs attempted — the point of rehearsing before executing.
    */
   watchdogDryRunMatchesLive: boolean;
+  /**
+   * `stuckEscrows` selection over {@link DemoResult.deadlineEscrows}
+   * on the fixed demo `now`, screened AFTER the executor ran: just
+   * the DISPUTED escrow — the FUNDED one is now EXPIRED (terminal)
+   * and the stale-only one was never overdue. It must equal the
+   * executor's own `unexpirable` list in
+   * {@link DemoResult.deadlineExpireResults}.
+   */
+  deadlineStuckSelected: Escrow[];
+  /**
+   * True when the stuck escrow kept its state (DISPUTED) and its
+   * history length through the dry run and the live executor run:
+   * the executor never dispatched for it, so nothing was appended.
+   */
+  deadlineStuckUnchanged: boolean;
   /**
    * The five stale-patrol escrows (backlog #506), in patrol order
    * (stale, exactly-at-budget, terminal, no-history, unmapped):
@@ -8683,6 +8699,12 @@ export async function runDemo(): Promise<DemoResult> {
   // `expired: false` and no entry — and the rehearsal must leave
   // every escrow's state and history length untouched.
   const deadlineSnapshotBeforeDryRun = snapshotEscrows(deadlineEscrows);
+  // The stuck escrow's own pre-run snapshot: the stuck-screening
+  // segment below screens it AFTER the executor ran, so its
+  // "unchanged" claim is checkable only against state + history
+  // length captured here, before either the dry run or the live run.
+  const stuckEscrowSnapshotBeforeDryRun =
+    `${unexpirableEscrow.state}:${unexpirableEscrow.history.length}`;
   const deadlineExpireDryRunResults = expireOverdueEscrows(
     deadlineEscrows,
     staleNow,
@@ -8809,6 +8831,80 @@ export async function runDemo(): Promise<DemoResult> {
     `  deadline axis: expireOverdueEscrows dry run over the same batch — would expire [${deadlineWouldExpireIds.join(", ")}], ${deadlineWouldExpireIds.length} would expire, ${deadlineUnexpirableIds.length} unexpirable (${deadlineUnexpirableIds.join(", ")}, DISPUTED has no EXPIRE edge), 0 expired, 0 entries appended`,
     `  rehearsal left zero residue: all ${watchdogEscrows.length + deadlineEscrows.length} escrows kept their state and history length through both dry runs`,
     `  rehearsal matched the live run: dry-run selections [${staleDryRunIds.join(", ")}] / [${deadlineDryRunIds.join(", ")}] equal the live attempted sets on both axes — rehearse, then execute`,
+  );
+
+  // --- Stuck-escrow screening: stuckEscrows over the deadline batch
+  // AFTER the executor ran (backlog #1500) ---
+  // The screening half the deadline watchdog could not show: the
+  // executor's own run classified the DISPUTED escrow unexpirable
+  // and moved on, but a reader never saw what an operator does
+  // with the overdue escrows expiry can never clear. This segment
+  // screens the SAME batch at the same fixed `now`, after the live
+  // run, with `stuckEscrows()`:
+  //   DEMO-ESC-007 is still DISPUTED and still past its deadline —
+  //     overdue, and DISPUTED has no EXPIRE edge, so it is stuck:
+  //     it needs an arbitrator, not another expiry attempt.
+  //   DEMO-ESC-008 is now EXPIRED (terminal) — no longer overdue,
+  //     so the next screening drops it.
+  //   DEMO-ESC-009 was never overdue (deadline still ahead) — so
+  //     neither selector picks it.
+  // Hand-written expectations: `stuckEscrows()` selects exactly
+  // [DEMO-ESC-007]; that set equals the executor's own
+  // `unexpirable` list from `deadlineExpireResults` — two
+  // independent derivations of the same set (selector vs executor
+  // classification); stuck + expirable partitions the
+  // pre-execution overdue set (`deadlineExpiredSelected`), no
+  // overlap and no gap; and the stuck escrow kept its state
+  // (DISPUTED) and history length through the dry run and the live
+  // run — the executor never dispatched for it, so nothing was
+  // appended. The segment is pure screening: it dispatches nothing
+  // and mutates nothing.
+  const deadlineStuckSelected = stuckEscrows(deadlineEscrows, staleNow);
+  const deadlineStuckUnexpirableIds = deadlineExpireResults
+    .filter((result) => result.unexpirable === true)
+    .map((result) => result.escrow.id);
+  const deadlineStuckExpirable = deadlineExpiredSelected.filter(
+    (escrow) => !deadlineStuckSelected.includes(escrow),
+  );
+  const deadlineStuckPartitionHolds =
+    deadlineStuckSelected.length + deadlineStuckExpirable.length ===
+      deadlineExpiredSelected.length &&
+    deadlineStuckSelected.every((escrow) =>
+      deadlineExpiredSelected.includes(escrow),
+    ) &&
+    deadlineStuckExpirable.every((escrow) =>
+      deadlineExpiredSelected.includes(escrow),
+    ) &&
+    deadlineStuckSelected.every(
+      (escrow) => !deadlineStuckExpirable.includes(escrow),
+    );
+  const deadlineStuckUnchanged =
+    `${unexpirableEscrow.state}:${unexpirableEscrow.history.length}` ===
+    stuckEscrowSnapshotBeforeDryRun;
+  if (
+    deadlineStuckSelected.length !== 1 ||
+    deadlineStuckSelected[0] !== unexpirableEscrow ||
+    deadlineStuckUnexpirableIds.join(",") !==
+      deadlineStuckSelected.map((escrow) => escrow.id).join(",") ||
+    !deadlineStuckPartitionHolds ||
+    !deadlineStuckUnchanged ||
+    unexpirableEscrow.state !== "DISPUTED"
+  ) {
+    throw new Error(
+      "demo fixture broken: stuckEscrows selection must be exactly the DISPUTED escrow, equal the executor's unexpirable list, partition the overdue set with the expirable remainder, and leave the stuck escrow's state and history length untouched through the dry run and the live run",
+    );
+  }
+  lines.push(
+    "",
+    "Stuck-escrow screening (stuckEscrows routes the unexpirable overdue set to arbitration):",
+    `  screened at: ${staleNow.toISOString()} — the same fixed screening now, over the same deadline batch AFTER the executor ran`,
+    `  stuckEscrows([${deadlineEscrows.map((e) => e.id).join(", ")}], ${staleNow.toISOString()}): [${deadlineStuckSelected.map((e) => e.id).join(", ")}] (${deadlineStuckSelected.length} stuck) — only the DISPUTED escrow: overdue, and DISPUTED has no EXPIRE edge`,
+    `  executor unexpirable list: [${deadlineStuckUnexpirableIds.join(", ")}] — the same set, derived independently by expireOverdueEscrows' classification`,
+    `  partition: stuck [${deadlineStuckSelected.map((e) => e.id).join(", ")}] + expirable [${deadlineStuckExpirable.map((e) => e.id).join(", ")}] == overdue [${deadlineExpiredSelected.map((e) => e.id).join(", ")}]: ${deadlineStuckPartitionHolds} (no overlap, no omission — every overdue escrow is in exactly one side)`,
+    `  ${unexpirableEscrow.id}: still ${unexpirableEscrow.state}, history ${unexpirableEscrow.history.length} entries — the executor never dispatched for it, so nothing was appended`,
+    `  ${expirableEscrow.id}: now ${expirableEscrow.state} (terminal) — no longer overdue, so the next screening drops it`,
+    `  ${deadlineStaleEscrow.id}: never overdue (deadline ${deadlineStaleEscrow.getDeadline()} still ahead) — selected by neither, untouched in ${deadlineStaleEscrow.state}`,
+    `  routing: stuck [${deadlineStuckSelected.map((e) => e.id).join(", ")}] -> an arbitrator (a human decision, not another expiry attempt); the expirable side already expired, so the next screening round sees only the stuck escrow`,
   );
 
   // --- Stale patrol: staleEscrows / maxAgeByState edge forms ---
@@ -15727,6 +15823,8 @@ export async function runDemo(): Promise<DemoResult> {
     deadlineExpireDryRunResults,
     deadlineDryRunUnchanged,
     watchdogDryRunMatchesLive,
+    deadlineStuckSelected,
+    deadlineStuckUnchanged,
     patrolEscrows,
     patrolStaleSelected,
     patrolStaleActionResults,

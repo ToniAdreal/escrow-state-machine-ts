@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3133 tests, all local
+npm test   # 3136 tests, all local
 ```
 
 ## Quickstart
@@ -222,7 +222,15 @@ one unexpirable — and a closing rehearsal segment prints both
 verdicts, the zero-residue check (no state or history change
 through either dry run), and the rehearsal==live match — the
 "rehearse first, then execute" shape a finance operator runs
-before any batch expiry. The demo
+before any batch expiry. The demo then screens the same deadline
+batch once more with `stuckEscrows()` after the executor ran:
+only the past-deadline `DISPUTED` escrow is stuck — the `FUNDED`
+one is now `EXPIRED` (terminal) and the stale-only one was never
+overdue — the stuck set equals the executor's own `unexpirable`
+list, stuck + expirable partitions the overdue set, and the stuck
+escrow kept its `DISPUTED` state and history length through the
+dry run and the live run, so the operator routes it to an
+arbitrator instead of retrying expiry. The demo
 then prints an allowed-events listing that runs
 `allowedEvents()` over all 8 states in transition-table order and
 prints one line per state — the query an escrow-list UI or a
@@ -2407,7 +2415,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3133 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3136 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

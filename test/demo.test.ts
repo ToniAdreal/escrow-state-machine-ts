@@ -3860,6 +3860,141 @@ test("demo watchdog dry-run rehearsal lines are deterministic: two runs print by
   assert.equal(a.watchdogDryRunMatchesLive, b.watchdogDryRunMatchesLive);
 });
 
+test("demo stuck-escrow screening selects only the DISPUTED escrow, matches the executor's unexpirable list, and leaves it untouched (backlog #1500)", async () => {
+  const {
+    deadlineEscrows,
+    deadlineExpiredSelected,
+    deadlineExpireResults,
+    deadlineStuckSelected,
+    deadlineStuckUnchanged,
+  } = await runDemo();
+
+  // Screened AFTER the executor ran, over the same deadline batch:
+  // the DISPUTED escrow is still overdue with no EXPIRE edge, the
+  // FUNDED one is now EXPIRED (terminal), the stale-only one was
+  // never overdue.
+  assert.deepEqual(
+    deadlineStuckSelected.map((e) => e.id),
+    [DEMO_UNEXPIRABLE_ESCROW_ID],
+  );
+  assert.equal(deadlineStuckSelected[0], deadlineEscrows[0]);
+  // The selector's set equals the executor's own classification —
+  // two independent derivations of the same unexpirable set.
+  assert.deepEqual(
+    deadlineExpireResults
+      .filter((result) => result.unexpirable === true)
+      .map((result) => result.escrow.id),
+    deadlineStuckSelected.map((e) => e.id),
+  );
+  // Stuck + expirable partitions the pre-execution overdue set.
+  const expirable = deadlineExpiredSelected.filter(
+    (escrow) => !deadlineStuckSelected.includes(escrow),
+  );
+  assert.deepEqual(
+    expirable.map((e) => e.id),
+    [DEMO_EXPIRABLE_ESCROW_ID],
+  );
+  assert.equal(
+    deadlineStuckSelected.length + expirable.length,
+    deadlineExpiredSelected.length,
+  );
+  // The stuck escrow is untouched by the whole watchdog pair: still
+  // DISPUTED, history still FUND + DISPUTE (2 entries — setDeadline
+  // appends none), and the flag says so.
+  assert.equal(deadlineStuckUnchanged, true);
+  assert.equal(deadlineEscrows[0].state, "DISPUTED");
+  assert.equal(deadlineEscrows[0].history.length, 2);
+  assert.equal(deadlineEscrows[0].history[0].event, "FUND");
+  assert.equal(deadlineEscrows[0].history[1].event, "DISPUTE");
+  // The other two batch members, for contrast: the expirable one
+  // expired (FUND + EXPIRE), the stale-only one was never attempted
+  // and is still FUNDED with its single FUND entry.
+  assert.equal(deadlineEscrows[1].state, "EXPIRED");
+  assert.equal(deadlineEscrows[1].history.length, 2);
+  assert.equal(deadlineEscrows[2].state, "FUNDED");
+  assert.equal(deadlineEscrows[2].history.length, 1);
+});
+
+test("demo lines print the stuck-escrow screening section after the watchdog dry-run rehearsal and before the stale patrol (backlog #1500)", async () => {
+  const { lines } = await runDemo();
+  const text = lines.join("\n");
+
+  assert.match(
+    text,
+    /Stuck-escrow screening \(stuckEscrows routes the unexpirable overdue set to arbitration\):/,
+  );
+  assert.ok(
+    text.includes(
+      `  screened at: ${DEMO_STALE_NOW} — the same fixed screening now, over the same deadline batch AFTER the executor ran`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  stuckEscrows([DEMO-ESC-007, DEMO-ESC-008, DEMO-ESC-009], ${DEMO_STALE_NOW}): [DEMO-ESC-007] (1 stuck) — only the DISPUTED escrow: overdue, and DISPUTED has no EXPIRE edge`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  executor unexpirable list: [DEMO-ESC-007] — the same set, derived independently by expireOverdueEscrows' classification",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  partition: stuck [DEMO-ESC-007] + expirable [DEMO-ESC-008] == overdue [DEMO-ESC-007, DEMO-ESC-008]: true (no overlap, no omission — every overdue escrow is in exactly one side)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  DEMO-ESC-007: still DISPUTED, history 2 entries — the executor never dispatched for it, so nothing was appended",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  DEMO-ESC-008: now EXPIRED (terminal) — no longer overdue, so the next screening drops it",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  DEMO-ESC-009: never overdue (deadline ${DEMO_DEADLINE_STALE_DEADLINE} still ahead) — selected by neither, untouched in FUNDED`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  routing: stuck [DEMO-ESC-007] -> an arbitrator (a human decision, not another expiry attempt); the expirable side already expired, so the next screening round sees only the stuck escrow",
+    ),
+  );
+  // Position: the stuck screening closes the watchdog pair — after
+  // the dry-run rehearsal's closing line, before the stale patrol.
+  const rehearsalAt = text.indexOf("Watchdog dry-run rehearsal");
+  const stuckAt = text.indexOf("Stuck-escrow screening");
+  const patrolAt = text.indexOf("Stale patrol (staleEscrows");
+  assert.ok(rehearsalAt < stuckAt);
+  assert.ok(stuckAt < patrolAt);
+});
+
+test("demo stuck-escrow screening lines are deterministic: two runs print byte-identical stuck lines (backlog #1500)", async () => {
+  const segment = (ls: string[]) => {
+    const start = ls.indexOf(
+      "Stuck-escrow screening (stuckEscrows routes the unexpirable overdue set to arbitration):",
+    );
+    return ls.slice(start, start + 10);
+  };
+  const a = await runDemo();
+  const b = await runDemo();
+  // Header + screened-at + selection + unexpirable list + partition
+  // + one line per batch escrow + routing line; every value is
+  // pinned to the fixed screening `now`, so no normalization is
+  // needed.
+  const segA = segment(a.lines);
+  assert.equal(segA.length, 10);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(
+    a.deadlineStuckSelected.map((e) => e.id),
+    b.deadlineStuckSelected.map((e) => e.id),
+  );
+  assert.equal(a.deadlineStuckUnchanged, b.deadlineStuckUnchanged);
+});
+
 test("demo shows the allowed-events listing: every state's events match the hand-pinned table, cross-checked against the transition table", async () => {
   const { allowedEventsByState, mainEscrowAllowedEvents, escrow, lines } =
     await runDemo();
