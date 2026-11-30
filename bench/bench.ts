@@ -1894,6 +1894,23 @@
  *      the exact `depositCents must be a finite non-negative integer
  *      number of cents` error. Pure safe-integer arithmetic, no float
  *      round-trip, no state, no network.
+ * 105. arbitrated-split settlement in float dollars —
+ *      `settleArbitrationSplit(inputs)` over the #1449 golden
+ *      70/30 split (gross 10,630, creator 7,441 at 500 bps) — the
+ *      dollar twin of row 102, and the arbitration settlement's
+ *      default calling convention. One measured op is a single
+ *      call on that split. Every timed iteration checks the split
+ *      against its hand-written expectations (proFee 372.05,
+ *      creator net 7,068.95, sponsor 3,189, outflow 10,630,
+ *      balanced) and the creator leg against the independent
+ *      `settlePartialRelease` call on the same amount. The
+ *      credits variant (100 referral credits -> creator net
+ *      6,968.95, sponsor unchanged), the half-up 1.15-at-5000-bps
+ *      edge (fee 0.57 here — float dust — versus 58 cents exactly
+ *      in the cents twin), the golden split's agreement with the
+ *      cents `settleArbitrationSplitCents` at exactly x100, and
+ *      the over-gross refusal are pinned once, outside the
+ *      timed loop.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2011,7 +2028,9 @@ import {
   type PartialSettlementInputs,
   type PartialReleasesInputs,
   type PartialReleasesInputsCents,
+  type ArbitrationSplitSettlement,
   type ArbitrationSplitSettlementCents,
+  type ArbitrationSplitSettlementInputs,
   type ArbitrationSplitSettlementInputsCents,
   type SettlementReport,
   type SettlementAgingResult,
@@ -14803,6 +14822,170 @@ function benchSettleArbitrationSplitCents(): number {
 }
 
 // ---------------------------------------------------------------------
+// settleArbitrationSplit fixture: the dollar twin of the #1449 golden
+// 70/30 split — the same split the cents row (#1461) times, in float
+// dollars, because the dollar helper is the arbitration settlement's
+// default calling convention. Hand-computed expectations, never
+// re-derived through settleArbitrationSplit itself:
+//   1. golden split: gross 10,630, creator 7,441 at 500 bps, no
+//      credits -> proFee 372.05 (7,441 * 500 / 10,000 exactly),
+//      creator net 7,068.95, sponsor 3,189, total outflow
+//      10,630, balanced — agrees with the cents twin at exactly
+//      x100, and the creator leg is the single partial release
+//      of 7,441 against the same gross at the same fee.
+//   2. golden split with credits: the same split with 100
+//      referral credits -> creator net 6,968.95, sponsor still
+//      3,189: credits land on the creator leg only, never on the
+//      sponsor share.
+//   3. half-up edge: gross 1.15, creator 1.15 at 5000 bps -> the
+//      exact fee is 0.575, half-up rounded to 0.58 in exact
+//      arithmetic, but the dollar twin fees 0.57 here (binary-float
+//      dust) — the documented divergence from the cents twin
+//      (58 cents), pinned so the row never silently re-agrees.
+// ---------------------------------------------------------------------
+const SETTLE_ARBITRATION_SPLIT_CASES: ReadonlyArray<{
+  inputs: ArbitrationSplitSettlementInputs;
+  proFee: number;
+  creatorNet: number;
+  sponsor: number;
+  totalOutflow: number;
+}> = [
+  {
+    inputs: { gross: 10_630, creator: 7_441, proFeeBps: 500 },
+    proFee: 372.05,
+    creatorNet: 7_068.95,
+    sponsor: 3_189,
+    totalOutflow: 10_630,
+  },
+  {
+    inputs: {
+      gross: 10_630,
+      creator: 7_441,
+      proFeeBps: 500,
+      referralCredits: 100,
+    },
+    proFee: 372.05,
+    creatorNet: 6_968.95,
+    sponsor: 3_189,
+    totalOutflow: 10_630,
+  },
+  {
+    inputs: { gross: 1.15, creator: 1.15, proFeeBps: 5000 },
+    proFee: 0.57,
+    creatorNet: 0.58,
+    sponsor: 0,
+    totalOutflow: 1.15,
+  },
+];
+
+function checkSettleArbitrationSplitCase(
+  result: ArbitrationSplitSettlement,
+  expected: (typeof SETTLE_ARBITRATION_SPLIT_CASES)[number],
+): void {
+  if (
+    result.gross !== expected.inputs.gross ||
+    result.creator !== expected.inputs.creator ||
+    result.sponsor !== expected.sponsor ||
+    result.proFee !== expected.proFee ||
+    result.referralCredits !== (expected.inputs.referralCredits ?? 0) ||
+    result.creatorNet !== expected.creatorNet ||
+    result.totalOutflow !== expected.totalOutflow ||
+    result.balanced !== true ||
+    result.creatorNet + result.proFee + result.referralCredits +
+      result.sponsor !==
+      result.gross
+  ) {
+    throw new Error(
+      "benchmark self-check failed: settleArbitrationSplit",
+    );
+  }
+}
+
+// Pre-check outside timing: every fixture split settles to its
+// hand-written expectations before any number is reported, the
+// golden split's creator leg cross-checks against the independent
+// settlePartialRelease call and the golden split agrees with the
+// cents settleArbitrationSplitCents on the same inputs at exactly
+// x100, and the over-gross split is refused with the exact error
+// (never timed).
+for (const c of SETTLE_ARBITRATION_SPLIT_CASES) {
+  checkSettleArbitrationSplitCase(settleArbitrationSplit(c.inputs), c);
+}
+{
+  const golden = SETTLE_ARBITRATION_SPLIT_CASES[0];
+  const split = settleArbitrationSplit(golden.inputs);
+  const leg = settlePartialRelease({
+    gross: golden.inputs.gross,
+    released: golden.inputs.creator,
+    proFeeBps: golden.inputs.proFeeBps,
+  });
+  const cents = settleArbitrationSplitCents({
+    grossCents: golden.inputs.gross * 100,
+    creatorCents: golden.inputs.creator * 100,
+    proFeeBps: golden.inputs.proFeeBps,
+  });
+  if (
+    leg.proFee !== split.proFee ||
+    leg.net !== split.creatorNet ||
+    leg.remaining !== split.sponsor ||
+    cents.proFeeCents !== split.proFee * 100 ||
+    cents.creatorNetCents !== split.creatorNet * 100 ||
+    cents.sponsorCents !== split.sponsor * 100 ||
+    cents.totalOutflowCents !== split.totalOutflow * 100 ||
+    cents.balanced !== split.balanced
+  ) {
+    throw new Error(
+      "benchmark self-check failed: settleArbitrationSplit leg cross-check",
+    );
+  }
+}
+try {
+  settleArbitrationSplit({
+    gross: 10_630,
+    creator: 10_631,
+    proFeeBps: 500,
+  });
+  throw new Error(
+    "benchmark self-check failed: settleArbitrationSplit guard",
+  );
+} catch (e) {
+  if (
+    !(e instanceof Error) ||
+    e.message !== "creator must not exceed gross"
+  ) {
+    throw e;
+  }
+}
+
+function benchSettleArbitrationSplit(): number {
+  return measure(() => {
+    // One measured op is a single settleArbitrationSplit call on
+    // the golden 70/30 split — the arbitration hot path settles
+    // two legs per call, so this is the per-dispute cost. Every
+    // iteration re-checks the split against its hand-written
+    // expectations and the creator leg against the independent
+    // settlePartialRelease call on the same amount.
+    const golden = SETTLE_ARBITRATION_SPLIT_CASES[0];
+    const split = settleArbitrationSplit(golden.inputs);
+    checkSettleArbitrationSplitCase(split, golden);
+    const leg = settlePartialRelease({
+      gross: golden.inputs.gross,
+      released: golden.inputs.creator,
+      proFeeBps: golden.inputs.proFeeBps,
+    });
+    if (
+      leg.proFee !== split.proFee ||
+      leg.net !== split.creatorNet ||
+      leg.remaining !== split.sponsor
+    ) {
+      throw new Error(
+        "benchmark self-check failed: settleArbitrationSplit leg cross-check",
+      );
+    }
+  }, ITERATIONS);
+}
+
+// ---------------------------------------------------------------------
 // reconcileSettlements fixture: 3 settled reports against a 3-row
 // external ledger, one representative per group (the #863 helper's
 // bench counterpart, mirroring the demo's reconciliation segment
@@ -17988,6 +18171,10 @@ const results: Array<{ path: string; ops: number }> = [
   {
     path: "settleArbitrationSplitCents (golden 70/30 split, integer cents)",
     ops: benchSettleArbitrationSplitCents(),
+  },
+  {
+    path: "settleArbitrationSplit (golden 70/30 split, float dollars)",
+    ops: benchSettleArbitrationSplit(),
   },
   { path: "buildSettlementReport (4 entries)", ops: benchBuildSettlementReport() },
   { path: "buildSettlementReport releasePath (released report)", ops: benchBuildSettlementReportReleasePath() },
