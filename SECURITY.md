@@ -73,7 +73,20 @@ quorum approvals (`approveSigned()`).
   to dispatch below threshold and records `quorum <approvals>/<threshold> [signer, …]`
   in the audit note — the counted signers, approval-time order, expired approvals
   excluded — but it does not make the approvals cryptographic —
-  see the honesty note in its header comment.
+  see the honesty note in its header comment. Opt in to a verified-only
+  gate with `dispatchArbitration(..., { requireVerifiedApprovals: true })`:
+  the threshold is re-counted from `verifiedApprovalCount()` /
+  `verifiedApprovals()` (same expiry semantics as `hasQuorum()`), a short
+  verified count throws
+  `arbitration requires quorum: <verified>/<threshold> verified approvals`
+  and leaves the escrow untouched, and the audit note records the verified
+  count and verified signers only — a plain claim never appears in it.
+  The gate proves the signers held their keys: signature authenticity,
+  not arbitration fairness — a verified vote says nothing about whether
+  the outcome is just, and a quorum restored from an unsigned snapshot
+  reads 0 verified votes until its signers re-earn the flag with a fresh
+  `approveSigned()`. A duck-typed quorum without the verified views fails
+  closed under the option instead of being trusted on its plain count.
 - **`VERIFY_PASS` is a caller trust decision.** Dispatching it verifies no
   oracle signatures, zero-knowledge proofs, or TEE attestations
   (README FAQ: "Where is that here?" — it isn't, deliberately).

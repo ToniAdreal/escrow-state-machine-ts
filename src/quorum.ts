@@ -18,8 +18,15 @@
  * into one with no context at all: the signed bytes differ, so
  * verification fails closed. Plain `approve()` entries stay
  * unverified claims — the two kinds count identically toward the
- * threshold, and the log always shows which is which. A `verified`
- * flag does not survive an unsigned `restoreQuorum()`: the snapshot
+ * threshold, and the log always shows which is which. Callers that
+ * need only the verified subset — `dispatchArbitration` with its
+ * `requireVerifiedApprovals` option — read
+ * `verifiedApprovalCount()` / `verifiedApprovals()` instead: the
+ * same counted set filtered to `verified: true`, with identical
+ * expiry semantics. A `verified` flag is signature authenticity,
+ * not arbitration fairness: it proves the signer held the key, not
+ * that the outcome is just — and it does not survive an unsigned
+ * `restoreQuorum()`: the snapshot
  * carries no signature to re-verify, so every restored approval is
  * an unverified claim until a fresh `approveSigned()` re-earns the
  * flag. The HMAC-signed envelope restore is the exception — its MAC
@@ -449,6 +456,31 @@ export interface Quorum {
    * latest approval. Expired approvals are excluded.
    */
   approvals(): readonly string[];
+  /**
+   * Number of distinct counted approvals whose latest entry is
+   * signature-verified (`verified: true`) — the verified-only view of
+   * {@link approvalCount}, with the same expiry semantics: an expired
+   * verified approval stops counting exactly when it stops counting
+   * for {@link approvalCount}. A plain `approve()` claim never counts
+   * here; an in-place upgrade via `approveSigned()` (same signer,
+   * still counting) moves the signer into this view without a fresh
+   * timestamp. Pure read: no new snapshot field, so `snapshot()` /
+   * {@link restoreQuorum} preserve it automatically — but an unsigned
+   * restore drops the `verified` flags, so a restored quorum reads 0
+   * here until its signers re-earn verification. Read by
+   * `dispatchArbitration` when its `requireVerifiedApprovals` option
+   * is on; `hasQuorum()` / {@link approvalCount} still report the
+   * full count, verified and unverified alike.
+   */
+  verifiedApprovalCount(): number;
+  /**
+   * Signer ids whose approvals currently count *and* are
+   * signature-verified, ordered by each signer's latest approval.
+   * The verified-only view of {@link approvals} — same ordering,
+   * same expiry exclusion, same restore caveat as
+   * {@link verifiedApprovalCount}.
+   */
+  verifiedApprovals(): readonly string[];
   /**
    * Approval audit trail: who approved and when, in record order.
    * Returns a detached copy — mutating it cannot alter the quorum.
@@ -995,6 +1027,14 @@ function buildQuorum(
     },
     approvals(): readonly string[] {
       return countedApprovals().map((e) => e.signerId);
+    },
+    verifiedApprovalCount(): number {
+      return countedApprovals().filter((e) => e.verified === true).length;
+    },
+    verifiedApprovals(): readonly string[] {
+      return countedApprovals()
+        .filter((e) => e.verified === true)
+        .map((e) => e.signerId);
     },
     approvalLog(): ReadonlyArray<ApprovalLogEntry> {
       return log.map((e) => ({

@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3174 tests, all local
+npm test   # 3186 tests, all local
 ```
 
 ## Quickstart
@@ -1110,6 +1110,22 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   for one arbitration then cannot be replayed into another quorum
   configured with a different context, or with no context at all —
   and the log entry is marked `verified: true`.
+  By default `dispatchArbitration` counts verified and unverified
+  approvals identically — a plain claim releases the escrow once the
+  threshold is reached. Pass `requireVerifiedApprovals: true` in the
+  arbitration options to gate on signature-verified votes only: the
+  threshold is re-counted from `verifiedApprovalCount()` /
+  `verifiedApprovals()` (same expiry semantics as `hasQuorum()`), a
+  short verified count throws
+  `arbitration requires quorum: <verified>/<threshold> verified approvals`
+  and leaves the escrow untouched, and the audit note records the
+  verified count and verified signers only. `hasQuorum()` /
+  `approvalCount()` / `approvals()` keep reporting the full count —
+  the option changes only what the gate requires. A `verified` flag
+  is signature authenticity, not arbitration fairness: it proves the
+  signer held the key, not that the outcome is just; and a quorum
+  restored from an unsigned snapshot reads 0 verified votes until its
+  signers re-earn the flag with a fresh `approveSigned()`.
   A quorum can also be bound to one escrow — and, when pinned, one
   arbitration outcome — with `QuorumConfig.statementScope:
   { escrowId, outcome? }` (`outcome` is `"release"`, `"refund"`, or
@@ -1193,7 +1209,9 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   rejection never "uses it up", so the caller can gather approvals and
   retry) and an `expectedSeq` optimistic-concurrency guard (a stale seq
   raises `dispatch conflict` loudly instead of no-op'ing through the
-  dedupe). A quorum's collected approvals can survive a
+  dedupe) — plus `requireVerifiedApprovals` to gate on signature-verified
+  votes only (see the quorum FAQ entry above; the flag is consumed by
+  the gate and never forwarded to the dispatch). A quorum's collected approvals can survive a
   process restart: `quorum.snapshot()` exports the full approval log
   plus the configuration it was collected under as plain JSON, and
   `restoreQuorum(config, snapshot)` restores it under strict
@@ -2448,7 +2466,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3174 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3186 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

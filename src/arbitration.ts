@@ -12,9 +12,12 @@
  * FAQ); `approveSigned()` verifies Ed25519 signatures only when the
  * caller registers public keys in `QuorumConfig.signerPublicKeys`.
  * Either way there is no key management and no DAO governance. This
- * module wires the *count* to the *dispatch*; it counts verified and
- * unverified approvals identically, and it does not make plain
- * approvals cryptographic.
+ * module wires the *count* to the *dispatch*; by default it counts
+ * verified and unverified approvals identically, and it does not make
+ * plain approvals cryptographic. Opt in with
+ * `opts.requireVerifiedApprovals` (backlog #1525) to gate on the
+ * verified-only count instead — a `verified` flag proves the signer
+ * held the key, not that the outcome is just.
  */
 
 import {
@@ -51,6 +54,28 @@ export type ArbitrationOutcome = "release" | "refund" | "split";
  *   at seq <m>` instead of silently no-op'ing through the dedupe. A
  *   guarded retry must therefore pin the seq the caller actually read;
  *   a conflict is a pure rejection (no mutation, no key consumed).
+ * - `requireVerifiedApprovals`: gate on signature-verified votes only
+ *   (backlog #1525). When `true`, the quorum gate re-counts using the
+ *   quorum's verified-only view (`verifiedApprovalCount()` /
+ *   `verifiedApprovals()` — same expiry semantics as `hasQuorum()`)
+ *   instead of `hasQuorum()` / `approvalCount()` / `approvals()`:
+ *   a below-threshold verified count throws
+ *   `arbitration requires quorum: <verified>/<threshold> verified approvals`
+ *   and the escrow is left untouched, the audit note records the
+ *   verified count and verified signers, and a below-threshold
+ *   rejection never consumes the `idempotencyKey` (same as the plain
+ *   gate). `hasQuorum()` / `approvalCount()` / `approvals()` keep
+ *   reporting the full count — the option changes only what the gate
+ *   requires, never what the quorum reports. A duck-typed quorum
+ *   without `verifiedApprovalCount()` / `verifiedApprovals()` fails
+ *   closed under this option instead of being trusted on its plain
+ *   count. Default `false` / omitted: the historical behavior —
+ *   verified and unverified approvals count identically. The flag is
+ *   consumed here and never forwarded to the escrow dispatch
+ *   (the dispatch rejects unknown option keys). Verified means the
+ *   signer held the key: it is signature authenticity, not
+ *   arbitration fairness, and it says nothing about whether the
+ *   outcome is just.
  * - `split`: the arbitrated division for a `"split"` outcome —
  *   `{ creatorCents, sponsorCents }` in whole cents, forwarded
  *   verbatim to the dispatch (see {@link ArbitrationSplitCents}).
@@ -79,7 +104,9 @@ export type ArbitrationDispatchOptions = Pick<
   | "split"
   | "settlementRef"
   | "refundRef"
->;
+> & {
+  requireVerifiedApprovals?: boolean;
+};
 
 const OUTCOME_EVENTS: Record<ArbitrationOutcome, EscrowEvent> = {
   release: "ARBITRATE_RELEASE",
@@ -159,7 +186,15 @@ function readQuorumScope(quorum: Quorum): QuorumStatementScope | undefined {
  * - If `quorum.hasQuorum()` is false, throws
  *   `arbitration requires quorum: <approvals>/<threshold> approvals` and
  *   the escrow's state and history are left unchanged — the failed gating
- *   never touches the audit log.
+ *   never touches the audit log. With
+ *   `opts.requireVerifiedApprovals` set, the same shape is re-counted
+ *   on verified votes only (`verifiedApprovalCount()` /
+ *   `verifiedApprovals()`): a below-threshold verified count throws
+ *   `arbitration requires quorum: <verified>/<threshold> verified approvals`,
+ *   and the audit note below records the verified count and the
+ *   verified signers. `hasQuorum()` / `approvalCount()` /
+ *   `approvals()` themselves are never redefined — they keep
+ *   reporting the full count.
  * - On success, dispatches `ARBITRATE_RELEASE` / `ARBITRATE_REFUND` /
  *   `ARBITRATE_SPLIT` and automatically records
  *   `quorum <approvals>/<threshold> [signer, …]`
@@ -168,7 +203,10 @@ function readQuorumScope(quorum: Quorum): QuorumStatementScope | undefined {
  *   toward the threshold — `quorum.approvals()`, in approval-time
  *   order, deduplicated, with expired approvals (see
  *   `maxApprovalAgeMs`) excluded — so the append-only history alone
- *   proves *who* approved, not just how many. A caller that drops
+ *   proves *who* approved, not just how many. With
+ *   `opts.requireVerifiedApprovals` the list is the verified signers
+ *   only (`quorum.verifiedApprovals()`), so the note never claims a
+ *   plain claim counted toward a verified gate. A caller that drops
  *   the `Quorum` object after dispatching loses nothing: the audit
  *   trail still carries the voter list.
  * - `opts` optionally forwards retry-safety metadata to that dispatch
@@ -179,8 +217,10 @@ function readQuorumScope(quorum: Quorum): QuorumStatementScope | undefined {
  *   concurrency guard. The key is consumed only on a successful
  *   dispatch — the quorum gate below runs first, so a below-threshold
  *   rejection never "uses up" the key and the caller can gather
- *   approvals and retry with the same key. Omitting `opts` keeps the
- *   exact historical behavior.
+ *   approvals and retry with the same key. `requireVerifiedApprovals`
+ *   is the exception to forwarding: it is consumed by the gate here
+ *   (and validated fail-fast before the gate) and never reaches the
+ *   dispatch. Omitting `opts` keeps the exact historical behavior.
  * - The quorum suffix is appended *before* the dispatch, so a caller
  *   note that is legal on its own can still overflow the escrow's
  *   {@link MAX_NOTE_LENGTH} ceiling once the ` [quorum n/m […]]`
@@ -252,13 +292,53 @@ export function dispatchArbitration(
         `arbitration quorum scope mismatch: quorum is scoped to outcome ${JSON.stringify(scope.outcome)} but dispatch outcome is ${JSON.stringify(outcome)}`
       );
   }
-  if (!quorum.hasQuorum()) {
+  // Verified-only gate (backlog #1525): when the caller opts in, the
+  // threshold is re-counted on signature-verified votes only, with
+  // the same expiry semantics as hasQuorum() (the quorum's own
+  // verified views share the counted set) — the plain gate is
+  // skipped entirely, so a below-threshold verified count reports
+  // the verified error even when the plain count would also fail.
+  // A duck-typed quorum without those views fails closed here
+  // instead of being trusted on its plain count. The option is
+  // validated fail-fast before either gate, so a non-boolean value
+  // reports its own error whatever the quorum state.
+  const requireVerified = opts?.requireVerifiedApprovals;
+  if (
+    requireVerified !== undefined &&
+    typeof requireVerified !== "boolean"
+  ) {
     throw new Error(
-      `arbitration requires quorum: ${quorum.approvalCount()}/${quorum.threshold} approvals`
+      `invalid dispatchArbitration: requireVerifiedApprovals must be a boolean, got ${typeof requireVerified}`
     );
   }
-  const signers = quorum.approvals();
-  const quorumNote = `quorum ${quorum.approvalCount()}/${quorum.threshold} [${signers.join(", ")}]`;
+  let gateCount: number;
+  let gateSigners: readonly string[];
+  if (requireVerified === true) {
+    if (
+      typeof quorum.verifiedApprovalCount !== "function" ||
+      typeof quorum.verifiedApprovals !== "function"
+    ) {
+      throw new Error(
+        "invalid dispatchArbitration: quorum must provide verifiedApprovalCount() and verifiedApprovals() when requireVerifiedApprovals is set"
+      );
+    }
+    gateCount = quorum.verifiedApprovalCount();
+    gateSigners = quorum.verifiedApprovals();
+    if (gateCount < quorum.threshold) {
+      throw new Error(
+        `arbitration requires quorum: ${gateCount}/${quorum.threshold} verified approvals`
+      );
+    }
+  } else {
+    if (!quorum.hasQuorum()) {
+      throw new Error(
+        `arbitration requires quorum: ${quorum.approvalCount()}/${quorum.threshold} approvals`
+      );
+    }
+    gateCount = quorum.approvalCount();
+    gateSigners = quorum.approvals();
+  }
+  const quorumNote = `quorum ${gateCount}/${quorum.threshold} [${gateSigners.join(", ")}]`;
   const fullNote = note === undefined ? quorumNote : `${note} [${quorumNote}]`;
   // The suffix is library-appended, so a caller note that fits on its
   // own can overflow once the suffix is added. Check the merged length
@@ -271,5 +351,16 @@ export function dispatchArbitration(
       `arbitration note too long: caller note ${callerNoteLength} chars plus quorum suffix ${suffixLength} chars exceeds MAX_NOTE_LENGTH ${MAX_NOTE_LENGTH}`
     );
   }
-  return escrow.dispatch(event, fullNote, undefined, opts);
+  // `requireVerifiedApprovals` is consumed by the gate above and never
+  // forwarded: the dispatch rejects unknown option keys, so strip it
+  // before forwarding the rest. An empty remainder forwards as
+  // `undefined` to preserve the exact no-opts call shape.
+  const { requireVerifiedApprovals: _requireVerifiedApprovals, ...forwardOpts } =
+    opts ?? {};
+  return escrow.dispatch(
+    event,
+    fullNote,
+    undefined,
+    Object.keys(forwardOpts).length === 0 ? undefined : forwardOpts
+  );
 }
