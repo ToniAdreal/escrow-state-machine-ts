@@ -1912,6 +1912,24 @@
  *      cents `settleArbitrationSplitCents` at exactly x100, and
  *      the over-gross refusal are pinned once, outside the
  *      timed loop.
+ * 106. release settlement netting in integer cents —
+ *      `settleReleaseCents(inputs)` over 4 fixed representative
+ *      inputs in whole cents (the golden 1,063,000, 100,000, a large
+ *      100,000,000, and the 1,000-at-125-bps half-cent edge — the
+ *      dollar row's inputs at exactly x100). This is the
+ *      integer-cents counterpart of the dollar release row and the
+ *      cents family's recommended single-release path: the JSDoc
+ *      points new callers here, yet it was the only cents
+ *      settlement helper with no measured baseline. Every timed
+ *      iteration checks each case against its hand-written
+ *      proFeeCents / netCents expectations, re-checks net
+ *      conservation (net + fee + credits = gross, so the
+ *      still-locked remainder is exactly 0 on a full release) and
+ *      the dollar `settleRelease` agreement at exactly x100. The
+ *      half-up boundary (115 cents at 5000 bps -> fee 58, net 57)
+ *      and the over-release refusal (credits past gross - fee ->
+ *      `net payout would be negative`) are pinned once, outside
+ *      the timed loop.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2026,6 +2044,7 @@ import {
   type RolePolicy,
   type QuorumSnapshot,
   type SettlementInputs,
+  type SettlementInputsCents,
   type PartialSettlementInputs,
   type PartialReleasesInputs,
   type PartialReleasesInputsCents,
@@ -13930,6 +13949,145 @@ function benchSettleRefundCents(): number {
 }
 
 // ---------------------------------------------------------------------
+// settleReleaseCents fixture: 4 fixed representative release inputs in
+// whole cents — the dollar row's inputs at exactly x100. Hand-computed
+// expectations (fee rule: proFeeCents = round-half-up(grossCents *
+// proFeeBps / 10000) in exact BigInt arithmetic; netCents = grossCents
+// - proFeeCents - referralCreditsCents; expectations written by hand
+// here, never re-derived through settleReleaseCents; the dollar twin
+// is re-checked at exactly x100 on every iteration as well):
+//   1. golden case: grossCents 1,063,000 at 500 bps, no credits ->
+//      proFeeCents 53,150, netCents 1,009,850.
+//   2. mid-size with credits: grossCents 100,000 at 500 bps,
+//      credits 10,000 -> proFeeCents 5,000, netCents 85,000.
+//   3. large gross: grossCents 100,000,000 at 250 bps, credits
+//      125,025 -> proFeeCents 2,500,000, netCents 97,374,975.
+//   4. half-cent rounding edge: grossCents 1,000 at 125 bps, no
+//      credits -> proFeeCents round-half-up(12.5) = 13, netCents 987
+//      (the dollar twin fees 0.13 here, so the x100 agreement is
+//      exact on this edge too).
+// ---------------------------------------------------------------------
+const SETTLE_RELEASE_CENTS_CASES: ReadonlyArray<{
+  inputs: SettlementInputsCents;
+  proFeeCents: number;
+  netCents: number;
+}> = [
+  {
+    inputs: { grossCents: 1_063_000, proFeeBps: 500 },
+    proFeeCents: 53_150,
+    netCents: 1_009_850,
+  },
+  {
+    inputs: {
+      grossCents: 100_000,
+      proFeeBps: 500,
+      referralCreditsCents: 10_000,
+    },
+    proFeeCents: 5_000,
+    netCents: 85_000,
+  },
+  {
+    inputs: {
+      grossCents: 100_000_000,
+      proFeeBps: 250,
+      referralCreditsCents: 125_025,
+    },
+    proFeeCents: 2_500_000,
+    netCents: 97_374_975,
+  },
+  {
+    inputs: { grossCents: 1_000, proFeeBps: 125 },
+    proFeeCents: 13,
+    netCents: 987,
+  },
+];
+
+function checkSettleReleaseCentsCase(
+  result: {
+    grossCents: number;
+    proFeeCents: number;
+    referralCreditsCents: number;
+    netCents: number;
+  },
+  expected: (typeof SETTLE_RELEASE_CENTS_CASES)[number],
+): void {
+  if (
+    result.grossCents !== expected.inputs.grossCents ||
+    result.proFeeCents !== expected.proFeeCents ||
+    result.referralCreditsCents !==
+      (expected.inputs.referralCreditsCents ?? 0) ||
+    result.netCents !== expected.netCents ||
+    // Net conservation on a full release: net + fee + credits =
+    // gross, so the still-locked remainder is exactly 0.
+    result.netCents + result.proFeeCents + result.referralCreditsCents !==
+      result.grossCents
+  ) {
+    throw new Error("benchmark self-check failed: settleReleaseCents");
+  }
+  // Dollar-twin agreement at exactly x100: the cents release of
+  // grossCents must match the dollar release of grossCents / 100.
+  // Math.round on the dollar side: a float product like 18.99 * 100
+  // is 1898.9999999999998, so the comparison rounds to the cent
+  // (the same convention test/settleReleaseCents.test.ts uses).
+  const dollar = settleRelease({
+    gross: expected.inputs.grossCents / 100,
+    proFeeBps: expected.inputs.proFeeBps,
+    referralCredits: (expected.inputs.referralCreditsCents ?? 0) / 100,
+  });
+  if (
+    Math.round(dollar.proFee * 100) !== expected.proFeeCents ||
+    Math.round(dollar.net * 100) !== expected.netCents
+  ) {
+    throw new Error(
+      "benchmark self-check failed: settleReleaseCents dollar agreement",
+    );
+  }
+}
+
+// Pre-check outside timing: every fixture case nets to its hand-written
+// expectation before any number is reported; the half-up boundary
+// (115 cents at 5000 bps -> fee 58, net 57 — the case where the dollar
+// twin's float dust fees 0.57) and the over-release refusal (credits
+// past gross - fee -> "net payout would be negative") are pinned once,
+// never timed.
+for (const c of SETTLE_RELEASE_CENTS_CASES) {
+  checkSettleReleaseCentsCase(settleReleaseCents(c.inputs), c);
+}
+{
+  const edge = settleReleaseCents({ grossCents: 115, proFeeBps: 5000 });
+  if (edge.proFeeCents !== 58 || edge.netCents !== 57) {
+    throw new Error(
+      "benchmark self-check failed: settleReleaseCents half-up edge",
+    );
+  }
+}
+try {
+  settleReleaseCents({
+    grossCents: 100,
+    proFeeBps: 500,
+    referralCreditsCents: 100,
+  });
+  throw new Error(
+    "benchmark self-check failed: settleReleaseCents over-release",
+  );
+} catch (e) {
+  if (
+    !(e instanceof Error) ||
+    e.message !== "net payout would be negative"
+  ) {
+    throw e;
+  }
+}
+
+function benchSettleReleaseCents(): number {
+  return measure(() => {
+    for (const c of SETTLE_RELEASE_CENTS_CASES) {
+      checkSettleReleaseCentsCase(settleReleaseCents(c.inputs), c);
+    }
+  }, ITERATIONS);
+}
+
+// ---------------------------------------------------------------------
 // settlePartialRelease fixture: 4 fixed representative partial-release
 // inputs. Hand-computed expectations (fee charged on the released
 // amount only, via settleRelease with gross = released: proFee =
@@ -18167,6 +18325,10 @@ const results: Array<{ path: string; ops: number }> = [
   {
     path: "settleRefundCents (4 fixed inputs, integer cents)",
     ops: benchSettleRefundCents(),
+  },
+  {
+    path: "settleReleaseCents (4 fixed inputs, integer cents)",
+    ops: benchSettleReleaseCents(),
   },
   {
     path: "settlePartialRelease (4 fixed inputs, 2 tranches)",
