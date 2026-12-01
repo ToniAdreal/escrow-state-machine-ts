@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3171 tests, all local
+npm test   # 3174 tests, all local
 ```
 
 ## Quickstart
@@ -252,7 +252,18 @@ golden deposit in isolation — gross 10,630 at the main escrow's
 creator net with zero referral credits, the three parts summing
 back to the deposit exactly — the same split the settlement
 report above was built on, shown as the pure function's own
-input and output. Right after it, an arbitrated-split segment
+input and output. Right after it, an integer-cents settlement
+segment settles that same golden deposit in whole cents —
+`settleReleaseCents` yields proFeeCents 53,150 and netCents
+1,009,850, exactly the dollar split ×100; `settleRefundCents`
+returns the full 1,063,000 cents to the sponsor; and
+`settlePartialReleaseCents` splits it in two tranches (425,200
+then 637,800) with fees 21,260 and 31,890 summing back to the
+single-release split — and pins the one-cent float-dust
+disagreement: 115 cents at 5000 bps fees 58 cents exactly, while
+the dollar twin fees 0.57. An over-release of 1,063,001 cents
+against the 1,063,000-cent gross is refused with the pinned
+error. Right after that, an arbitrated-split segment
 walks the third arbitration outcome: a disputed escrow split
 70/30 by a 2-of-3 quorum, settled in whole cents by
 `settleArbitrationSplitCents` — creator net 706,895 cents,
@@ -2437,7 +2448,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3171 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3174 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

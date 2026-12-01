@@ -489,8 +489,11 @@ import {
   restoreQuorum,
   restoreSignedQuorumSnapshot,
   settleArbitrationSplitCents,
+  settlePartialReleaseCents,
   settlePartialReleases,
+  settleRefundCents,
   settleRelease,
+  settleReleaseCents,
   stateAtFromHistory,
   stateDiagram,
   transitionTable,
@@ -4271,6 +4274,233 @@ test("demo settlement-split segment is deterministic: two runs print byte-identi
   assert.equal(segA.length, 4);
   assert.deepEqual(segA, segment(b.lines));
   assert.deepEqual(a.releaseSettlement, b.releaseSettlement);
+});
+
+test("demo shows integer-cents settlement: golden release, refund, and partial release in cents agree with the dollar paths and pin the dust cent", async () => {
+  const {
+    releaseSettlement,
+    releaseSettlementCents,
+    dustReleaseCents,
+    dustReleaseDollars,
+    refundSettlementCents,
+    partialReleaseCentsFirst,
+    partialReleaseCentsSecond,
+    centsOverReleaseError,
+    lines,
+  } = await runDemo();
+  const text = lines.join("\n");
+
+  // Hand-pinned expectations — written out here from settlement.ts's
+  // documented arithmetic (fee = round(grossCents * bps / 10000)
+  // half-up in BigInt; net = gross - fee - credits), never derived
+  // by calling the cents helpers themselves. The same vectors are
+  // pinned at another scale by test/settleReleaseCents.test.ts
+  // (golden 1,063,000, the 115-at-5000-bps half-up edge, refund
+  // passthrough) and test/partialReleaseFeeDivergence.test.ts
+  // (two-tranche sums against the single-release split).
+  assert.equal(DEMO_PRO_FEE_BPS, 500);
+  assert.deepEqual(releaseSettlementCents, {
+    grossCents: 1063000,
+    proFeeCents: 53150,
+    referralCreditsCents: 0,
+    netCents: 1009850,
+  });
+  // The cents split is the dollar split ×100 exactly, on the
+  // golden input — the two paths agree to the cent.
+  assert.equal(
+    releaseSettlementCents.proFeeCents,
+    releaseSettlement.proFee * 100,
+  );
+  assert.equal(
+    releaseSettlementCents.netCents,
+    releaseSettlement.net * 100,
+  );
+  assert.equal(
+    releaseSettlementCents.netCents +
+      releaseSettlementCents.proFeeCents +
+      releaseSettlementCents.referralCreditsCents,
+    1063000,
+  );
+  // Float dust, pinned rather than hidden: the cents fee is 58,
+  // the dollar fee is 0.57 — exactly one cent apart, because
+  // 1.15 * 5000 / 10000 * 100 is 57.49999999999999 in binary float.
+  assert.deepEqual(dustReleaseCents, {
+    grossCents: 115,
+    proFeeCents: 58,
+    referralCreditsCents: 0,
+    netCents: 57,
+  });
+  assert.deepEqual(dustReleaseDollars, {
+    gross: 1.15,
+    proFee: 0.57,
+    referralCredits: 0,
+    net: 0.58,
+  });
+  assert.equal(
+    Math.round(dustReleaseDollars.proFee * 100),
+    dustReleaseCents.proFeeCents - 1,
+  );
+  // Independent cross-checks: fresh calls on the pinned inputs
+  // reproduce the demo's cents values.
+  assert.deepEqual(
+    settleReleaseCents({ grossCents: 1063000, proFeeBps: DEMO_PRO_FEE_BPS }),
+    releaseSettlementCents,
+  );
+  assert.deepEqual(
+    settleReleaseCents({ grossCents: 115, proFeeBps: 5000 }),
+    dustReleaseCents,
+  );
+  assert.deepEqual(refundSettlementCents, {
+    depositCents: 1063000,
+    sponsorCents: 1063000,
+    creatorCents: 0,
+    platformCents: 0,
+    referrerCents: 0,
+    totalOutflowCents: 1063000,
+    balanced: true,
+  });
+  assert.deepEqual(
+    settleRefundCents({ depositCents: 1063000 }),
+    refundSettlementCents,
+  );
+  assert.deepEqual(partialReleaseCentsFirst, {
+    releasedCents: 425200,
+    proFeeCents: 21260,
+    referralCreditsCents: 0,
+    netCents: 403940,
+    remainingCents: 637800,
+  });
+  assert.deepEqual(partialReleaseCentsSecond, {
+    releasedCents: 637800,
+    proFeeCents: 31890,
+    referralCreditsCents: 0,
+    netCents: 605910,
+    remainingCents: 0,
+  });
+  assert.deepEqual(
+    settlePartialReleaseCents({
+      grossCents: 1063000,
+      releasedCents: 425200,
+      proFeeBps: DEMO_PRO_FEE_BPS,
+    }),
+    partialReleaseCentsFirst,
+  );
+  // The two tranche fees and nets sum back to the single-release
+  // cents split — splitting a release never double-charges the fee.
+  assert.equal(
+    partialReleaseCentsFirst.proFeeCents +
+      partialReleaseCentsSecond.proFeeCents,
+    releaseSettlementCents.proFeeCents,
+  );
+  assert.equal(
+    partialReleaseCentsFirst.netCents + partialReleaseCentsSecond.netCents,
+    releaseSettlementCents.netCents,
+  );
+  assert.equal(
+    centsOverReleaseError,
+    "releasedCents must not exceed grossCents",
+  );
+  // The segment follows the dollar settlement-split segment and
+  // precedes the arbitrated-split segment, printing all nine lines
+  // verbatim.
+  const centsAt = text.indexOf(
+    "Integer cents (settleReleaseCents / settleRefundCents / settlePartialReleaseCents — the money-safe path for callers holding cents):",
+  );
+  assert.ok(
+    centsAt >
+      text.indexOf(
+        "Settlement split (settleRelease on the main escrow deposit):",
+      ),
+    "integer-cents segment must follow the dollar settlement-split segment",
+  );
+  assert.ok(
+    centsAt <
+      text.indexOf(
+        "Arbitrated split (a disputed escrow split 70/30 by 2-of-3 quorum — the third arbitration outcome):",
+      ),
+    "integer-cents segment must precede the arbitrated-split segment",
+  );
+  assert.ok(
+    text.includes(
+      "  golden release: settleReleaseCents(grossCents 1063000, proFeeBps 500, referralCreditsCents 0) -> netCents 1009850, proFeeCents 53150",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  cross-check: proFeeCents 53150 == dollar proFee 531.5 × 100 and netCents 1009850 == dollar net 10098.5 × 100 — the two paths agree to the cent on the golden input",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  float dust: 115 cents at 5000 bps -> fee 58 cents (exact half-up BigInt); the dollar twin settleRelease(gross 1.15, proFeeBps 5000) -> proFee 0.57, net 0.58 — 1.15 * 5000 / 10000 * 100 is 57.49999999999999, so Math.round takes 57 and the dollar path lands a cent low",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  refund: settleRefundCents(depositCents 1063000) -> sponsorCents 1063000, balanced true (a refund charges no fee, same as the dollar path)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  partial release: first tranche releasedCents 425200 of grossCents 1063000 (40%) — proFeeCents 21260, netCents 403940, remainingCents 637800",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  second tranche: releasedCents 637800 of remaining 637800 — proFeeCents 31890, netCents 605910, remainingCents 0",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  total: proFeeCents 53150, netCents 1009850 — identical to one settleReleaseCents(grossCents 1063000): splitting a release never double-charges the fee",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      '  over-release refused: settlePartialReleaseCents(grossCents 1063000, releasedCents 1063001, …) -> "releasedCents must not exceed grossCents" (a refused tranche settles nothing)',
+    ),
+  );
+});
+
+test("demo integer-cents settlement segment is deterministic: two runs print byte-identical cents lines", async () => {
+  const segment = (ls: string[]) => {
+    const start = ls.indexOf(
+      "Integer cents (settleReleaseCents / settleRefundCents / settlePartialReleaseCents — the money-safe path for callers holding cents):",
+    );
+    return ls.slice(start, start + 9);
+  };
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  // Header + the golden line + the cross-check line + the dust
+  // line + the refund line + the two tranche lines + the total
+  // line + the over-release line; every value is derived from the
+  // fixed golden deposit and fee rate alone, so no normalization
+  // is needed.
+  assert.equal(segA.length, 9);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(a.releaseSettlementCents, b.releaseSettlementCents);
+  assert.deepEqual(a.dustReleaseCents, b.dustReleaseCents);
+  assert.deepEqual(a.refundSettlementCents, b.refundSettlementCents);
+  assert.deepEqual(a.partialReleaseCentsFirst, b.partialReleaseCentsFirst);
+  assert.deepEqual(a.partialReleaseCentsSecond, b.partialReleaseCentsSecond);
+  assert.equal(a.centsOverReleaseError, b.centsOverReleaseError);
+});
+
+test("compiled demo script prints the integer-cents settlement section", async () => {
+  const out = execFileSync("node", [path.join(repoRoot, "dist", "src", "demo.js")], {
+    encoding: "utf8",
+  });
+
+  assert.match(
+    out,
+    /Integer cents \(settleReleaseCents \/ settleRefundCents \/ settlePartialReleaseCents — the money-safe path for callers holding cents\):/,
+  );
+  assert.ok(
+    out.includes(
+      "  golden release: settleReleaseCents(grossCents 1063000, proFeeBps 500, referralCreditsCents 0) -> netCents 1009850, proFeeCents 53150",
+    ),
+  );
 });
 
 test("demo shows arbitrated split: disputed escrow split 70/30 by quorum, settled in cents with conservation", async () => {

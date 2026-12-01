@@ -589,9 +589,12 @@ import {
   retrySettlementWebhookOutbox,
   settleArbitrationSplitCents,
   settlePartialRelease,
+  settlePartialReleaseCents,
   settlePartialReleases,
   settleRefund,
+  settleRefundCents,
   settleRelease,
+  settleReleaseCents,
   settlementAging,
   staleEscrows,
   stateAtFromHistory,
@@ -622,6 +625,7 @@ import {
   type LedgerSettlement,
   type PartialReleases,
   type PartialSettlement,
+  type PartialSettlementCents,
   type Quorum,
   type QuorumConfig,
   type QuorumSignedSnapshotEnvelope,
@@ -629,8 +633,10 @@ import {
   type QuorumSnapshotDiff,
   type ReconcileSettlementsResult,
   type RefundSettlement,
+  type RefundSettlementCents,
   type RolePolicy,
   type Settlement,
+  type SettlementCents,
   type SettlementAgingResult,
   type SettlementEventDedupeSignedSnapshotEnvelope,
   type SettlementEventDedupeSnapshot,
@@ -4071,6 +4077,46 @@ export interface DemoResult {
    * function on this same deposit).
    */
   releaseSettlement: Settlement;
+  /**
+   * Pure settlement split of the main escrow's golden deposit by
+   * `settleReleaseCents` at {@link DEMO_PRO_FEE_BPS} with no
+   * referral credits: grossCents 1063000, proFeeCents 53150,
+   * referralCreditsCents 0, netCents 1009850 — the dollar split
+   * ×100 exactly, the recommended path for callers that already
+   * hold cents.
+   */
+  releaseSettlementCents: SettlementCents;
+  /**
+   * The float-dust twin: 115 cents at 5000 bps fees 58 cents
+   * half-up (BigInt), while the dollar twin settles 1.15 at 5000
+   * bps to a 0.57 fee — the two paths disagree by a cent on this
+   * input, pinned here rather than hidden.
+   */
+  dustReleaseCents: SettlementCents;
+  /** Dollar twin of {@link DemoResult.dustReleaseCents}. */
+  dustReleaseDollars: Settlement;
+  /**
+   * Pure refund of the golden deposit by `settleRefundCents`:
+   * depositCents 1063000, sponsorCents 1063000, every other party
+   * 0, totalOutflowCents 1063000, balanced true — a refund
+   * charges no fee, the same as the dollar path.
+   */
+  refundSettlementCents: RefundSettlementCents;
+  /**
+   * Partial release of the golden deposit in whole cents, in two
+   * tranches — 425200 then the remaining 637800 at
+   * {@link DEMO_PRO_FEE_BPS}: fees 21260 + 31890 and nets 403940
+   * + 605910, summing back to the single-release cents split.
+   */
+  partialReleaseCentsFirst: PartialSettlementCents;
+  /** Second tranche of {@link DemoResult.partialReleaseCentsFirst}. */
+  partialReleaseCentsSecond: PartialSettlementCents;
+  /**
+   * The exact fail-fast wording when a cents tranche releases
+   * more than the locked gross: `releasedCents must not exceed
+   * grossCents`.
+   */
+  centsOverReleaseError: string;
   /**
    * The staged top-up escrow (DEMO-ESC-025) after the segment's
    * chain ran: funded twice (the golden 10630, then the 2000
@@ -9191,6 +9237,132 @@ export async function runDemo(): Promise<DemoResult> {
     `  main escrow ${escrow.id}: settleRelease(gross ${releaseSettlement.gross}, proFeeBps ${DEMO_PRO_FEE_BPS}, referralCredits ${releaseSettlement.referralCredits}) -> net ${releaseSettlement.net}, proFee ${releaseSettlement.proFee}`,
     `  conservation: net ${releaseSettlement.net} + proFee ${releaseSettlement.proFee} + referralCredits ${releaseSettlement.referralCredits} = ${releaseSplitSum} — equals gross ${releaseSettlement.gross}, the main escrow deposit (every part of the deposit is accounted for)`,
     `  cross-check: the settlement report above is this same split — creator net ${releaseSettlement.net} (= net), platform net ${releaseSettlement.proFee} (= proFee), referrer net ${releaseSettlement.referralCredits} (= referralCredits)`,
+  );
+
+  // --- Integer cents: the same golden release, money-safe ---
+  // The dollar split above is the legacy path: its fee is
+  // round2(gross * bps / 10000) on binary floats, and on
+  // cent-exact inputs the dust flips a half-cent — gross 1.15 at
+  // 5000 bps fees 0.57 in settleRelease (1.15 * 5000 / 10000 * 100
+  // is 57.49999999999999, so Math.round takes 57), while the exact
+  // half-up fee is 58 cents. The cents helpers are the
+  // recommended path for callers that already hold cents (see
+  // settlement.ts's JSDoc): same gross-to-net shape, every money
+  // field a whole number of cents in and out, fee rounded once,
+  // half-up, in BigInt. This segment settles the same golden
+  // deposit three ways in cents — full release, full refund, and
+  // a two-tranche partial release — and pins the one-cent dust
+  // disagreement instead of hiding it. Hand-pinned expectations —
+  // written out here from settlement.ts's documented arithmetic,
+  // never derived by calling the helpers themselves (the demo
+  // tests cross-check them against test/settleReleaseCents.test.ts
+  // and test/partialReleaseFeeDivergence.test.ts, which pin the
+  // same vectors independently):
+  //   grossCents 1063000, proFeeBps 500 -> proFeeCents 53150
+  //   referralCreditsCents 0 -> netCents 1009850
+  //   conservation: 1009850 + 53150 + 0 = 1063000
+  //   dust: 115 cents at 5000 bps -> fee 58, net 57; the dollar
+  //     twin 1.15 at 5000 bps -> fee 0.57, net 0.58 (a cent apart)
+  //   refund: depositCents 1063000 -> sponsorCents 1063000,
+  //     balanced true
+  //   partial: 425200 + 637800 at 500 bps -> fees 21260 +
+  //     31890, nets 403940 + 605910, sums to the single split
+  // Pure: no dispatch, no network, no randomness, no wall clock.
+  const releaseSettlementCents = settleReleaseCents({
+    grossCents: fees.deposit * 100,
+    proFeeBps: DEMO_PRO_FEE_BPS,
+  });
+  const dustReleaseCents = settleReleaseCents({
+    grossCents: 115,
+    proFeeBps: 5000,
+  });
+  const dustReleaseDollars = settleRelease({
+    gross: 1.15,
+    proFeeBps: 5000,
+  });
+  const refundSettlementCents = settleRefundCents({
+    depositCents: fees.deposit * 100,
+  });
+  const partialReleaseCentsFirst = settlePartialReleaseCents({
+    grossCents: fees.deposit * 100,
+    releasedCents: 425200,
+    proFeeBps: DEMO_PRO_FEE_BPS,
+  });
+  const partialReleaseCentsSecond = settlePartialReleaseCents({
+    grossCents: partialReleaseCentsFirst.remainingCents,
+    releasedCents: partialReleaseCentsFirst.remainingCents,
+    proFeeBps: DEMO_PRO_FEE_BPS,
+  });
+  let centsOverReleaseError = "";
+  try {
+    settlePartialReleaseCents({
+      grossCents: fees.deposit * 100,
+      releasedCents: fees.deposit * 100 + 1,
+      proFeeBps: DEMO_PRO_FEE_BPS,
+    });
+  } catch (err) {
+    centsOverReleaseError = err instanceof Error ? err.message : String(err);
+  }
+  if (
+    releaseSettlementCents.grossCents !== 1063000 ||
+    releaseSettlementCents.proFeeCents !== 53150 ||
+    releaseSettlementCents.referralCreditsCents !== 0 ||
+    releaseSettlementCents.netCents !== 1009850 ||
+    releaseSettlementCents.proFeeCents !== releaseSettlement.proFee * 100 ||
+    releaseSettlementCents.netCents !== releaseSettlement.net * 100 ||
+    releaseSettlementCents.netCents +
+      releaseSettlementCents.proFeeCents +
+      releaseSettlementCents.referralCreditsCents !==
+      releaseSettlementCents.grossCents ||
+    dustReleaseCents.grossCents !== 115 ||
+    dustReleaseCents.proFeeCents !== 58 ||
+    dustReleaseCents.referralCreditsCents !== 0 ||
+    dustReleaseCents.netCents !== 57 ||
+    dustReleaseDollars.gross !== 1.15 ||
+    dustReleaseDollars.proFee !== 0.57 ||
+    dustReleaseDollars.net !== 0.58 ||
+    Math.round(dustReleaseDollars.proFee * 100) !==
+      dustReleaseCents.proFeeCents - 1 ||
+    refundSettlementCents.depositCents !== 1063000 ||
+    refundSettlementCents.sponsorCents !== 1063000 ||
+    refundSettlementCents.creatorCents !== 0 ||
+    refundSettlementCents.platformCents !== 0 ||
+    refundSettlementCents.referrerCents !== 0 ||
+    refundSettlementCents.totalOutflowCents !== 1063000 ||
+    refundSettlementCents.balanced !== true ||
+    partialReleaseCentsFirst.releasedCents !== 425200 ||
+    partialReleaseCentsFirst.proFeeCents !== 21260 ||
+    partialReleaseCentsFirst.referralCreditsCents !== 0 ||
+    partialReleaseCentsFirst.netCents !== 403940 ||
+    partialReleaseCentsFirst.remainingCents !== 637800 ||
+    partialReleaseCentsSecond.releasedCents !== 637800 ||
+    partialReleaseCentsSecond.proFeeCents !== 31890 ||
+    partialReleaseCentsSecond.referralCreditsCents !== 0 ||
+    partialReleaseCentsSecond.netCents !== 605910 ||
+    partialReleaseCentsSecond.remainingCents !== 0 ||
+    partialReleaseCentsFirst.proFeeCents +
+      partialReleaseCentsSecond.proFeeCents !==
+      releaseSettlementCents.proFeeCents ||
+    partialReleaseCentsFirst.netCents +
+      partialReleaseCentsSecond.netCents !==
+      releaseSettlementCents.netCents ||
+    centsOverReleaseError !== "releasedCents must not exceed grossCents"
+  ) {
+    throw new Error(
+      "demo fixture broken: integer-cents settlement segment does not match the pinned shape (golden settleReleaseCents 1063000 cents at 500 bps -> proFeeCents 53150 / netCents 1009850, the dollar split ×100; dust 115 cents at 5000 bps -> fee 58 / net 57 while the dollar twin fees 0.57; refund sponsorCents 1063000 balanced; partial tranches 425200 + 637800 with fees 21260 + 31890 and nets 403940 + 605910 summing to the single split; over-release refused with the pinned error)",
+    );
+  }
+  lines.push(
+    "",
+    "Integer cents (settleReleaseCents / settleRefundCents / settlePartialReleaseCents — the money-safe path for callers holding cents):",
+    `  golden release: settleReleaseCents(grossCents ${releaseSettlementCents.grossCents}, proFeeBps ${DEMO_PRO_FEE_BPS}, referralCreditsCents ${releaseSettlementCents.referralCreditsCents}) -> netCents ${releaseSettlementCents.netCents}, proFeeCents ${releaseSettlementCents.proFeeCents}`,
+    `  cross-check: proFeeCents ${releaseSettlementCents.proFeeCents} == dollar proFee ${releaseSettlement.proFee} × 100 and netCents ${releaseSettlementCents.netCents} == dollar net ${releaseSettlement.net} × 100 — the two paths agree to the cent on the golden input`,
+    `  float dust: 115 cents at 5000 bps -> fee 58 cents (exact half-up BigInt); the dollar twin settleRelease(gross 1.15, proFeeBps 5000) -> proFee 0.57, net 0.58 — 1.15 * 5000 / 10000 * 100 is 57.49999999999999, so Math.round takes 57 and the dollar path lands a cent low`,
+    `  refund: settleRefundCents(depositCents ${refundSettlementCents.depositCents}) -> sponsorCents ${refundSettlementCents.sponsorCents}, balanced ${refundSettlementCents.balanced} (a refund charges no fee, same as the dollar path)`,
+    `  partial release: first tranche releasedCents ${partialReleaseCentsFirst.releasedCents} of grossCents ${releaseSettlementCents.grossCents} (40%) — proFeeCents ${partialReleaseCentsFirst.proFeeCents}, netCents ${partialReleaseCentsFirst.netCents}, remainingCents ${partialReleaseCentsFirst.remainingCents}`,
+    `  second tranche: releasedCents ${partialReleaseCentsSecond.releasedCents} of remaining ${partialReleaseCentsFirst.remainingCents} — proFeeCents ${partialReleaseCentsSecond.proFeeCents}, netCents ${partialReleaseCentsSecond.netCents}, remainingCents ${partialReleaseCentsSecond.remainingCents}`,
+    `  total: proFeeCents ${partialReleaseCentsFirst.proFeeCents + partialReleaseCentsSecond.proFeeCents}, netCents ${partialReleaseCentsFirst.netCents + partialReleaseCentsSecond.netCents} — identical to one settleReleaseCents(grossCents ${releaseSettlementCents.grossCents}): splitting a release never double-charges the fee`,
+    `  over-release refused: settlePartialReleaseCents(grossCents ${releaseSettlementCents.grossCents}, releasedCents ${releaseSettlementCents.grossCents + 1}, …) -> "${centsOverReleaseError}" (a refused tranche settles nothing)`,
   );
 
   // --- Arbitrated split: ARBITRATE_SPLIT walkthrough (closing) ---
@@ -15835,6 +16007,13 @@ export async function runDemo(): Promise<DemoResult> {
     tracedDepositAmount,
     noFundDepositError,
     releaseSettlement,
+    releaseSettlementCents,
+    dustReleaseCents,
+    dustReleaseDollars,
+    refundSettlementCents,
+    partialReleaseCentsFirst,
+    partialReleaseCentsSecond,
+    centsOverReleaseError,
     topupEscrow,
     topupTracedDeposit,
     topupSettlement,
