@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3156 tests, all local
+npm test   # 3164 tests, all local
 ```
 
 ## Quickstart
@@ -402,7 +402,8 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   self-loop that adds a top-up to the locked total — real escrows often need
   extra collateral, and the locked total is always the sum of every `FUND`
   entry's amount minus every `PARTIAL_RELEASE` entry's amount (see
-  `depositAmountFromHistory` / `releasedAmountFromHistory`).
+  `depositAmountFromHistory` / `releasedAmountFromHistory` /
+  `lockedBalanceFromHistory`).
 - `PARTIAL_RELEASE` pays out one tranche while the escrow stays `FUNDED` —
   milestone-based staged payouts, one tranche per completed milestone. It is
   legal from `FUNDED` (self-loop) and from `MILESTONE_SUBMITTED` (back to
@@ -416,9 +417,14 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   which still requires `VERIFY_PASS` first. `releasedAmountFromHistory`
   reads the paid-out tranche total back out of the audit history (0 when
   nothing was released; it throws when a `PARTIAL_RELEASE` entry carries no
-  amount), so reports and webhook payloads can compute the still-locked
-  balance as deposit minus released, and the `maxDeposit` cap is judged on
-  that net locked balance.
+  amount), so reports and webhook payloads can read the still-locked
+  balance straight from `lockedBalanceFromHistory` — deposit minus
+  released while the escrow is open, 0 once a terminal settlement
+  event (RELEASE, arbitrated release/refund/split, or EXPIRE) has
+  landed. A plain subtraction would overstate the balance after a
+  full release, because the terminal leg is never counted in the
+  released total; the `maxDeposit` cap is judged on that net locked
+  balance.
 - `RELEASE` accepts an optional `settlementRef` in `opts` — a chain
   transaction hash, bank transfer reference, or payout batch id —
   recorded verbatim on the RELEASE audit entry so finance ops can
@@ -2431,7 +2437,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3156 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3164 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

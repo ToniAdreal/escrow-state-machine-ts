@@ -521,6 +521,87 @@ export function releasedAmountFromHistory(
   return hasRelease ? total : 0;
 }
 
+/**
+ * Audit events after which no funds remain locked: a terminal
+ * settlement (full release, arbitrated release / refund / split) or
+ * an expiry moves every still-locked dollar out of the escrow, so a
+ * history containing one of these has a locked balance of 0 however
+ * much was released in tranches before it.
+ */
+const TERMINAL_SETTLEMENT_EVENTS: ReadonlySet<EscrowEvent> = new Set([
+  "RELEASE",
+  "ARBITRATE_RELEASE",
+  "ARBITRATE_REFUND",
+  "ARBITRATE_SPLIT",
+  "EXPIRE",
+]);
+
+/**
+ * Still-locked remainder of the deposit, read from the audit history:
+ * the FUND total minus every PARTIAL_RELEASE tranche so far, or 0
+ * once a terminal settlement event has landed. Symmetric to
+ * {@link depositAmountFromHistory} and
+ * {@link releasedAmountFromHistory} (same shape, same `escrowId` for
+ * error messages, same fail-fast history check). The FUND
+ * requirement is delegated, not re-implemented: no FUND event, or a
+ * FUND recorded without an amount, throws the same
+ * `settlement requires a FUND amount` error as
+ * `depositAmountFromHistory`. A history containing a terminal
+ * settlement event returns 0 — the terminal leg itself moves the
+ * remainder out, and `releasedAmountFromHistory` never counts it, so
+ * a plain `deposit - released` would overstate the locked balance
+ * after a full RELEASE (or an arbitrated split / refund / expiry).
+ * Otherwise this is exactly `deposit - released`, rounded to cents
+ * the way the report builder rounds the same subtraction, and a
+ * PARTIAL_RELEASE recorded without an amount throws the same
+ * `settlement requires a PARTIAL_RELEASE amount` error as the
+ * released reader. Use it wherever a caller needs the amount a
+ * terminal settlement must still cover — the ARBITRATE_SPLIT
+ * sum check, a webhook payload, or a settlement report — instead of
+ * hand-subtracting the two sibling readers and getting the terminal
+ * case wrong.
+ *
+ * `escrowId` is only the label on those error messages. Omit it and
+ * the default label `"escrow"` is used — that is a label for a call
+ * with no report identity, not a report identity, so it is never
+ * validated. Pass one explicitly and it is validated like a report
+ * identity (non-empty, at most `MAX_ESCROW_ID_LENGTH` characters);
+ * an invalid label throws `cannot read settlement amount: …` before
+ * the history is read.
+ *
+ * Fail-fast: a history that is not an array throws
+ * `invalid lockedBalanceFromHistory: history must be an array` before
+ * any label validation or scan (backlog #1359) — the same wording
+ * the batch entry points use for their own batch inputs (#1343/#1358).
+ */
+export function lockedBalanceFromHistory(
+  history: readonly EscrowHistoryEntry[],
+  escrowId?: string,
+): number {
+  // Fail-fast (backlog #1359): a non-array history throws a named error
+  // instead of surfacing a bare `TypeError` from the iteration below —
+  // and it runs before the label validation, so a caller passing the
+  // wrong shape gets the shape error first.
+  assertBatchArray("lockedBalanceFromHistory", "history", history);
+  if (escrowId !== undefined) {
+    assertSettlementEscrowId(escrowId, "cannot read settlement amount");
+  }
+  // Delegated, not re-implemented: the FUND requirement (and its exact
+  // error wording) is `depositAmountFromHistory`'s — a locked balance
+  // without a corroborated deposit is not a number.
+  const deposit = depositAmountFromHistory(history, escrowId);
+  // A terminal settlement event settles the escrow: the terminal leg
+  // moves the whole remainder out, so the locked balance is 0 even
+  // when the tranches released so far sum to less than the deposit.
+  if (
+    history.some((entry) => TERMINAL_SETTLEMENT_EVENTS.has(entry.event))
+  ) {
+    return 0;
+  }
+  const released = releasedAmountFromHistory(history, escrowId);
+  return round2(deposit - released);
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
