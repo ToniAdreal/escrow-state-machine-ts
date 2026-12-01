@@ -139,13 +139,27 @@ test("signed snapshot round-trip restores config and continues dispatch", () => 
   assert.equal(restored.history[3].prevHash, restored.history[2].hash);
   assert.equal(verifyHistoryChain(restored.history), true);
   // A replayed consumed key stays a no-op after the restore (the
-  // dedupe returns the current state and appends nothing).
+  // dedupe returns the current state and appends nothing). The key
+  // "ms-1" is bound to the SUBMIT_MILESTONE it first executed
+  // (backlog #1508), so the replay must be that same dispatch — the
+  // dedupe runs before the transition check, so it no-ops even though
+  // SUBMIT_MILESTONE is not legal from RELEASED.
   assert.equal(
-    restored.dispatch("RELEASE", "replay", undefined, {
-      actor: "arbiter",
+    restored.dispatch("SUBMIT_MILESTONE", "replay", undefined, {
       idempotencyKey: "ms-1",
     }),
     "RELEASED",
+  );
+  assert.equal(restored.history.length, 4);
+  // And replaying the same key under a different event is a dispatch
+  // conflict now, not a silent no-op.
+  assert.throws(
+    () =>
+      restored.dispatch("RELEASE", "replay", undefined, {
+        actor: "arbiter",
+        idempotencyKey: "ms-1",
+      }),
+    /dispatch conflict: idempotency key "ms-1" was already used for SUBMIT_MILESTONE, got RELEASE/,
   );
   assert.equal(restored.history.length, 4);
 });

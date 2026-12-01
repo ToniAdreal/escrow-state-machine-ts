@@ -167,9 +167,17 @@ describe("EscrowOptions.maxDeposit", () => {
     );
     assert.equal(escrow.history.length, 2);
     assert.equal(escrow.history[1].seq, 2);
-    // And a capped-out duplicate of the same key now returns the current
-    // state as a no-op (the key IS recorded after the success above).
-    assert.equal(escrow.dispatch("FUND", "over", 50, { idempotencyKey: key }), "FUNDED");
+    // And a capped-out duplicate of the same key is now a dispatch
+    // conflict (backlog #1508): the key is bound to the successful
+    // FUND of 0, so a FUND of 50 under it is a different dispatch —
+    // still with zero history residue.
+    assert.throws(
+      () => escrow.dispatch("FUND", "over", 50, { idempotencyKey: key }),
+      /dispatch conflict: idempotency key "retry-fund" was already used for FUND, got FUND/,
+    );
+    assert.equal(escrow.history.length, 2);
+    // Replaying the exact successful dispatch is still a no-op.
+    assert.equal(escrow.dispatch("FUND", "zero top-up", 0, { idempotencyKey: key }), "FUNDED");
     assert.equal(escrow.history.length, 2);
   });
 });

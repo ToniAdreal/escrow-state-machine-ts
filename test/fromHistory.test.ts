@@ -277,7 +277,10 @@ describe("Escrow.fromHistory(id, history, opts?)", () => {
     // The snapshot envelope carries both; the bare history carries neither.
     const viaSnapshot = Escrow.fromJSON(JSON.parse(JSON.stringify(live.toJSON())));
     assert.equal(viaSnapshot.getDeadline(), "2026-04-01T00:00:00.000Z");
-    assert.equal(viaSnapshot.dispatch("FUND", "dup", 100, { idempotencyKey: "k1" }), "FUNDED");
+    // The replay must carry the same payload the key was bound to
+    // (backlog #1508): the original FUND was 900, so the 900 replay
+    // dedupes while a different amount would be a dispatch conflict.
+    assert.equal(viaSnapshot.dispatch("FUND", "dup", 900, { idempotencyKey: "k1" }), "FUNDED");
     assert.equal(viaSnapshot.history.length, 1); // duplicate key: no-op
 
     const viaHistory = Escrow.fromHistory("limits-1", history);

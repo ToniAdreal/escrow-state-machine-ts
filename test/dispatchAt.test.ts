@@ -195,15 +195,30 @@ describe("dispatch at injection", () => {
     assert.equal(escrow.history[0].at, T1);
   });
 
-  it("a duplicate idempotency delivery stays a no-op even with a different at", () => {
+  it("a duplicate idempotency delivery stays a no-op even with a different at (backlog #1508)", () => {
     const escrow = new Escrow("at-14");
     escrow.dispatch("FUND", undefined, 1000, { idempotencyKey: "k-dup", at: T1 });
-    const state = escrow.dispatch("SUBMIT_MILESTONE", undefined, undefined, {
+    // `at` is excluded from the fingerprint, so the same FUND replayed
+    // with a fresh timestamp still dedupes — the dedupe runs before the
+    // transition check, so the replay is a no-op even though a second
+    // FUND is not legal from FUNDED.
+    const state = escrow.dispatch("FUND", undefined, 1000, {
       idempotencyKey: "k-dup",
       at: T2,
     });
     assert.equal(state, "FUNDED");
     assert.equal(escrow.history.length, 1);
     assert.equal(escrow.history[0].at, T1);
+    // A different event under the same key is a different dispatch now,
+    // not a duplicate: the key is bound to the FUND it first executed.
+    assert.throws(
+      () =>
+        escrow.dispatch("SUBMIT_MILESTONE", undefined, undefined, {
+          idempotencyKey: "k-dup",
+          at: T2,
+        }),
+      /dispatch conflict: idempotency key "k-dup" was already used for FUND, got SUBMIT_MILESTONE/,
+    );
+    assert.equal(escrow.history.length, 1);
   });
 });

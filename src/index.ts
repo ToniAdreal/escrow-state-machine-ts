@@ -13,6 +13,7 @@ export type {
   EscrowsByFiltersOptions,
   EscrowSnapshot,
   EscrowSnapshotDiff,
+  IdempotencyFingerprint,
   EscrowSignedSnapshotEnvelope,
   EscrowState,
   ExpireOverdueEscrowsOptions,

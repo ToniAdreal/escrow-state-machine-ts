@@ -940,9 +940,10 @@
  *      dispatches returning the same state, the pinned
  *      SUBMIT_MILESTONE entry checked field for field, and the
  *      hash chain verified on every iteration; outside the timed
- *      loop a key is pinned global across events — a
- *      SUBMIT_MILESTONE reusing the FUND key is the same no-op —
- *      and a failed (negative-amount) dispatch is pinned to
+ *      loop a key is pinned bound to its first dispatch — a
+ *      SUBMIT_MILESTONE reusing the FUND key throws a dispatch
+ *      conflict and leaves the history untouched — and a failed
+ *      (negative-amount) dispatch is pinned to
  *      consume no key, so the same key retries successfully).
  *      The dedupe lookup the webhook-driven dispatcher pays on
  *      every delivery — hit or miss — previously had no measured
@@ -17662,12 +17663,17 @@ function benchExpectedSeq(): number {
 // carries an idempotency key, so the dedupe lookup runs on every
 // call, hit or miss. Hand-written expectations — written out here
 // from the dispatch idempotency contract in src/stateMachine.ts
-// (a seen key returns the current state as a pure no-op with no
-// history append; the key is recorded only alongside a successful
-// append; keys are global across events; a failed dispatch
-// consumes no key), cross-checked against
-// test/idempotency.test.ts, never derived by calling the timed
-// path itself:
+// (a seen key with the same fingerprint returns the current state
+// as a pure no-op with no history append; the key is bound to the
+// dispatch it first executed — event + actor + amount +
+// settlementRef + refundRef + splitCents + evidence, with `at`,
+// `expectedSeq`, and `note` excluded — so the same key under a
+// different fingerprint throws a dispatch conflict instead of
+// silently no-op'ing; the key is recorded only alongside a
+// successful append; a failed dispatch consumes no key),
+// cross-checked against test/idempotency.test.ts and
+// test/idempotencyFingerprint.test.ts, never derived by calling
+// the timed path itself:
 //   - FUND of the golden 10,630 with a fresh key k1 at BASE ->
 //     FUNDED, history holds exactly 1 entry (seq 1, FUND,
 //     CREATED -> FUNDED, amount 10,630, at BASE);
@@ -17732,25 +17738,31 @@ function checkIdempotencyKeyDispatch(
   }
 }
 
-// Outside the timed loop: a key is global across events — a
-// SUBMIT_MILESTONE reusing the FUND key is the same duplicate
-// delivery, not a new dispatch.
+// Outside the timed loop: a key is bound to the dispatch it first
+// executed (backlog #1508) — a SUBMIT_MILESTONE reusing the FUND
+// key is a different dispatch, so it throws a dispatch conflict
+// instead of no-op'ing, and leaves the history untouched.
 {
   const crossEvent = new Escrow("BENCH-IDEMPOTENCY-CROSS");
   crossEvent.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
     idempotencyKey: "bench-idem-cross",
     at: new Date(BASE_MS).toISOString(),
   });
-  const crossState = crossEvent.dispatch(
-    "SUBMIT_MILESTONE",
-    undefined,
-    undefined,
-    {
+  let crossError = "";
+  try {
+    crossEvent.dispatch("SUBMIT_MILESTONE", undefined, undefined, {
       idempotencyKey: "bench-idem-cross",
       at: new Date(BASE_MS + 1000).toISOString(),
-    },
-  );
-  if (crossState !== "FUNDED" || crossEvent.history.length !== 1) {
+    });
+  } catch (err) {
+    crossError = err instanceof Error ? err.message : String(err);
+  }
+  if (
+    crossError !==
+      'dispatch conflict: idempotency key "bench-idem-cross" was already used for FUND, got SUBMIT_MILESTONE' ||
+    crossEvent.state !== "FUNDED" ||
+    crossEvent.history.length !== 1
+  ) {
     throw new Error(
       "benchmark fixture failed: idempotencyKey cross-event mismatch",
     );

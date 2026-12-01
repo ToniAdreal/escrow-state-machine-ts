@@ -157,14 +157,27 @@ describe("RBAC: unauthorized dispatches are rejected cleanly", () => {
       actor: "sponsor",
       idempotencyKey: "fund-key-1",
     });
-    // Same key, wrong actor: the dedup runs first, so this is the
-    // documented duplicate no-op, not an RBAC rejection.
+    // Same key, same fingerprint: the dedup runs first, so this is the
+    // documented duplicate no-op — the RBAC check never runs for it.
     assert.equal(
       escrow.dispatch("FUND", "initial", 500, {
-        actor: "intruder",
+        actor: "sponsor",
         idempotencyKey: "fund-key-1",
       }),
       "FUNDED"
+    );
+    assert.equal(escrow.history.length, 1);
+    // Same key, different fingerprint (wrong actor): the key is bound
+    // to the sponsor's FUND (backlog #1508), so this is a dispatch
+    // conflict — and the conflict is still decided before RBAC, so the
+    // error is the conflict, not an actor-not-authorized rejection.
+    assert.throws(
+      () =>
+        escrow.dispatch("FUND", "initial", 500, {
+          actor: "intruder",
+          idempotencyKey: "fund-key-1",
+        }),
+      /dispatch conflict: idempotency key "fund-key-1" was already used for FUND, got FUND/
     );
     assert.equal(escrow.history.length, 1);
   });

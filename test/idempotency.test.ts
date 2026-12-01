@@ -38,18 +38,34 @@ describe("dispatch idempotency keys", () => {
     assert.equal(escrow.history.length, 2);
   });
 
-  it("a duplicate key on a different event is still a no-op", () => {
+  it("a duplicate key on a different event now throws a dispatch conflict (backlog #1508)", () => {
     const escrow = new Escrow("e4");
     escrow.dispatch("FUND", "initial", 1000, { idempotencyKey: "shared-key" });
-    // Same key, different event: global uniqueness, not per-event.
-    assert.equal(
-      escrow.dispatch("SUBMIT_MILESTONE", "milestone", undefined, {
-        idempotencyKey: "shared-key",
-      }),
-      "FUNDED"
+    // Same key, different event: the key is bound to the FUND it first
+    // executed, so replaying it under SUBMIT_MILESTONE is a different
+    // dispatch, not a duplicate delivery.
+    assert.throws(
+      () =>
+        escrow.dispatch("SUBMIT_MILESTONE", "milestone", undefined, {
+          idempotencyKey: "shared-key",
+        }),
+      /dispatch conflict: idempotency key "shared-key" was already used for FUND, got SUBMIT_MILESTONE/
     );
     assert.equal(escrow.state, "FUNDED");
     assert.equal(escrow.history.length, 1);
+    // A legacy bare key (seeded, never consumed by a dispatch) keeps
+    // the old any-event no-op: the binding is recorded where the
+    // dispatch happened, never invented afterwards.
+    const legacy = new Escrow("e4-legacy", {
+      idempotencyKeys: ["shared-key"],
+    });
+    assert.equal(
+      legacy.dispatch("SUBMIT_MILESTONE", "milestone", undefined, {
+        idempotencyKey: "shared-key",
+      }),
+      "CREATED"
+    );
+    assert.equal(legacy.history.length, 0);
   });
 
   it("a duplicate key returns the current state, not the state at first use", () => {
@@ -132,8 +148,11 @@ describe("dispatch idempotency keys", () => {
     const rebuilt = Escrow.fromJSON(escrow.toJSON());
     // Same key after a restart is still a duplicate: no-op, no new entry.
     // (Full persistence coverage: test/idempotencySnapshot.test.ts.)
+    // The replay must carry the same payload the key was bound to
+    // (backlog #1508): a different amount under the same key is a
+    // conflict, not a duplicate.
     assert.equal(
-      rebuilt.dispatch("FUND", "replayed after restart", 630, {
+      rebuilt.dispatch("FUND", "replayed after restart", 1000, {
         idempotencyKey: "k-1",
       }),
       "FUNDED"

@@ -125,9 +125,12 @@ describe("idempotency keys in snapshots", () => {
       }),
       "VERIFIED"
     );
-    // And the spliced-out original key is still consumed: no-op.
+    // And the spliced-out original key is still consumed: no-op. The
+    // replay must carry the same payload the key was bound to
+    // (backlog #1508): a different amount under the same key is a
+    // conflict, not a duplicate.
     const before = e.history.length;
-    e.dispatch("FUND", "replay", 1, { idempotencyKey: "fund-1" });
+    e.dispatch("FUND", "replay", 10630, { idempotencyKey: "fund-1" });
     assert.equal(e.history.length, before);
   });
 
@@ -172,7 +175,7 @@ describe("idempotency keys in snapshots", () => {
       "submit-1",
     ]);
     const before = restored.history.length;
-    restored.dispatch("FUND", "replay", 1, { idempotencyKey: "fund-1" });
+    restored.dispatch("FUND", "replay", 10630, { idempotencyKey: "fund-1" });
     assert.equal(restored.history.length, before);
   });
 });

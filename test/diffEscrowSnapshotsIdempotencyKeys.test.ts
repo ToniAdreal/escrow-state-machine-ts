@@ -45,9 +45,14 @@ describe("diffEscrowSnapshots idempotencyKeysChanged", () => {
     const escrow = fundedEscrowWithKeys("ESC-DIFF-KEY-02");
     const before = escrow.toJSON();
     const dropped: EscrowSnapshot = { ...before };
+    // Dropping a key drops its binding too (backlog #1508): the two
+    // fields are correlated, so a snapshot that names a fingerprint
+    // for a key it does not list is malformed, not a legacy shape.
     delete dropped.idempotencyKeys;
+    delete dropped.idempotencyKeyFingerprints;
     const diff = diffEscrowSnapshots(before, dropped);
     assert.equal(diff.idempotencyKeysChanged, true);
+    assert.equal(diff.idempotencyKeyFingerprintsChanged, true);
     // Nothing else moved: same state, same history.
     assert.equal(diff.stateChanged, undefined);
     assert.equal(diff.historyAppended, undefined);
@@ -76,7 +81,11 @@ describe("diffEscrowSnapshots idempotencyKeysChanged", () => {
     const escrow = fundedEscrowWithKeys("ESC-DIFF-KEY-05");
     const withKeys = escrow.toJSON();
     const legacy: EscrowSnapshot = { ...withKeys };
+    // A legacy snapshot carries neither the key list nor the bindings
+    // (backlog #1508): deleting only the list would leave fingerprints
+    // naming keys the snapshot does not list, which is malformed.
     delete legacy.idempotencyKeys;
+    delete legacy.idempotencyKeyFingerprints;
     assert.equal(
       diffEscrowSnapshots(legacy, withKeys).idempotencyKeysChanged,
       true,
@@ -94,12 +103,18 @@ describe("diffEscrowSnapshots idempotencyKeysChanged", () => {
   it("is orthogonal to the other six dimensions", () => {
     const escrow = fundedEscrowWithKeys("ESC-DIFF-KEY-07");
     const before = escrow.toJSON();
+    // Dropping "pay-2" drops its binding too, so both idempotency
+    // dimensions move together (backlog #1508) — and nothing else does.
     const oneKeyLess: EscrowSnapshot = {
       ...before,
       idempotencyKeys: ["pay-1"],
+      idempotencyKeyFingerprints: {
+        "pay-1": { event: "FUND", amount: 1000 },
+      },
     };
     assert.deepEqual(diffEscrowSnapshots(before, oneKeyLess), {
       idempotencyKeysChanged: true,
+      idempotencyKeyFingerprintsChanged: true,
     });
   });
 

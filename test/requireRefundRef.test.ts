@@ -33,7 +33,10 @@ import { Escrow, type EscrowOptions } from "../src/index.js";
  *    ARBITRATE_REFUND with no actor reports the RBAC error first;
  *    an authorized actor without a ref reports refund-required
  *  - a rejected dispatch consumes no idempotency key and leaves no
- *    seq gap; a duplicate delivery is a no-op even with the gate on
+ *    seq gap; a duplicate delivery with the same fingerprint is a
+ *    no-op even with the gate on, while a different fingerprint
+ *    under the same key is a dispatch conflict decided before the
+ *    gate (backlog #1508)
  *  - the switch IS written into the toJSON() snapshot (backlog
  *    #1256, see test/snapshotRequireRefs.test.ts): fromJSON()
  *    restores it unless an explicit option overrides it;
@@ -202,7 +205,7 @@ test("rejected dispatch consumes no idempotency key and leaves no seq gap", () =
   assert.equal(e.history[e.history.length - 1].seq, before + 1);
 });
 
-test("duplicate delivery is a no-op even when the gate is on", () => {
+test("duplicate delivery is a no-op even when the gate is on (backlog #1508)", () => {
   const e = toDisputed("rr-10", { requireRefundRef: true });
   e.dispatch("ARBITRATE_REFUND", undefined, undefined, {
     refundRef: "rfnd-10",
@@ -210,13 +213,26 @@ test("duplicate delivery is a no-op even when the gate is on", () => {
   });
   assert.equal(e.state, "REFUNDED");
   const before = e.history.length;
-  // Same key, no ref: the dedupe runs before the gate, so this is a
-  // pure no-op, not a refund-required error.
+  // Same key, same fingerprint (same ref): the dedupe runs before the
+  // gate, so this is a pure no-op, not a refund-required error.
   assert.equal(
     e.dispatch("ARBITRATE_REFUND", undefined, undefined, {
+      refundRef: "rfnd-10",
       idempotencyKey: "k-ref-2",
     }),
     "REFUNDED",
+  );
+  assert.equal(e.history.length, before);
+  // Same key, different fingerprint (ref dropped): the key is bound to
+  // the ARBITRATE_REFUND it first executed, so the redelivery is a
+  // dispatch conflict — still decided before the gate, so the error is
+  // the conflict, not refund-required.
+  assert.throws(
+    () =>
+      e.dispatch("ARBITRATE_REFUND", undefined, undefined, {
+        idempotencyKey: "k-ref-2",
+      }),
+    /dispatch conflict: idempotency key "k-ref-2" was already used for ARBITRATE_REFUND, got ARBITRATE_REFUND/,
   );
   assert.equal(e.history.length, before);
 });

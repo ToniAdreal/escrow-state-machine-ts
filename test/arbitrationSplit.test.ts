@@ -455,7 +455,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     );
   });
 
-  it("a repeated split with the same idempotency key is a pure no-op", () => {
+  it("a repeated split with the same idempotency key is a pure no-op (backlog #1508)", () => {
     const escrow = disputedEscrow();
     const quorum = quorumWith(5);
     const opts = { idempotencyKey: "split-1" } as const;
@@ -469,13 +469,30 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     );
     const historyLength = escrow.history.length;
 
-    // A different split under the same key does not re-execute.
+    // The identical split under the same key is still a pure no-op.
     assert.equal(
       dispatchArbitration(escrow, quorum, "split", undefined, {
         ...opts,
-        split: { creatorCents: 1063000, sponsorCents: 0 },
+        split: SPLIT_70_30,
       }),
       "RELEASED",
+    );
+    assert.equal(escrow.history.length, historyLength);
+    assert.deepEqual(
+      escrow.history[escrow.history.length - 1].splitCents,
+      SPLIT_70_30,
+    );
+    // A different split under the same key is a different dispatch:
+    // the key is bound to the 70/30 split it first executed, so the
+    // retry is a dispatch conflict, not a silent no-op — and the
+    // recorded split stays 70/30.
+    assert.throws(
+      () =>
+        dispatchArbitration(escrow, quorum, "split", undefined, {
+          ...opts,
+          split: { creatorCents: 1063000, sponsorCents: 0 },
+        }),
+      /dispatch conflict: idempotency key "split-1" was already used for ARBITRATE_SPLIT, got ARBITRATE_SPLIT/,
     );
     assert.equal(escrow.history.length, historyLength);
     assert.deepEqual(

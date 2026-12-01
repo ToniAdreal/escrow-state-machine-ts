@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3136 tests, all local
+npm test   # 3156 tests, all local
 ```
 
 ## Quickstart
@@ -450,22 +450,38 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
 - Retry safety: `dispatch` accepts a fourth argument `opts` with an optional
   `idempotencyKey` (non-empty string, no longer than
   `MAX_IDEMPOTENCY_KEY_LENGTH` — 256 characters, exported from the package
-  entry). A dispatch whose key was already seen
+  entry). A dispatch whose key was already seen with the *same* fingerprint
   is a no-op — it returns the *current* state and appends nothing to the
   audit history, so a retried `FUND` can never double-count the deposit.
+  The fingerprint binds the key to the dispatch it first executed: `event`
+  plus `actor`, `amount` (rounded to cents the way `dispatch` records it),
+  `settlementRef`, `refundRef`, `splitCents`, and `evidence`; `at`,
+  `expectedSeq`, and `note` are deliberately excluded, so a legitimate retry
+  may carry a fresh timestamp or annotation. A dispatch under a seen key
+  with a *different* fingerprint throws
+  `dispatch conflict: idempotency key "<key>" was already used for <event>,
+  got <event>` and leaves state, history, and the key untouched — a `$200`
+  release can no longer hide behind a `$100` key. The conflict is checked
+  after the `expectedSeq` guard and before transition and RBAC checks, so a
+  stale sequence still reports itself first.
   An oversized key is rejected outright at `dispatch`, at constructor
   seeding (`idempotencyKeys`), and on snapshot restore — never truncated,
   because truncation would change which deliveries the key dedupes, and a
   rejected dispatch consumes no key.
-  Keys are global to the escrow instance (the same key on a different event
-  is still a duplicate), are recorded only after a *successful* dispatch (a
+  Keys are recorded only after a *successful* dispatch (a
   failed dispatch leaves the key unused, so the caller can retry with
   corrected input), and ARE part of `toJSON()`/`fromJSON()` snapshots: the
   consumed set rides along as `idempotencyKeys` (written only when
-  non-empty, so a keyless snapshot keeps its legacy shape), and a restored
+  non-empty, so a keyless snapshot keeps its legacy shape) with the
+  per-key binding as `idempotencyKeyFingerprints`, and a restored
   escrow still treats an already-consumed key as a duplicate — replays stay
   exactly-once across restarts as long as snapshots are persisted through
-  `toJSON()`. This is per-escrow retry protection, not a distributed
+  `toJSON()`. A key with no fingerprint — seeded through the constructor,
+  or restored from a snapshot written before fingerprints existed — keeps
+  the old any-event no-op: the binding is recorded where the dispatch
+  happened, never invented afterwards. `diffEscrowSnapshots` reports a
+  binding change as `idempotencyKeyFingerprintsChanged`, even when the key
+  set is identical. This is per-escrow retry protection, not a distributed
   idempotency store: two processes restoring the same snapshot
   independently can each execute the same key once.
   Unknown `opts` keys fail closed: `dispatch` throws
@@ -2415,7 +2431,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3136 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3156 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

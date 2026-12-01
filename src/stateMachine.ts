@@ -553,6 +553,20 @@ export interface EscrowSnapshot {
    */
   idempotencyKeys?: string[];
   /**
+   * Per-key dispatch fingerprint (see {@link IdempotencyFingerprint}),
+   * present only when at least one consumed key carries one. A key
+   * absent from this record is a legacy bare key: it dedupes any event
+   * after restore, exactly as a seeded key does. `toJSON()` writes
+   * this field ONLY when the record is non-empty, so an escrow whose
+   * keys are all legacy keeps its exact legacy snapshot shape.
+   * `fromJSON()` restores it (strict validation; every record key must
+   * name a consumed key, every fingerprint's `event` must be known).
+   * A legacy snapshot without the field restores all keys as bare.
+   * The schema version stays 1: the field is an optional binding
+   * record, not a format change.
+   */
+  idempotencyKeyFingerprints?: Record<string, IdempotencyFingerprint>;
+  /**
    * Event-level RBAC policy (see {@link EscrowOptions.rolePolicy}),
    * present only when the escrow carries a non-empty policy.
    * `toJSON()` writes this field ONLY when the policy is non-empty,
@@ -797,6 +811,7 @@ const SNAPSHOT_FIELDS = new Set([
   "history",
   "deadline",
   "idempotencyKeys",
+  "idempotencyKeyFingerprints",
   "rolePolicy",
   "maxDeposit",
   "maxVisitsByState",
@@ -829,6 +844,7 @@ const ESCROW_OPTION_FIELDS = new Set([
   "requireRefundRef",
   "deadline",
   "idempotencyKeys",
+  "idempotencyKeyFingerprints",
 ]);
 
 /**
@@ -915,6 +931,336 @@ function assertIdempotencyKeys(value: unknown, tag: string): Set<string> {
  */
 function parseSnapshotIdempotencyKeys(value: unknown): Set<string> {
   return assertIdempotencyKeys(value, "invalid snapshot");
+}
+
+/**
+ * The dispatch a consumed idempotency key is bound to (backlog #1508,
+ * the escrow mirror of dataquest #1424): the event it first executed,
+ * plus the payload fields that identify that execution — `actor`,
+ * `amount`, `settlementRef`, `refundRef`, `splitCents`, `evidence`,
+ * each recorded only when the dispatch carried it. `amount` is the
+ * positional dispatch amount (see {@link Escrow.dispatch}): it is
+ * recorded after the cent rounding dispatch applies to FUND and
+ * PARTIAL_RELEASE amounts, so two dispatches that record the same
+ * cent value are the same dispatch even when the caller's raw
+ * sub-cent inputs differed. `splitCents` belongs here for the same
+ * reason `settlementRef` does: the split amounts ARE the
+ * ARBITRATE_SPLIT event, so a retry dividing the balance differently
+ * is a different arbitration, not a redelivery of the first ruling.
+ * `evidence` belongs here for the same reason: the cited basis
+ * identifies the VERIFY_PASS decision, so a retry citing different
+ * evidence is a different dispatch.
+ *
+ * `at` and `expectedSeq` are deliberately NOT part of the fingerprint:
+ * a legitimate retry may legitimately carry a fresh timestamp or a
+ * fresh seq, and binding those would turn a retry into a conflict.
+ * `note` is excluded for the same reason a fingerprint is about the
+ * payment identity of the dispatch, not its annotation: two retries
+ * of one release that differ only in their note are the same dispatch.
+ *
+ * A key with no fingerprint is a legacy key: it was seeded through
+ * `EscrowOptions.idempotencyKeys` (or restored from a snapshot
+ * written before fingerprints existed), and it keeps the pre-#1508
+ * any-event no-op — the binding only exists where the fingerprint
+ * was recorded, never invented after the fact.
+ */
+export interface IdempotencyFingerprint {
+  event: EscrowEvent;
+  actor?: string;
+  amount?: number;
+  settlementRef?: string;
+  refundRef?: string;
+  splitCents?: ArbitrationSplitCents;
+  evidence?: string;
+}
+
+/** Whitelist of {@link IdempotencyFingerprint} field names. */
+const IDEMPOTENCY_FINGERPRINT_FIELDS = new Set([
+  "event",
+  "actor",
+  "amount",
+  "settlementRef",
+  "refundRef",
+  "splitCents",
+  "evidence",
+]);
+
+/**
+ * Build the fingerprint a dispatch records when its idempotency key is
+ * consumed: the event plus exactly the payload fields the dispatch
+ * carried (see {@link IdempotencyFingerprint} for what is excluded and
+ * why). `amount` is normalized with `round2` when it is a finite
+ * number, so the fingerprint is the amount dispatch records, not the
+ * caller's raw sub-cent input — the builder is called at the dedupe
+ * check (where the amount is still raw) and again at the consume
+ * point (where dispatch has already rounded it), and `round2` is
+ * idempotent, so both calls agree. Called at both points so the
+ * stored fingerprint is always the one the check compared against.
+ */
+function buildIdempotencyFingerprint(
+  event: EscrowEvent,
+  amount: number | undefined,
+  opts?: DispatchOptions,
+): IdempotencyFingerprint {
+  const fingerprint: IdempotencyFingerprint = { event };
+  if (opts?.actor !== undefined) fingerprint.actor = opts.actor;
+  if (amount !== undefined) {
+    fingerprint.amount =
+      typeof amount === "number" && Number.isFinite(amount)
+        ? round2(amount)
+        : amount;
+  }
+  if (opts?.settlementRef !== undefined)
+    fingerprint.settlementRef = opts.settlementRef;
+  if (opts?.refundRef !== undefined) fingerprint.refundRef = opts.refundRef;
+  if (opts?.split !== undefined) {
+    const split = opts.split;
+    if (
+      typeof split === "object" &&
+      split !== null &&
+      !Array.isArray(split)
+    ) {
+      fingerprint.splitCents = {
+        creatorCents: (split as ArbitrationSplitCents).creatorCents,
+        sponsorCents: (split as ArbitrationSplitCents).sponsorCents,
+      };
+    }
+  }
+  if (opts?.evidence !== undefined) fingerprint.evidence = opts.evidence;
+  return fingerprint;
+}
+
+/**
+ * Two fingerprints are the same dispatch when every recorded field
+ * matches: `undefined` (field absent) compares equal to `undefined`,
+ * so a retry that omits a field the first call omitted still matches,
+ * while a retry that adds or changes any recorded field does not.
+ * Amounts compare by numeric value — `100` and `100.0` are the same
+ * double, so they are the same fingerprint.
+ */
+function sameIdempotencyFingerprint(
+  a: IdempotencyFingerprint,
+  b: IdempotencyFingerprint,
+): boolean {
+  return (
+    a.event === b.event &&
+    a.actor === b.actor &&
+    a.amount === b.amount &&
+    a.settlementRef === b.settlementRef &&
+    a.refundRef === b.refundRef &&
+    sameSplitCents(a.splitCents, b.splitCents) &&
+    a.evidence === b.evidence
+  );
+}
+
+/** Split comparison for {@link sameIdempotencyFingerprint}. */
+function sameSplitCents(
+  a: ArbitrationSplitCents | undefined,
+  b: ArbitrationSplitCents | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return (
+    a.creatorCents === b.creatorCents && a.sponsorCents === b.sponsorCents
+  );
+}
+
+/**
+ * Detached copy of a fingerprint (the nested `splitCents` is copied
+ * too), so a caller that mutates a snapshot returned by `toJSON()`
+ * cannot rewrite the binding the live escrow enforces.
+ */
+function detachIdempotencyFingerprint(
+  fingerprint: IdempotencyFingerprint,
+): IdempotencyFingerprint {
+  return {
+    ...fingerprint,
+    ...(fingerprint.splitCents !== undefined
+      ? { splitCents: { ...fingerprint.splitCents } }
+      : {}),
+  };
+}
+
+/**
+ * Validate a per-key fingerprint record into a map.
+ *
+ * `undefined` means "no fingerprints" (the default — every key is a
+ * legacy bare key). Otherwise the value must be a plain record mapping
+ * consumed-key strings to {@link IdempotencyFingerprint} objects, and
+ * every record key must already be present in `keys` (the consumed-key
+ * list validated by {@link assertIdempotencyKeys}): a fingerprint for
+ * a key the escrow never consumed is inconsistent data, rejected
+ * fail-closed rather than silently stored. Each fingerprint's `event`
+ * must be a known {@link EscrowEvent} — a fingerprint naming an event
+ * the machine does not know can never match a real dispatch, so it is
+ * rejected here instead of persisting as dead data. The payload fields
+ * take the same bar the history-entry parser applies to the same
+ * fields (non-empty strings within their length caps, finite
+ * non-negative amounts, a well-shaped split); an unknown fingerprint
+ * field is rejected, never silently dropped. Anything else throws
+ * `<tag>: idempotencyKeyFingerprints …`. Mirrors the dataquest
+ * lifecycle's `assertIdempotencyKeyFingerprints` (backlog #1424).
+ */
+function assertIdempotencyKeyFingerprints(
+  value: unknown,
+  tag: string,
+  keys: Set<string>,
+): Map<string, IdempotencyFingerprint> {
+  const fingerprints = new Map<string, IdempotencyFingerprint>();
+  if (value === undefined) return fingerprints;
+  if (!isRecord(value)) {
+    throw new Error(
+      `${tag}: idempotencyKeyFingerprints must be an object mapping idempotency keys to fingerprints, got ${typeof value}`,
+    );
+  }
+  for (const [key, raw] of Object.entries(value)) {
+    if (typeof key !== "string" || key.length === 0) {
+      throw new Error(
+        `${tag}: idempotencyKeyFingerprints keys must be non-empty strings, got ${JSON.stringify(key)}`,
+      );
+    }
+    if (key.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+      throw new Error(
+        `${tag}: idempotencyKeyFingerprints keys must be at most ${MAX_IDEMPOTENCY_KEY_LENGTH} characters, got ${key.length}`,
+      );
+    }
+    if (!keys.has(key)) {
+      throw new Error(
+        `${tag}: idempotencyKeyFingerprints key ${JSON.stringify(key)} has no matching idempotencyKeys entry`,
+      );
+    }
+    if (!isRecord(raw)) {
+      throw new Error(
+        `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] must be an object`,
+      );
+    }
+    for (const field of Object.keys(raw)) {
+      if (!IDEMPOTENCY_FINGERPRINT_FIELDS.has(field)) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] has unknown field "${field}"`,
+        );
+      }
+    }
+    if (!ESCROW_EVENTS.has(raw.event as EscrowEvent)) {
+      throw new Error(
+        `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] has unknown event ${String(raw.event)}`,
+      );
+    }
+    const fingerprint: IdempotencyFingerprint = {
+      event: raw.event as EscrowEvent,
+    };
+    if (raw.actor !== undefined) {
+      if (typeof raw.actor !== "string" || raw.actor.length === 0) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] actor must be a non-empty string, got ${JSON.stringify(raw.actor)}`,
+        );
+      }
+      if (raw.actor.length > MAX_ACTOR_LENGTH) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] actor must be at most ${MAX_ACTOR_LENGTH} characters, got ${raw.actor.length}`,
+        );
+      }
+      fingerprint.actor = raw.actor;
+    }
+    if (raw.amount !== undefined) {
+      if (
+        typeof raw.amount !== "number" ||
+        !Number.isFinite(raw.amount) ||
+        raw.amount < 0
+      ) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] amount must be a non-negative finite number, got ${String(raw.amount)}`,
+        );
+      }
+      fingerprint.amount = raw.amount;
+    }
+    if (raw.settlementRef !== undefined) {
+      if (
+        typeof raw.settlementRef !== "string" ||
+        raw.settlementRef.length === 0
+      ) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] settlementRef must be a non-empty string, got ${JSON.stringify(raw.settlementRef)}`,
+        );
+      }
+      if (raw.settlementRef.length > MAX_SETTLEMENT_REF_LENGTH) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] settlementRef must be at most ${MAX_SETTLEMENT_REF_LENGTH} characters, got ${raw.settlementRef.length}`,
+        );
+      }
+      fingerprint.settlementRef = raw.settlementRef;
+    }
+    if (raw.refundRef !== undefined) {
+      if (typeof raw.refundRef !== "string" || raw.refundRef.length === 0) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] refundRef must be a non-empty string, got ${JSON.stringify(raw.refundRef)}`,
+        );
+      }
+      if (raw.refundRef.length > MAX_SETTLEMENT_REF_LENGTH) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] refundRef must be at most ${MAX_SETTLEMENT_REF_LENGTH} characters, got ${raw.refundRef.length}`,
+        );
+      }
+      fingerprint.refundRef = raw.refundRef;
+    }
+    if (raw.splitCents !== undefined) {
+      const split = raw.splitCents;
+      if (
+        typeof split !== "object" ||
+        split === null ||
+        Array.isArray(split)
+      ) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] splitCents must be an object { creatorCents, sponsorCents }, got ${Array.isArray(split) ? "array" : typeof split}`,
+        );
+      }
+      for (const field of Object.keys(split)) {
+        if (field !== "creatorCents" && field !== "sponsorCents") {
+          throw new Error(
+            `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] splitCents has unknown field "${field}"`,
+          );
+        }
+      }
+      const { creatorCents, sponsorCents } = split as {
+        creatorCents?: unknown;
+        sponsorCents?: unknown;
+      };
+      if (
+        !Number.isSafeInteger(creatorCents) ||
+        (creatorCents as number) < 0
+      ) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] splitCents creatorCents must be a non-negative safe integer number of cents, got ${JSON.stringify(creatorCents)}`,
+        );
+      }
+      if (
+        !Number.isSafeInteger(sponsorCents) ||
+        (sponsorCents as number) < 0
+      ) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] splitCents sponsorCents must be a non-negative safe integer number of cents, got ${JSON.stringify(sponsorCents)}`,
+        );
+      }
+      fingerprint.splitCents = {
+        creatorCents: creatorCents as number,
+        sponsorCents: sponsorCents as number,
+      };
+    }
+    if (raw.evidence !== undefined) {
+      if (typeof raw.evidence !== "string" || raw.evidence.length === 0) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] evidence must be a non-empty string, got ${JSON.stringify(raw.evidence)}`,
+        );
+      }
+      if (raw.evidence.length > MAX_EVIDENCE_LENGTH) {
+        throw new Error(
+          `${tag}: idempotencyKeyFingerprints[${JSON.stringify(key)}] evidence must be at most ${MAX_EVIDENCE_LENGTH} characters, got ${raw.evidence.length}`,
+        );
+      }
+      fingerprint.evidence = raw.evidence;
+    }
+    fingerprints.set(key, fingerprint);
+  }
+  return fingerprints;
 }
 
 /**
@@ -1259,6 +1605,12 @@ function resolveWatchdogAt(at: Date | string | undefined): string | undefined {
  *  - `idempotencyKeys`, when present, must be an array of non-empty
  *    strings (duplicates are deduped on rehydration); absent means no
  *    keys have been consumed (the legacy shape)
+ *  - `idempotencyKeyFingerprints`, when present, must be a record from
+ *    consumed keys to fingerprints (see {@link IdempotencyFingerprint}):
+ *    every record key must name a key in `idempotencyKeys`, every
+ *    fingerprint's `event` must be a known event, and unknown
+ *    fingerprint fields are rejected. Keys without an entry restore
+ *    as legacy bare keys.
  *  - `rolePolicy`, when present, must be a valid {@link RolePolicy}
  *    (known events, non-empty arrays of non-empty strings; duplicates
  *    are deduped on rehydration); absent means no policy (the legacy
@@ -1304,7 +1656,8 @@ function resolveWatchdogAt(at: Date | string | undefined): string | undefined {
  *    anonymous / legacy form
  *  - unknown fields are rejected (fail-closed), never silently dropped:
  *    top level allows only
- *    `v`/`id`/`state`/`history`/`deadline`/`idempotencyKeys`/`rolePolicy`/
+ *    `v`/`id`/`state`/`history`/`deadline`/`idempotencyKeys`/
+ *    `idempotencyKeyFingerprints`/`rolePolicy`/
  *    `maxDeposit`/`maxVisitsByState`/`requireVerifyEvidence`/`requireActor`/
  *    `requireSettlementRef`/`requireRefundRef`
  *    (`unknown field "<name>"`), and a history entry allows only
@@ -1331,7 +1684,8 @@ function resolveWatchdogAt(at: Date | string | undefined): string | undefined {
  * PARTIAL_RELEASE, evidence only on VERIFY_PASS, settlementRef only
  * on RELEASE, refundRef only on ARBITRATE_REFUND — and the
  * all-or-nothing `prevHash`/`hash` pair), plus the configuration
- * fields (`deadline`, `idempotencyKeys`, `rolePolicy`, `maxDeposit`,
+ * fields (`deadline`, `idempotencyKeys`,
+ * `idempotencyKeyFingerprints`, `rolePolicy`, `maxDeposit`,
  * `maxVisitsByState`, the four require* gates) at the same bar the
  * parser applies. The config helpers are called with the caller's
  * tag, so a bad `rolePolicy` reports as a diff-shape error, never
@@ -1535,7 +1889,15 @@ function assertEscrowSnapshotShape(snapshot: unknown, tag: string): void {
       );
     }
   }
-  assertIdempotencyKeys(snapshot.idempotencyKeys, tag);
+  const shapeIdempotencyKeys = assertIdempotencyKeys(
+    snapshot.idempotencyKeys,
+    tag
+  );
+  assertIdempotencyKeyFingerprints(
+    snapshot.idempotencyKeyFingerprints,
+    tag,
+    shapeIdempotencyKeys
+  );
   assertRolePolicy(snapshot.rolePolicy, tag);
   if (snapshot.maxDeposit !== undefined) {
     if (
@@ -1871,6 +2233,16 @@ function parseEscrowSnapshot(
     snapshot.idempotencyKeys
   );
 
+  // Per-key dispatch fingerprints: the bindings for the keys above,
+  // validated against that same key set — a fingerprint naming a key
+  // the snapshot does not carry is inconsistent data, rejected
+  // fail-closed. Keys without an entry restore as legacy bare keys.
+  const idempotencyKeyFingerprints = assertIdempotencyKeyFingerprints(
+    snapshot.idempotencyKeyFingerprints,
+    "invalid snapshot",
+    idempotencyKeys
+  );
+
   // RBAC policy: configuration for FUTURE dispatches, validated
   // strictly but never consulted against the stored history (same
   // treatment as the idempotency keys above).
@@ -1950,6 +2322,13 @@ function parseEscrowSnapshot(
     ...(idempotencyKeys.size === 0
       ? {}
       : { idempotencyKeys: [...idempotencyKeys] }),
+    ...(idempotencyKeyFingerprints.size === 0
+      ? {}
+      : {
+          idempotencyKeyFingerprints: Object.fromEntries(
+            idempotencyKeyFingerprints
+          ),
+        }),
     ...(rolePolicy.size === 0
       ? {}
       : {
@@ -2072,6 +2451,19 @@ export interface EscrowSnapshotDiff {
    * "no field" and an empty array are the same state.
    */
   idempotencyKeysChanged?: boolean;
+  /**
+   * Per-key dispatch fingerprint record moved (a binding recorded,
+   * changed, or dropped on restore) while the key set itself is
+   * unchanged. Reported as a plain boolean: the record is compared
+   * as a whole (key order is not a change), and a snapshot without
+   * the field (legacy, or no key fingerprinted yet) compares as the
+   * empty record, so "no field" and an empty record are the same
+   * state. A binding dropped on restore is a real audit signal — a
+   * mismatched replay that used to throw a conflict would silently
+   * no-op instead — so it is reported even when the key set is
+   * byte-identical.
+   */
+  idempotencyKeyFingerprintsChanged?: boolean;
 }
 
 /**
@@ -2142,8 +2534,12 @@ function idempotencyKeysKey(keys: readonly string[] | undefined): string {
  * the same gate-off state), the audit-attribution gate
  * `requireActor` (same flip-only reporting as the evidence gate),
  * the consumed idempotency-key set (as a
- * set — order-insensitive, a missing field is the empty set), and
- * history appends. Only `v` is deliberately not reported: the
+ * set — order-insensitive, a missing field is the empty set), the
+ * per-key dispatch fingerprint record (as a whole — a binding
+ * recorded, changed, or dropped while the key set is unchanged is
+ * still a change, since a dropped binding turns a loud conflict
+ * into a silent no-op), and history appends. Only `v` is
+ * deliberately not reported: the
  * version is schema metadata, not escrow state. The key set used to
  * be excluded the same way, but a key consumed (or dropped on
  * restore) between two stored snapshots is a real audit signal — a
@@ -2253,6 +2649,12 @@ export function diffEscrowSnapshots(
   }
   if (idempotencyKeysKey(a.idempotencyKeys) !== idempotencyKeysKey(b.idempotencyKeys)) {
     diff.idempotencyKeysChanged = true;
+  }
+  if (
+    canonicalJson(a.idempotencyKeyFingerprints ?? {}) !==
+    canonicalJson(b.idempotencyKeyFingerprints ?? {})
+  ) {
+    diff.idempotencyKeyFingerprintsChanged = true;
   }
   if (b.history.length > a.history.length) {
     const appended = b.history
@@ -2699,13 +3101,30 @@ export interface DispatchOptions {
    * is rejected outright, never truncated — truncation would change
    * which deliveries the key dedupes — and a rejected dispatch
    * consumes no key, so the caller can retry with a shorter one.
-   * When a key has been seen before,
-   * dispatch is a no-op: it returns the *current* state and appends nothing
-   * to the audit history, without validating the transition (a duplicate
-   * delivery must not fail just because the escrow has since moved on).
+   * When a key has been seen before with the same dispatch — the same
+   * event and the same payload (`actor`, `amount`, `settlementRef`,
+   * `refundRef`, `splitCents`, `evidence`) — dispatch is a no-op: it
+   * returns the *current* state and appends nothing to the audit
+   * history, without validating the transition (a duplicate delivery
+   * must not fail just because the escrow has since moved on). The key
+   * is bound to the dispatch it first executed (see
+   * {@link IdempotencyFingerprint}): reusing the same key for a
+   * different event, a different actor, or a different amount or
+   * reference throws
+   * `dispatch conflict: idempotency key "<key>" was already used for
+   * <event>, got <event>` instead of silently reporting success — a
+   * redelivered PARTIAL_RELEASE webhook and a fresh release that
+   * accidentally reused the key are different dispatches, and the
+   * second one must fail loudly rather than vanish into a no-op. Only
+   * `at` and `expectedSeq` are excluded from the binding (a legitimate
+   * retry may carry a fresh timestamp or seq), as is `note` (an
+   * annotation, not payment identity).
    *
-   * Keys are global to the escrow instance, not per-event: the same key
-   * with a different event is still treated as a duplicate.
+   * Legacy keys — seeded through `EscrowOptions.idempotencyKeys` or
+   * restored from a snapshot written before fingerprints existed —
+   * carry no fingerprint and keep the pre-#1508 any-event no-op: a
+   * seeded key dedupes whatever event it is replayed under. The binding
+   * is recorded where the dispatch happened, never invented afterwards.
    *
    * Keys are recorded only after a dispatch succeeds — a failed dispatch
    * (invalid transition, invalid amount) does not consume the key, so the
@@ -3188,6 +3607,23 @@ export interface EscrowOptions {
    * extra keys are additional consumed keys.
    */
   idempotencyKeys?: string[];
+
+  /**
+   * Optional record that re-attaches the fingerprint a seeded key was
+   * consumed with (see {@link IdempotencyFingerprint} for the shape):
+   * the counterpart to `idempotencyKeys` for `fromHistory()` restores
+   * that need the binding preserved, not just the bare key. Every
+   * record key must already be present in `idempotencyKeys` — a
+   * fingerprint for a key the escrow never consumed is rejected at
+   * construction, fail-closed. Keys left out of the record stay legacy
+   * bare keys. Invalid values throw `invalid option: …` at
+   * construction. On `Escrow.fromJSON`, an explicit
+   * `opts.idempotencyKeyFingerprints` is UNIONED with the snapshot's
+   * record, never an override (the caller's entry wins when both name
+   * the same key), so a restored escrow keeps the binding a retry
+   * relies on.
+   */
+  idempotencyKeyFingerprints?: Record<string, IdempotencyFingerprint>;
 }
 
 /**
@@ -3360,6 +3796,10 @@ export class Escrow {
   private _state: EscrowState = "CREATED";
   private _history: EscrowHistoryEntry[] = [];
   private _seenIdempotencyKeys = new Set<string>();
+  private _idempotencyKeyFingerprints = new Map<
+    string,
+    IdempotencyFingerprint
+  >();
   private readonly _requireVerifyEvidence: boolean;
   private readonly _maxDeposit: number | undefined;
   private readonly _maxVisitsByState: Map<EscrowState, number>;
@@ -3476,6 +3916,17 @@ export class Escrow {
     this._seenIdempotencyKeys = assertIdempotencyKeys(
       opts?.idempotencyKeys,
       "invalid option"
+    );
+    // assertIdempotencyKeyFingerprints returns a fresh Map, so later
+    // caller mutation of the options record cannot change the bindings
+    // this escrow enforces. Validated against the seeded key set above:
+    // a fingerprint for a key the escrow never consumed is rejected
+    // fail-closed. This is what lets fromHistory() re-attach a binding,
+    // not just a bare key. Tag mirrors dataquest.
+    this._idempotencyKeyFingerprints = assertIdempotencyKeyFingerprints(
+      opts?.idempotencyKeyFingerprints,
+      "invalid option",
+      this._seenIdempotencyKeys
     );
     // A construction-time deadline reuses setDeadline's validation
     // verbatim (canonical ISO storage, unparseable input throws), so
@@ -3746,7 +4197,14 @@ export class Escrow {
    *               reported even on a duplicate key;
    *               (2) the idempotency dedup runs next, so a duplicate
    *               delivery is a pure no-op that never reaches the RBAC
-   *               check; (3) the RBAC check itself runs AFTER the
+   *               check — unless the key carries a fingerprint (see
+   *               {@link IdempotencyFingerprint}) and the retry's
+   *               dispatch differs from the recorded one, in which
+   *               case the dedup reports the conflict itself
+   *               (`dispatch conflict: idempotency key "<key>" was
+   *               already used for <event>, got <event>`), before
+   *               the transition / RBAC / amount checks;
+   *               (3) the RBAC check itself runs AFTER the
    *               transition-legality check and BEFORE the amount /
    *               deposit-cap checks and any append — a rejected
    *               dispatch changes no state, appends no history, and
@@ -3890,6 +4348,35 @@ export class Escrow {
           );
         }
         if (this._seenIdempotencyKeys.has(idempotencyKey)) {
+          // Fingerprint binding (backlog #1508, the escrow mirror of
+          // dataquest #1424): a consumed key is bound to the dispatch
+          // it first executed. A retry replaying the same dispatch
+          // still no-ops, but a retry reusing the key for a different
+          // event or payload throws a `dispatch conflict` instead of
+          // silently reporting success — a redelivered PARTIAL_RELEASE
+          // webhook and a fresh release that accidentally reused the
+          // key are different dispatches. A legacy bare key (seeded,
+          // or restored without a fingerprint) keeps the old any-event
+          // no-op: the binding is recorded where the dispatch happened,
+          // never invented afterwards. The check runs here, before the
+          // transition / RBAC / amount checks, so a conflict reports
+          // itself, not them — and a failed dispatch consumes nothing,
+          // so this point is only reached when the key was fully
+          // consumed by an earlier successful dispatch.
+          const stored =
+            this._idempotencyKeyFingerprints.get(idempotencyKey);
+          if (stored !== undefined) {
+            const fingerprint = buildIdempotencyFingerprint(
+              event,
+              amount,
+              opts,
+            );
+            if (!sameIdempotencyFingerprint(stored, fingerprint)) {
+              throw new Error(
+                `dispatch conflict: idempotency key ${JSON.stringify(idempotencyKey)} was already used for ${stored.event}, got ${event}`,
+              );
+            }
+          }
           return this._state; // duplicate delivery: no-op, no history append
         }
       }
@@ -4330,6 +4817,15 @@ export class Escrow {
     this._history.push(chainedEntry);
     if (idempotencyKey !== undefined) {
       this._seenIdempotencyKeys.add(idempotencyKey);
+      // Bound to the dispatch that just executed (see the dedupe check
+      // above): built here, after the amount / split normalization, so
+      // the stored fingerprint is the one the check compared against.
+      // A failed dispatch never reaches this point, so a failed call
+      // consumes no key and records no binding.
+      this._idempotencyKeyFingerprints.set(
+        idempotencyKey,
+        buildIdempotencyFingerprint(event, amount, opts),
+      );
     }
     this._notifyListeners(event, from, to, this._history[this._history.length - 1]);
     return to;
@@ -4447,7 +4943,11 @@ export class Escrow {
    * Consumed idempotency keys, when at least one has been consumed, are
    * exported as `idempotencyKeys` (a detached array copy in
    * first-consumption order); absent when the set is empty, so a keyless
-   * escrow's snapshot keeps its exact legacy shape.
+   * escrow's snapshot keeps its exact legacy shape. The per-key
+   * dispatch fingerprints, when at least one key carries one, are
+   * exported as `idempotencyKeyFingerprints` (a detached record copy);
+   * absent when no key carries a fingerprint, so an escrow whose keys
+   * are all legacy keeps its exact legacy shape.
    *
    * The RBAC policy, when non-empty, is exported as `rolePolicy`
    * (a detached plain-record copy); absent when there is no policy,
@@ -4474,6 +4974,16 @@ export class Escrow {
       ...(this._seenIdempotencyKeys.size === 0
         ? {}
         : { idempotencyKeys: [...this._seenIdempotencyKeys] }),
+      ...(this._idempotencyKeyFingerprints.size === 0
+        ? {}
+        : {
+            idempotencyKeyFingerprints: Object.fromEntries(
+              [...this._idempotencyKeyFingerprints].map(([key, fp]) => [
+                key,
+                detachIdempotencyFingerprint(fp),
+              ]),
+            ),
+          }),
       ...(this._rolePolicy.size === 0
         ? {}
         : {
@@ -4568,7 +5078,14 @@ export class Escrow {
    * snapshot without the field restores with an empty key set. An
    * explicit `opts.idempotencyKeys` is UNIONED with the snapshot's
    * keys, never an override (see {@link EscrowOptions.idempotencyKeys}):
-   * dropping snapshot keys would let a consumed key re-execute.
+   * dropping snapshot keys would let a consumed key re-execute. The
+   * snapshot's per-key fingerprints (`idempotencyKeyFingerprints`,
+   * when present) are restored the same way, so a mismatched replay
+   * after a restart still throws the conflict instead of silently
+   * no-op-ing; an explicit `opts.idempotencyKeyFingerprints` is
+   * UNIONED with the snapshot's record (the caller's entry wins when
+   * both name the same key), and a legacy snapshot without the field
+   * restores all keys as bare.
    *
    * The snapshot's RBAC policy (`rolePolicy`, when present) is likewise
    * restored and keeps being enforced after a restart; a legacy
@@ -4675,6 +5192,25 @@ export class Escrow {
               ),
             }
           : opts;
+    // When the caller re-binds fingerprints on restore, the constructor
+    // validates them against the key set it is given — so hand it the
+    // union of the snapshot's keys and the caller's keys (the same union
+    // fromJSON installs below), not just the caller's: a fingerprint
+    // naming a snapshot key the caller did not re-list is still backed
+    // by a consumed key. Seeding the union is idempotent with the union
+    // below, and the merged object is fresh (spread above), so the
+    // caller's opts is never mutated.
+    if (
+      effectiveOpts !== undefined &&
+      typeof effectiveOpts === "object" &&
+      !Array.isArray(effectiveOpts) &&
+      opts?.idempotencyKeyFingerprints !== undefined
+    ) {
+      effectiveOpts.idempotencyKeys = [
+        ...(parsed.idempotencyKeys ?? []),
+        ...(opts?.idempotencyKeys ?? []),
+      ];
+    }
     const escrow = new Escrow(parsed.id, effectiveOpts);
     escrow._state = parsed.state;
     escrow._history = chainHistoryEntries(parsed.history, opts?.auditKey);
@@ -4696,6 +5232,19 @@ export class Escrow {
     escrow._seenIdempotencyKeys = new Set([
       ...(parsed.idempotencyKeys ?? []),
       ...escrow._seenIdempotencyKeys,
+    ]);
+    // The fingerprint record is snapshot state like the key set:
+    // restore it so a post-restart replay with a different payload
+    // still reports the conflict instead of silently no-op-ing. An
+    // explicit opts.idempotencyKeyFingerprints is UNIONED with the
+    // snapshot's record, never an override: the constructor already
+    // installed the caller's record (see above), and dropping the
+    // snapshot's bindings would let a mismatched replay vanish into
+    // a no-op. When both name the same key, the caller's entry wins —
+    // the explicit restore-time choice overrides the stored binding.
+    escrow._idempotencyKeyFingerprints = new Map([
+      ...Object.entries(parsed.idempotencyKeyFingerprints ?? {}),
+      ...escrow._idempotencyKeyFingerprints,
     ]);
     // The RBAC policy is snapshot state too (see EscrowSnapshot): when
     // the caller did not pass an explicit policy, restore the
@@ -4726,7 +5275,8 @@ export class Escrow {
    * `1`, a malformed `mac`, or a MAC that does not match the
    * snapshot under `secret` throws a descriptive configuration
    * `Error` and no escrow is produced — a tampered `state`,
-   * `deadline`, `rolePolicy`, `idempotencyKeys`, `maxDeposit`,
+   * `deadline`, `rolePolicy`, `idempotencyKeys`,
+   * `idempotencyKeyFingerprints`, `maxDeposit`,
    * `maxVisitsByState`, `requireVerifyEvidence`, `requireActor`,
    * `requireSettlementRef`, or `requireRefundRef`,
    * a tampered history entry, or a wrong
@@ -4891,6 +5441,11 @@ export class Escrow {
    *   starts with an empty key set, so a retried key would
    *   re-execute (the keys are not part of the audit log, so they
    *   cannot be restored on their own).
+   *   `opts.idempotencyKeyFingerprints` re-attaches the binding for
+   *   a re-attached key the same way; omit it and the key restores as
+   *   a legacy bare key (any-event no-op), even when the live escrow
+   *   had recorded a fingerprint for it — the binding, like the key,
+   *   is not part of the audit log.
    *   `opts.auditKey` additionally feeds the history's hash-chain
    *   re-verification: a log chained in keyed mode only rebuilds
    *   when the same key is supplied here — without it, or with the
