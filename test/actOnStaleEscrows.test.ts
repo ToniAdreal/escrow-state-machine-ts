@@ -83,10 +83,10 @@ describe("actOnStaleEscrows", () => {
       NOW
     );
     assert.equal(results.length, 2);
-    assert.equal(results[0].acted, false);
-    assert.equal(results[0].error, "notify backend down");
-    assert.equal(results[1].acted, true);
-    assert.equal(results[1].error, undefined);
+    assert.equal(results[0]!.acted, false);
+    assert.equal(results[0]!.error, "notify backend down");
+    assert.equal(results[1]!.acted, true);
+    assert.equal(results[1]!.error, undefined);
   });
 
   it("a non-Error throw is stringified into the result error", () => {
@@ -115,14 +115,14 @@ describe("actOnStaleEscrows", () => {
       BUDGET,
       NOW
     );
-    assert.equal(results[0].acted, true);
+    assert.equal(results[0]!.acted, true);
     assert.equal(expirable.state, "EXPIRED");
-    assert.equal(results[1].acted, false);
-    assert.match(results[1].error ?? "", /invalid transition: EXPIRE from DISPUTED/);
+    assert.equal(results[1]!.acted, false);
+    assert.match(results[1]!.error ?? "", /invalid transition: EXPIRE from DISPUTED/);
     // The failed escrow is left untouched and the batch kept going.
     assert.equal(stuck.state, "DISPUTED");
     assert.equal(stuck.history.length, 2);
-    assert.equal(results[2].acted, true);
+    assert.equal(results[2]!.acted, true);
     assert.equal(after.state, "EXPIRED");
   });
 
@@ -151,7 +151,7 @@ describe("actOnStaleEscrows", () => {
     );
     assert.deepEqual(seen, ["past"]);
     assert.equal(results.length, 1);
-    assert.equal(results[0].escrow, past);
+    assert.equal(results[0]!.escrow, past);
   });
 
   it("result counts are self-consistent with the staleEscrows selection", () => {

@@ -188,15 +188,15 @@ test("signed round-trip preserves verified flags and evidence exactly", () => {
   const envelope = exportSignedQuorumSnapshot(quorum, SECRET);
   const restored = restoreSignedQuorumSnapshot(config, envelope, SECRET);
   const log = restored.approvalLog();
-  assert.equal(log[0].signerId, "dao-1");
-  assert.equal(log[0].verified, true);
-  assert.equal(log[0].evidence, "gov-proposal-42");
-  assert.equal(log[1].signerId, "dao-2");
-  assert.equal(log[1].verified, undefined);
-  assert.equal(log[1].evidence, "vote-record-7");
-  assert.equal(log[2].signerId, "dao-3");
-  assert.equal(log[2].verified, undefined);
-  assert.equal(log[2].evidence, undefined);
+  assert.equal(log[0]!.signerId, "dao-1");
+  assert.equal(log[0]!.verified, true);
+  assert.equal(log[0]!.evidence, "gov-proposal-42");
+  assert.equal(log[1]!.signerId, "dao-2");
+  assert.equal(log[1]!.verified, undefined);
+  assert.equal(log[1]!.evidence, "vote-record-7");
+  assert.equal(log[2]!.signerId, "dao-3");
+  assert.equal(log[2]!.verified, undefined);
+  assert.equal(log[2]!.evidence, undefined);
 });
 
 test("Buffer secret round-trips like a string secret", () => {
@@ -216,7 +216,7 @@ test("tampering a verified flag fails with a MAC mismatch", () => {
     snapshot: { approvals: { verified?: boolean }[] };
   };
   // Forge the unverified dao-2 vote into a "verified" one.
-  envelope.snapshot.approvals[1].verified = true;
+  envelope.snapshot.approvals[1]!.verified = true;
   assert.throws(
     () =>
       restoreSignedQuorumSnapshot(
@@ -246,7 +246,7 @@ test("tampering the threshold or a signer id fails with a MAC mismatch", () => {
   const signerTampered = clone(exportSignedQuorumSnapshot(quorum, SECRET)) as unknown as {
     snapshot: { approvals: { signerId: string }[] };
   };
-  signerTampered.snapshot.approvals[0].signerId = "dao-5";
+  signerTampered.snapshot.approvals[0]!.signerId = "dao-5";
   assert.throws(
     () =>
       restoreSignedQuorumSnapshot(

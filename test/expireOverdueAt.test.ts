@@ -35,17 +35,17 @@ describe("expireOverdueEscrows pins screening now as EXPIRE entry at", () => {
   it("the EXPIRE entry's at is byte-identical to the screening now", () => {
     const escrow = overdue("pinned");
     const results = expireOverdueEscrows([escrow], NOW);
-    assert.equal(results[0].expired, true);
+    assert.equal(results[0]!.expired, true);
     const entry = escrow.history[escrow.history.length - 1];
-    assert.equal(entry.event, "EXPIRE");
-    assert.equal(entry.at, NOW.toISOString());
+    assert.equal(entry!.event, "EXPIRE");
+    assert.equal(entry!.at, NOW.toISOString());
   });
 
   it("a whole batch carries the same identical at across escrows", () => {
     const batch = ["e1", "e2", "e3", "e4", "e5"].map((id) => overdue(id));
     const results = expireOverdueEscrows(batch, NOW);
     assert.equal(results.filter((r) => r.expired).length, 5);
-    const ats = batch.map((e) => e.history[e.history.length - 1].at);
+    const ats = batch.map((e) => e.history[e.history.length - 1]!.at);
     assert.ok(ats.every((at) => at === NOW.toISOString()));
   });
 
@@ -54,14 +54,14 @@ describe("expireOverdueEscrows pins screening now as EXPIRE entry at", () => {
     const escrow = overdue("precise");
     expireOverdueEscrows([escrow], precise);
     const entry = escrow.history[escrow.history.length - 1];
-    assert.equal(entry.at, "2026-06-01T12:34:56.789Z");
+    assert.equal(entry!.at, "2026-06-01T12:34:56.789Z");
   });
 
   it("two runs on fresh batches replay byte-identically", () => {
     const run = () => {
       const escrow = overdue("replay");
       expireOverdueEscrows([escrow], NOW);
-      return escrow.history[escrow.history.length - 1].at;
+      return escrow.history[escrow.history.length - 1]!.at;
     };
     assert.equal(run(), run());
     assert.equal(run(), NOW.toISOString());
@@ -77,10 +77,10 @@ describe("expireOverdueEscrows pins screening now as EXPIRE entry at", () => {
     escrow.setDeadline(new Date("2025-06-01T00:00:00.000Z"));
     const pastNow = new Date("2025-12-31T00:00:00.000Z");
     const results = expireOverdueEscrows([escrow], pastNow);
-    assert.equal(results[0].expired, true);
+    assert.equal(results[0]!.expired, true);
     const entry = escrow.history[escrow.history.length - 1];
-    assert.equal(entry.event, "EXPIRE");
-    assert.equal(entry.at, pastNow.toISOString());
+    assert.equal(entry!.event, "EXPIRE");
+    assert.equal(entry!.at, pastNow.toISOString());
     assert.ok(verifyHistoryChain(escrow.history));
   });
 
@@ -110,7 +110,7 @@ describe("expireOverdueEscrows pins screening now as EXPIRE entry at", () => {
     const ok = results.find((r) => r.escrow.id === "companion")!;
     assert.equal(ok.expired, true);
     assert.equal(
-      companion.history[companion.history.length - 1].at,
+      companion.history[companion.history.length - 1]!.at,
       NOW.toISOString()
     );
   });
@@ -126,13 +126,13 @@ describe("expireOverdueEscrows pins screening now as EXPIRE entry at", () => {
     });
     verified.setDeadline(DEADLINE);
     const results = expireOverdueEscrows([verified], NOW);
-    assert.equal(results[0].expired, true);
-    assert.equal(results[0].error, undefined);
+    assert.equal(results[0]!.expired, true);
+    assert.equal(results[0]!.error, undefined);
     assert.equal(verified.state, "EXPIRED");
     const last = verified.history[verified.history.length - 1];
-    assert.equal(last.event, "EXPIRE");
-    assert.equal(last.from, "VERIFIED");
-    assert.equal(last.at, NOW.toISOString());
+    assert.equal(last!.event, "EXPIRE");
+    assert.equal(last!.from, "VERIFIED");
+    assert.equal(last!.at, NOW.toISOString());
   });
 
   it("the pinned entries still pass verifyHistoryChain", () => {
@@ -147,11 +147,11 @@ describe("expireOverdueEscrows pins screening now as EXPIRE entry at", () => {
     const escrow = overdue("canonical");
     expireOverdueEscrows([escrow], NOW);
     const entry = escrow.history[escrow.history.length - 1];
-    assert.match(entry.at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.match(entry!.at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     // Not "sometime around now": the test clock and the wall clock are
     // months apart, so a wall-clock leak would show up here.
     assert.ok(
-      Math.abs(Date.parse(entry.at) - Date.now()) > 30 * 24 * 3600_000,
+      Math.abs(Date.parse(entry!.at) - Date.now()) > 30 * 24 * 3600_000,
       "pinned at must not come from the wall clock"
     );
   });

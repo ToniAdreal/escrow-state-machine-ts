@@ -30,13 +30,13 @@ describe("dispatch at injection", () => {
     const escrow = new Escrow("at-1");
     escrow.dispatch("FUND", "initial deposit", 1000, { at: T1 });
     assert.equal(escrow.history.length, 1);
-    assert.equal(escrow.history[0].at, T1);
+    assert.equal(escrow.history[0]!.at, T1);
   });
 
   it("records a Date at as its canonical ISO string", () => {
     const escrow = new Escrow("at-2");
     escrow.dispatch("FUND", "initial deposit", 1000, { at: new Date(T2) });
-    assert.equal(escrow.history[0].at, T2);
+    assert.equal(escrow.history[0]!.at, T2);
   });
 
   it("normalizes a Date at to canonical ISO (millis always present)", () => {
@@ -45,7 +45,7 @@ describe("dispatch at injection", () => {
     // stored audit value must still be the canonical toISOString() form.
     const date = new Date("2026-03-01T10:00:00Z");
     escrow.dispatch("FUND", undefined, 1000, { at: date });
-    assert.equal(escrow.history[0].at, "2026-03-01T10:00:00.000Z");
+    assert.equal(escrow.history[0]!.at, "2026-03-01T10:00:00.000Z");
   });
 
   it("omitted at keeps the legacy wall-clock behavior", () => {
@@ -53,7 +53,7 @@ describe("dispatch at injection", () => {
     const before = Date.now();
     escrow.dispatch("FUND", "initial deposit", 1000);
     const after = Date.now();
-    const at = escrow.history[0].at;
+    const at = escrow.history[0]!.at;
     // Canonical ISO (round-trips through Date exactly) and ~now.
     assert.equal(new Date(Date.parse(at)).toISOString(), at);
     const ms = Date.parse(at);
@@ -120,7 +120,7 @@ describe("dispatch at injection", () => {
     // Non-decreasing means an identical timestamp is fine.
     escrow.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: T2 });
     assert.equal(escrow.history.length, 2);
-    assert.equal(escrow.history[1].at, T2);
+    assert.equal(escrow.history[1]!.at, T2);
   });
 
   it("covers the injected at with the hash chain (tampering breaks it)", () => {
@@ -130,7 +130,7 @@ describe("dispatch at injection", () => {
     assert.equal(verifyHistoryChain(escrow.history), true);
 
     const tampered = cloneHistory(escrow.history);
-    tampered[0].at = "2026-03-01T10:00:01.000Z"; // rewrite history on disk
+    tampered[0]!.at = "2026-03-01T10:00:01.000Z"; // rewrite history on disk
     assert.equal(verifyHistoryChain(tampered), false);
 
     // Same story through the snapshot path: a structurally valid but
@@ -138,7 +138,7 @@ describe("dispatch at injection", () => {
     const snapshot = JSON.parse(
       JSON.stringify(escrow.toJSON())
     ) as EscrowSnapshot;
-    snapshot.history[1].at = "2026-03-01T11:00:01.000Z";
+    snapshot.history[1]!.at = "2026-03-01T11:00:01.000Z";
     assert.throws(() => Escrow.fromJSON(snapshot), /hash chain is broken/);
   });
 
@@ -174,7 +174,7 @@ describe("dispatch at injection", () => {
       at: T3,
       evidence: "chainlink-req-0xabc",
     });
-    assert.equal(restored.history[2].at, T3);
+    assert.equal(restored.history[2]!.at, T3);
     assert.equal(verifyHistoryChain(restored.history), true);
   });
 
@@ -192,7 +192,7 @@ describe("dispatch at injection", () => {
     // Corrected retry with the same key executes normally.
     escrow.dispatch("FUND", undefined, 1000, { idempotencyKey: "k-at", at: T1 });
     assert.equal(escrow.history.length, 1);
-    assert.equal(escrow.history[0].at, T1);
+    assert.equal(escrow.history[0]!.at, T1);
   });
 
   it("a duplicate idempotency delivery stays a no-op even with a different at (backlog #1508)", () => {
@@ -208,7 +208,7 @@ describe("dispatch at injection", () => {
     });
     assert.equal(state, "FUNDED");
     assert.equal(escrow.history.length, 1);
-    assert.equal(escrow.history[0].at, T1);
+    assert.equal(escrow.history[0]!.at, T1);
     // A different event under the same key is a different dispatch now,
     // not a duplicate: the key is bound to the FUND it first executed.
     assert.throws(

@@ -17,7 +17,7 @@ const SIGNERS = [
 /** Deterministic clock: each call returns the next value from `ticks`. */
 function scriptedClock(ticks: number[]): () => number {
   let i = 0;
-  return () => ticks[Math.min(i++, ticks.length - 1)];
+  return () => ticks[Math.min(i++, ticks.length - 1)]!;
 }
 
 /** Mutable clock: the test sets `t.current` to move time explicitly. */
@@ -250,7 +250,7 @@ test("plain approve() behavior is unchanged: no verified key, idempotent, eviden
   assert.deepStrictEqual(q.approvalLog(), [
     { signerId: "dao-1", at: new Date(1_000).toISOString(), evidence: "vote-record-7" },
   ]);
-  assert.equal("verified" in q.approvalLog()[0], false);
+  assert.equal("verified" in q.approvalLog()[0]!, false);
 });
 
 test("approveSigned upgrades a counted unverified approval in place", () => {
@@ -412,7 +412,7 @@ test("snapshot round-trip drops the verified flag; keys are never in the snapsho
   // re-earning the flag on the same entry.
   restored.approveSigned("dao-1", signApproval(pair, "dao-1"));
   assert.equal(restored.approvalLog().length, 2); // upgrade in place, no new entry
-  assert.equal(restored.approvalLog()[0].verified, true);
+  assert.equal(restored.approvalLog()[0]!.verified, true);
 });
 
 test("restore rejects a snapshot entry with verified: false", () => {

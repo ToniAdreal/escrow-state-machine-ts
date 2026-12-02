@@ -52,8 +52,8 @@ test("batch -> per-report CSV -> parse: each parsed subset matches its batch rep
   const rel = released("bc-rel");
   const ref = refunded("bc-ref");
   const results = buildSettlementReports([inputsFor(rel), inputsFor(ref)]);
-  assert.equal(results[0].report?.outcome, "released");
-  assert.equal(results[1].report?.outcome, "refunded");
+  assert.equal(results[0]!.report?.outcome, "released");
+  assert.equal(results[1]!.report?.outcome, "refunded");
 
   for (const result of results) {
     const report = result.report!;
@@ -131,8 +131,8 @@ test("a per-item batch error contributes nothing to the CSV chain or the summary
   open.dispatch("FUND");
 
   const results = buildSettlementReports([inputsFor(rel), inputsFor(open), inputsFor(ref)]);
-  assert.equal(results[1].report, undefined);
-  assert.match(results[1].error ?? "", /no settlement has happened yet/);
+  assert.equal(results[1]!.report, undefined);
+  assert.match(results[1]!.error ?? "", /no settlement has happened yet/);
 
   const summary = summarizeSettlementReports(results);
   assert.equal(summary.total, 3);
@@ -162,9 +162,9 @@ test("a per-item batch error contributes nothing to the CSV chain or the summary
 test("quoted escrowId survives the batch CSV chain without shifting columns", () => {
   const rel = released('bc,"q');
   const results = buildSettlementReports([inputsFor(rel)]);
-  const parsed = parseSettlementReportCsv(renderReportCsv(results[0].report!));
+  const parsed = parseSettlementReportCsv(renderReportCsv(results[0]!.report!));
   assert.equal(parsed.escrowId, 'bc,"q');
   assert.equal(parsed.outcome, "released");
-  assert.deepEqual(parsed.parties, results[0].report!.parties);
-  assert.equal(parsed.totalInflow, results[0].report!.totalInflow);
+  assert.deepEqual(parsed.parties, results[0]!.report!.parties);
+  assert.equal(parsed.totalInflow, results[0]!.report!.totalInflow);
 });

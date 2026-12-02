@@ -97,7 +97,7 @@ describe("NDJSON x snapshot RBAC recovery asymmetry", () => {
     assert.equal(restored.dispatch("ARBITRATE_RELEASE"), "RELEASED");
     assert.equal(restored.history.length, escrow.history.length + 1);
     assert.equal(
-      restored.history[restored.history.length - 1].seq,
+      restored.history[restored.history.length - 1]!.seq,
       escrow.history.length + 1,
     );
   });

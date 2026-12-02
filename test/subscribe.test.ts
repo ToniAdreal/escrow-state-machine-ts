@@ -74,8 +74,8 @@ test("subscribe: onError observes listener failures with dispatch context; throw
   const next = escrow.dispatch("FUND", undefined, 100);
   assert.equal(next, "FUNDED");
   assert.equal(observed.length, 1);
-  assert.equal(observed[0].err, boom);
-  assert.deepEqual(observed[0].ctx, {
+  assert.equal(observed[0]!.err, boom);
+  assert.deepEqual(observed[0]!.ctx, {
     event: "FUND",
     from: "CREATED",
     to: "FUNDED",
@@ -124,8 +124,8 @@ test("subscribe: entry handed to listener is frozen and detached from the audit 
   escrow.dispatch("FUND", "deposit", 100);
   assert.ok(leaked !== null);
   // the real audit entry is untouched and structurally clean
-  assert.equal(escrow.history[0].seq, 1);
-  assert.equal(escrow.history[0].note, "deposit");
+  assert.equal(escrow.history[0]!.seq, 1);
+  assert.equal(escrow.history[0]!.note, "deposit");
 });
 
 test("subscribe: non-function listener and invalid options are rejected", () => {

@@ -91,18 +91,18 @@ test("golden slice: 4252 of 10630 at 500bps matches settlePartialRelease exactly
   // out to creator / platform / referrer.
   const byParty = Object.fromEntries(report.parties.map((p) => [p.party, p]));
   assert.deepEqual(
-    { inflow: byParty.sponsor.inflow, outflow: byParty.sponsor.outflow, net: byParty.sponsor.net },
+    { inflow: byParty.sponsor!.inflow, outflow: byParty.sponsor!.outflow, net: byParty.sponsor!.net },
     { inflow: 6378, outflow: 10630, net: -4252 },
   );
   assert.deepEqual(
-    { inflow: byParty.creator.inflow, outflow: byParty.creator.outflow, net: byParty.creator.net },
+    { inflow: byParty.creator!.inflow, outflow: byParty.creator!.outflow, net: byParty.creator!.net },
     { inflow: 4039.4, outflow: 0, net: 4039.4 },
   );
   assert.deepEqual(
-    { inflow: byParty.platform.inflow, net: byParty.platform.net },
+    { inflow: byParty.platform!.inflow, net: byParty.platform!.net },
     { inflow: 212.6, net: 212.6 },
   );
-  assert.equal(byParty.referrer.inflow, 0);
+  assert.equal(byParty.referrer!.inflow, 0);
 
   // Conservation over the full deposit; all nets sum to zero.
   assert.equal(report.totalInflow, 10630);
@@ -125,9 +125,9 @@ test("referral credits in the slice go to the referrer, net shrinks", () => {
   const expected = settlePartialRelease({ gross: 10630, released: 5000, proFeeBps: 500, referralCredits: 100 });
   assert.deepEqual(report.partialSettlement, expected);
   const byParty = Object.fromEntries(report.parties.map((p) => [p.party, p]));
-  assert.equal(byParty.referrer.net, 100);
-  assert.equal(byParty.creator.net, expected.net);
-  assert.equal(byParty.platform.net, expected.proFee);
+  assert.equal(byParty.referrer!.net, 100);
+  assert.equal(byParty.creator!.net, expected.net);
+  assert.equal(byParty.platform!.net, expected.proFee);
   assert.equal(report.remaining, 5630);
   assert.ok(report.balanced);
 });
@@ -210,7 +210,7 @@ test("FUNDED escrow without partialRelease keeps the old error", () => {
 
 test("tampered history still reports the broken chain first", () => {
   const history = cloneHistory(fundedEscrow("esc-tampered").history);
-  history[0].amount = 1; // attacker shrinks the locked deposit
+  history[0]!.amount = 1; // attacker shrinks the locked deposit
   assert.throws(
     () =>
       buildSettlementReport({
@@ -266,10 +266,10 @@ test("batch wrapper inherits the partial outcome and the summary counts it", () 
       deposit: goldenDeposit(),
     },
   ]);
-  assert.equal(results[0].report?.outcome, "partially-released");
-  assert.equal(results[0].report?.remaining, 6378);
-  assert.equal(results[1].report?.outcome, "released");
-  assert.match(results[2].error ?? "", /no settlement has happened yet/);
+  assert.equal(results[0]!.report?.outcome, "partially-released");
+  assert.equal(results[0]!.report?.remaining, 6378);
+  assert.equal(results[1]!.report?.outcome, "released");
+  assert.match(results[2]!.error ?? "", /no settlement has happened yet/);
 
   const summary = summarizeSettlementReports(results);
   assert.equal(summary.reports, 2);

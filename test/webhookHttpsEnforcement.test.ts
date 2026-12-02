@@ -188,11 +188,11 @@ test("ToMany: per-endpoint opt-in delivers while the sibling without it is refus
     );
     assert.equal(out.delivered, 1);
     assert.equal(out.failed, 1);
-    assert.equal(out.results[0].ok, false);
-    assert.equal(out.results[0].attempts, 0);
-    assert.equal(out.results[0].error, REFUSAL);
-    assert.equal(out.results[1].ok, true);
-    assert.equal(out.results[1].attempts, 1);
+    assert.equal(out.results[0]!.ok, false);
+    assert.equal(out.results[0]!.attempts, 0);
+    assert.equal(out.results[0]!.error, REFUSAL);
+    assert.equal(out.results[1]!.ok, true);
+    assert.equal(out.results[1]!.attempts, 1);
     assert.equal(refused.received, 0, "refused endpoint made zero requests");
     assert.equal(allowed.received, 1);
   } finally {
@@ -216,8 +216,8 @@ test("ToMany: endpoint-level false overrides call-level true", async () => {
     );
     assert.equal(out.delivered, 0);
     assert.equal(out.failed, 1);
-    assert.equal(out.results[0].ok, false);
-    assert.equal(out.results[0].error, REFUSAL);
+    assert.equal(out.results[0]!.ok, false);
+    assert.equal(out.results[0]!.error, REFUSAL);
     assert.equal(server.received, 0);
   } finally {
     await server.close();

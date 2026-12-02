@@ -25,8 +25,8 @@ describe("EscrowOptions.maxDeposit", () => {
     // Recovery: a FUND within the cap appends cleanly with seq 1.
     assert.equal(escrow.dispatch("FUND", "within cap", 1000), "FUNDED");
     assert.equal(escrow.history.length, 1);
-    assert.equal(escrow.history[0].seq, 1);
-    assert.equal(escrow.history[0].amount, 1000);
+    assert.equal(escrow.history[0]!.seq, 1);
+    assert.equal(escrow.history[0]!.amount, 1000);
   });
 
   it("top-up that exactly reaches the cap is allowed; one cent more throws", () => {
@@ -52,7 +52,7 @@ describe("EscrowOptions.maxDeposit", () => {
     // No amount: recorded entry, no cap trip.
     escrow.dispatch("FUND", "paperwork only");
     assert.equal(escrow.history.length, 2);
-    assert.equal(escrow.history[1].amount, undefined);
+    assert.equal(escrow.history[1]!.amount, undefined);
     // And it contributes nothing to the locked total: a zero-value top-up
     // stays allowed even at the cap (0 + 1000 = 1000, not above).
     escrow.dispatch("FUND", "zero top-up", 0);
@@ -166,7 +166,7 @@ describe("EscrowOptions.maxDeposit", () => {
       "FUNDED"
     );
     assert.equal(escrow.history.length, 2);
-    assert.equal(escrow.history[1].seq, 2);
+    assert.equal(escrow.history[1]!.seq, 2);
     // And a capped-out duplicate of the same key is now a dispatch
     // conflict (backlog #1508): the key is bound to the successful
     // FUND of 0, so a FUND of 50 under it is a different dispatch —

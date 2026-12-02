@@ -50,7 +50,7 @@ describe("DispatchOptions unknown-field fail-closed", () => {
       }),
       "VERIFIED"
     );
-    assert.equal(escrow.history[2].evidence, "oracle-req-1");
+    assert.equal(escrow.history[2]!.evidence, "oracle-req-1");
     assert.equal(
       escrow.dispatch("RELEASE", undefined, undefined, {
         settlementRef: "wire-2026-03-09-001",
@@ -59,7 +59,7 @@ describe("DispatchOptions unknown-field fail-closed", () => {
       "RELEASED"
     );
     assert.equal(
-      escrow.history[3].settlementRef,
+      escrow.history[3]!.settlementRef,
       "wire-2026-03-09-001"
     );
 
@@ -73,7 +73,7 @@ describe("DispatchOptions unknown-field fail-closed", () => {
       "REFUNDED"
     );
     assert.equal(
-      refunded.history[2].refundRef,
+      refunded.history[2]!.refundRef,
       "refund-2026-03-09-001"
     );
   });

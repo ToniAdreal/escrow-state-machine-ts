@@ -58,8 +58,8 @@ describe("expireOverdueEscrows opts.at pin", () => {
     assert.ok(results.every((r) => r.expired));
     for (const escrow of batch) {
       const entry = escrow.history[escrow.history.length - 1];
-      assert.equal(entry.event, "EXPIRE");
-      assert.equal(entry.at, PIN_ISO);
+      assert.equal(entry!.event, "EXPIRE");
+      assert.equal(entry!.at, PIN_ISO);
     }
     assert.ok(
       results.every((r) => r.entry !== undefined && r.entry.at === PIN_ISO),
@@ -69,15 +69,15 @@ describe("expireOverdueEscrows opts.at pin", () => {
   it("a canonical ISO string pin stamps the entry byte-identically", () => {
     const escrow = overdue("e1");
     const results = expireOverdueEscrows([escrow], NOW, { at: PIN_ISO });
-    assert.equal(results[0].expired, true);
-    assert.equal(escrow.history[escrow.history.length - 1].at, PIN_ISO);
+    assert.equal(results[0]!.expired, true);
+    assert.equal(escrow.history[escrow.history.length - 1]!.at, PIN_ISO);
   });
 
   it("omitted at still pins the screening now (#552 semantic)", () => {
     const escrow = overdue("e1");
     expireOverdueEscrows([escrow], NOW);
     assert.equal(
-      escrow.history[escrow.history.length - 1].at,
+      escrow.history[escrow.history.length - 1]!.at,
       NOW.toISOString(),
     );
   });
@@ -108,13 +108,13 @@ describe("expireOverdueEscrows opts.at pin", () => {
     // the second escrow's last entry (2025-01-01) predates it.
     const batch = [overdue("new"), old];
     const results = expireOverdueEscrows(batch, NOW, { at: backdated });
-    assert.equal(results[0].expired, false);
-    assert.match(results[0].error ?? "", /is earlier than the previous entry/);
-    assert.equal(batch[0].state, "FUNDED");
-    assert.equal(batch[0].history.length, 1);
-    assert.equal(results[1].expired, true);
+    assert.equal(results[0]!.expired, false);
+    assert.match(results[0]!.error ?? "", /is earlier than the previous entry/);
+    assert.equal(batch[0]!.state, "FUNDED");
+    assert.equal(batch[0]!.history.length, 1);
+    assert.equal(results[1]!.expired, true);
     assert.equal(
-      batch[1].history[batch[1].history.length - 1].at,
+      batch[1]!.history[batch[1]!.history.length - 1]!.at,
       backdated.toISOString(),
     );
   });
@@ -136,9 +136,9 @@ describe("expireOverdueEscrows opts.at pin", () => {
       at: backdated,
       dryRun: true,
     });
-    assert.equal(results[0].expired, false);
-    assert.equal(results[0].wouldExpire, false);
-    assert.match(results[0].error ?? "", /is earlier than the previous entry/);
+    assert.equal(results[0]!.expired, false);
+    assert.equal(results[0]!.wouldExpire, false);
+    assert.match(results[0]!.error ?? "", /is earlier than the previous entry/);
     assert.equal(escrow.state, "FUNDED");
     assert.equal(escrow.history.length, 1);
   });
@@ -162,11 +162,11 @@ describe("actOnStaleEscrows opts.at pin", () => {
       { at: PIN_ISO },
     );
     assert.deepEqual(seen, [PIN_ISO]);
-    assert.equal(results[0].acted, true);
+    assert.equal(results[0]!.acted, true);
     const entry = escrow.history[escrow.history.length - 1];
-    assert.equal(entry.event, "EXPIRE");
-    assert.equal(entry.at, PIN_ISO);
-    assert.equal(results[0].entry?.at, PIN_ISO);
+    assert.equal(entry!.event, "EXPIRE");
+    assert.equal(entry!.at, PIN_ISO);
+    assert.equal(results[0]!.entry?.at, PIN_ISO);
   });
 
   it("a Date pin is normalized to ISO before reaching the action", () => {
@@ -186,7 +186,7 @@ describe("actOnStaleEscrows opts.at pin", () => {
       { at: PIN },
     );
     assert.deepEqual(seen, [PIN_ISO]);
-    assert.equal(escrow.history[escrow.history.length - 1].at, PIN_ISO);
+    assert.equal(escrow.history[escrow.history.length - 1]!.at, PIN_ISO);
   });
 
   it("omitted at hands the screening now to the action (#552 semantic)", () => {
@@ -206,7 +206,7 @@ describe("actOnStaleEscrows opts.at pin", () => {
     );
     assert.deepEqual(seen, [NOW.toISOString()]);
     assert.equal(
-      escrow.history[escrow.history.length - 1].at,
+      escrow.history[escrow.history.length - 1]!.at,
       NOW.toISOString(),
     );
   });

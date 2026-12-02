@@ -152,7 +152,7 @@ test("over-maxEndpoints batch is refused before any request: all four dedupes st
       () =>
         deliverSettlementWebhookToMany(
           goldenReport(),
-          servers.map((s, i) => ({ url: s.url, secret: secrets[i] })),
+          servers.map((s, i) => ({ url: s.url, secret: secrets[i]! })),
           {
             allowInsecureHttp: true,
             backoffMs: 1,
@@ -188,7 +188,7 @@ test("partial fan-out failure: successes record first sightings, the failed endp
   try {
     const out = await deliverSettlementWebhookToMany(
       goldenReport(),
-      servers.map((s, i) => ({ url: s.url, secret: secrets[i] })),
+      servers.map((s, i) => ({ url: s.url, secret: secrets[i]! })),
       {
         allowInsecureHttp: true,
         backoffMs: 1,
@@ -209,7 +209,7 @@ test("partial fan-out failure: successes record first sightings, the failed endp
       ],
     );
     assert.match(
-      out.results[2].error ?? "",
+      out.results[2]!.error ?? "",
       /failed after 2 attempts: server responded with status 500/,
     );
     // One attempt reached each healthy endpoint; the failing endpoint
@@ -225,21 +225,21 @@ test("partial fan-out failure: successes record first sightings, the failed endp
     // re-delivery to each is a duplicate — the failed endpoint's
     // failure did not disturb either receiver's state.
     assert.equal(
-      receive(a.received[0].body, a.received[0].signature, dedupeA, SECRET_A),
+      receive(a.received[0]!.body, a.received[0]!.signature, dedupeA, SECRET_A),
       "processed",
     );
     assert.equal(dedupeA.size, 1);
     assert.equal(
-      receive(a.received[0].body, a.received[0].signature, dedupeA, SECRET_A),
+      receive(a.received[0]!.body, a.received[0]!.signature, dedupeA, SECRET_A),
       "duplicate",
     );
     assert.equal(
-      receive(b.received[0].body, b.received[0].signature, dedupeB, SECRET_B),
+      receive(b.received[0]!.body, b.received[0]!.signature, dedupeB, SECRET_B),
       "processed",
     );
     assert.equal(dedupeB.size, 1);
     assert.equal(
-      receive(b.received[0].body, b.received[0].signature, dedupeB, SECRET_B),
+      receive(b.received[0]!.body, b.received[0]!.signature, dedupeB, SECRET_B),
       "duplicate",
     );
     // The failed endpoint's 500 deliveries were never accepted, so
@@ -265,14 +265,14 @@ test("partial fan-out failure: successes record first sightings, the failed endp
     assert.equal(retryOut.failed, 0);
     assert.equal(c.received.length, before + 1);
     const trueDelivery = c.received[c.received.length - 1];
-    assert.equal(JSON.parse(trueDelivery.body).eventId, eventId);
+    assert.equal(JSON.parse(trueDelivery!.body).eventId, eventId);
     assert.equal(
-      receive(trueDelivery.body, trueDelivery.signature, dedupeC, SECRET_C),
+      receive(trueDelivery!.body, trueDelivery!.signature, dedupeC, SECRET_C),
       "processed",
     );
     assert.equal(dedupeC.size, 1);
     assert.equal(
-      receive(trueDelivery.body, trueDelivery.signature, dedupeC, SECRET_C),
+      receive(trueDelivery!.body, trueDelivery!.signature, dedupeC, SECRET_C),
       "duplicate",
     );
   } finally {

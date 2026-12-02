@@ -1035,6 +1035,11 @@ export function verifySettlementWebhook(
 
   const match = /^sha256=([0-9a-f]{64})$/.exec(signature);
   if (!match) return false;
+  // The capture group is guaranteed by the regex above, but fail
+  // closed if it is ever absent rather than feeding undefined to
+  // Buffer.from.
+  const hex = match[1];
+  if (hex === undefined) return false;
   // An object body that cannot be serialized (BigInt values, circular
   // references, a throwing toJSON) can never have produced a matching
   // signature: fail closed as `false`, never throw. `JSON.stringify`
@@ -1051,7 +1056,7 @@ export function verifySettlementWebhook(
       return false;
     }
   }
-  const actual = Buffer.from(match[1], "hex");
+  const actual = Buffer.from(hex, "hex");
   let signatureMatches = false;
   for (const secret of secrets) {
     const expected = Buffer.from(
@@ -2170,9 +2175,10 @@ export class SettlementEventDedupe {
       const excess = kept.length - dedupe.maxEntries;
       const drop = new Set(
         kept
-          .map((_, i) => i)
-          .sort((a, b) => kept[a][1] - kept[b][1] || a - b)
-          .slice(0, excess),
+          .map((entry, i) => ({ at: entry[1], i }))
+          .sort((a, b) => a.at - b.at || a.i - b.i)
+          .slice(0, excess)
+          .map(({ i }) => i),
       );
       kept = kept.filter((_, i) => !drop.has(i));
     }
@@ -3324,12 +3330,15 @@ export class SettlementWebhookOutbox {
       }
       const drop = new Set(
         all
-          .map((_, i) => i)
-          .sort((a, b) => all[a].lastAt - all[b].lastAt || a - b)
-          .slice(0, excess),
+          .map((entry, i) => ({ lastAt: entry.lastAt, i }))
+          .sort((a, b) => a.lastAt - b.lastAt || a.i - b.i)
+          .slice(0, excess)
+          .map(({ i }) => i),
       );
       for (let i = 0; i < all.length; i++) {
-        if (drop.has(i)) outbox.removePair(all[i].endpoint, all[i].eventId);
+        const entry = all[i];
+        if (entry === undefined) continue;
+        if (drop.has(i)) outbox.removePair(entry.endpoint, entry.eventId);
       }
     }
     return outbox;
@@ -3859,6 +3868,10 @@ export async function retrySettlementWebhookOutbox(
         next += 1;
         if (index >= entries.length) return;
         const entry = entries[index];
+        // Unreachable after the length check above, but `continue`
+        // (not `return`) so a missing entry could never starve the
+        // remaining entries by ending this worker early.
+        if (entry === undefined) continue;
         let ok: boolean;
         try {
           ok = await deliverOne(entry.endpoint, entry.eventId);
@@ -5039,7 +5052,10 @@ export async function deliverSettlementWebhookToMany(
     const settled = await Promise.all(
       endpoints.map((endpoint, index) => deliverOne(endpoint, index)),
     );
-    for (let i = 0; i < settled.length; i++) results[i] = settled[i];
+    for (let i = 0; i < settled.length; i++) {
+      const result = settled[i];
+      if (result !== undefined) results[i] = result;
+    }
   } else {
     const workerCount = Math.min(opts.maxConcurrency, endpoints.length);
     let next = 0;
@@ -5048,18 +5064,23 @@ export async function deliverSettlementWebhookToMany(
         const index = next;
         next += 1;
         if (index >= endpoints.length) return;
+        const endpoint = endpoints[index];
+        // Unreachable after the length check above, but `continue`
+        // (not `return`) so a missing endpoint could never starve the
+        // remaining endpoints by ending this worker early.
+        if (endpoint === undefined) continue;
         if (deadlineSignal?.aborted) {
           // The deadline fired before this endpoint started: report
           // the deadline failure without making a request.
           results[index] = {
-            url: fanoutEndpointUrl(endpoints[index]),
+            url: fanoutEndpointUrl(endpoint),
             ok: false,
             attempts: 0,
             error: deadlineError,
           };
           continue;
         }
-        results[index] = await deliverOne(endpoints[index], index);
+        results[index] = await deliverOne(endpoint, index);
       }
     };
     await Promise.all(

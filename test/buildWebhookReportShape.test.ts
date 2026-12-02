@@ -292,16 +292,16 @@ test("batch: a malformed report is a per-entry error and later reports still bui
   );
   assert.equal(results.length, 2);
   assert.equal(
-    results[0].error,
+    results[0]!.error,
     "cannot build settlement webhook: 'deposit' must be an object for esc-shape-bad",
   );
-  assert.equal(results[0].webhook, undefined);
-  assert.equal(results[1].error, undefined);
-  assert.ok(results[1].webhook);
+  assert.equal(results[0]!.webhook, undefined);
+  assert.equal(results[1]!.error, undefined);
+  assert.ok(results[1]!.webhook);
   assert.ok(
     verifySettlementWebhook(
-      JSON.stringify(results[1].webhook!.payload),
-      results[1].webhook!.signature,
+      JSON.stringify(results[1]!.webhook!.payload),
+      results[1]!.webhook!.signature,
       SECRET,
     ),
   );

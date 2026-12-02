@@ -403,14 +403,14 @@ test("fan-out: an invalid per-endpoint jitterMs fails only that endpoint", async
     );
     assert.equal(out.delivered, 1);
     assert.equal(out.failed, 1);
-    assert.equal(out.results[0].ok, false);
-    assert.equal(out.results[0].attempts, 0);
+    assert.equal(out.results[0]!.ok, false);
+    assert.equal(out.results[0]!.attempts, 0);
     assert.match(
-      out.results[0].error ?? "",
+      out.results[0]!.error ?? "",
       /cannot deliver settlement webhook: jitterMs must be a non-negative number/,
     );
-    assert.equal(out.results[1].ok, true);
-    assert.equal(out.results[1].attempts, 2);
+    assert.equal(out.results[1]!.ok, true);
+    assert.equal(out.results[1]!.attempts, 2);
     assert.equal(bad.hits(), 0, "the bad endpoint must make zero requests");
     assert.equal(good.hits(), 2);
   } finally {

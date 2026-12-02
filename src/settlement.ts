@@ -238,7 +238,11 @@ export function settlePartialReleases(
   const settled: PartialSettlement[] = [];
   for (let i = 0; i < releases.length; i++) {
     const released = releases[i];
-    if (!Number.isFinite(released) || released < 0)
+    if (
+      released === undefined ||
+      !Number.isFinite(released) ||
+      released < 0
+    )
       throw new Error(`releases[${i}] must be a finite non-negative number`);
     // Cumulative guard, checked before any per-tranche math so the batch
     // fails as a whole. Amounts accumulate through round2 (the repo's
@@ -679,6 +683,10 @@ export function settlePartialReleasesCents(
   const settled: PartialSettlementCents[] = [];
   for (let i = 0; i < releasesCents.length; i++) {
     const releasedCents = releasesCents[i];
+    if (releasedCents === undefined)
+      throw new Error(
+        `releasesCents[${i}] must be a finite non-negative integer number of cents`,
+      );
     assertMoneyCents(`releasesCents[${i}]`, releasedCents);
     // Exact cumulative guard, checked before any per-tranche math so the
     // batch fails as a whole. `grossCents - cumulative` is exact (both

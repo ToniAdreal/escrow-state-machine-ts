@@ -106,7 +106,7 @@ test("expired quorum arbitration leaves no settlement and no webhook to build", 
   const clock = fakeClock();
   const escrow = disputedEscrow("quorum-expiry-no-webhook");
   const quorum = expiringQuorum(clock);
-  for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]);
+  for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]!);
   assert.equal(quorum.hasQuorum(), true);
 
   clock.advance(WINDOW + 1); // every approval is now WINDOW + 1 old
@@ -120,7 +120,7 @@ test("expired quorum arbitration leaves no settlement and no webhook to build", 
   );
   assert.equal(escrow.state, "DISPUTED");
   assert.equal(escrow.history.length, historyBefore);
-  assert.equal(escrow.history[escrow.history.length - 1].event, "DISPUTE");
+  assert.equal(escrow.history[escrow.history.length - 1]!.event, "DISPUTE");
 
   // The escrow never left DISPUTED, so there is no settlement report —
   // and therefore nothing a settlement webhook could be built from.
@@ -136,7 +136,7 @@ test("re-approval inside the window restores clean arbitration, report, and veri
   const clock = fakeClock();
   const escrow = disputedEscrow("quorum-expiry-recovered");
   const quorum = expiringQuorum(clock);
-  for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]);
+  for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]!);
   clock.advance(WINDOW + 1);
   assert.throws(
     () => dispatchArbitration(escrow, quorum, "release"),
@@ -146,17 +146,17 @@ test("re-approval inside the window restores clean arbitration, report, and veri
 
   // Re-approval timestamps fresh approvals inside the window — no
   // clock rewind is needed, because expiry is per-approval age.
-  for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]);
+  for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]!);
   assert.equal(quorum.hasQuorum(), true);
 
   const state = dispatchArbitration(escrow, quorum, "release");
   assert.equal(state, "RELEASED");
   assert.equal(escrow.state, "RELEASED");
   const last = escrow.history[escrow.history.length - 1];
-  assert.equal(last.event, "ARBITRATE_RELEASE");
-  assert.equal(last.from, "DISPUTED");
-  assert.equal(last.to, "RELEASED");
-  assert.equal(last.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
+  assert.equal(last!.event, "ARBITRATE_RELEASE");
+  assert.equal(last!.from, "DISPUTED");
+  assert.equal(last!.to, "RELEASED");
+  assert.equal(last!.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
 
   const report = buildSettlementReport(inputsFor(escrow));
   assert.equal(report.outcome, "released");

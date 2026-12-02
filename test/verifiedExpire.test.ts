@@ -87,15 +87,15 @@ describe("VERIFIED overdue escrows expire (backlog #1422)", () => {
   it("an overdue VERIFIED escrow expires through the executor, with a pinned EXPIRE audit entry", () => {
     const verified = verifiedWithDeadline("verified", PAST);
     const [result] = expireOverdueEscrows([verified], NOW);
-    assert.equal(result.expired, true);
-    assert.equal(result.error, undefined);
+    assert.equal(result!.expired, true);
+    assert.equal(result!.error, undefined);
     assert.equal(verified.state, "EXPIRED");
     const last = verified.history[verified.history.length - 1];
-    assert.equal(last.event, "EXPIRE");
-    assert.equal(last.from, "VERIFIED");
-    assert.equal(last.to, "EXPIRED");
-    assert.equal(last.at, NOW.toISOString());
-    assert.equal(result.entry?.seq, last.seq);
+    assert.equal(last!.event, "EXPIRE");
+    assert.equal(last!.from, "VERIFIED");
+    assert.equal(last!.to, "EXPIRED");
+    assert.equal(last!.at, NOW.toISOString());
+    assert.equal(result!.entry?.seq, last!.seq);
     assert.ok(verifyHistoryChain(verified.history));
   });
 
@@ -111,12 +111,12 @@ describe("VERIFIED overdue escrows expire (backlog #1422)", () => {
     const after = fundedWithDeadline("after", PAST);
     const results = expireOverdueEscrows([disputed, after], NOW);
     assert.equal(results.length, 2);
-    assert.equal(results[0].expired, false);
-    assert.equal(results[0].unexpirable, true);
-    assert.equal("error" in results[0], false);
+    assert.equal(results[0]!.expired, false);
+    assert.equal(results[0]!.unexpirable, true);
+    assert.equal("error" in results[0]!, false);
     assert.equal(disputed.state, "DISPUTED");
     assert.equal(disputed.history.length, 2);
-    assert.equal(results[1].expired, true);
+    assert.equal(results[1]!.expired, true);
     assert.equal(after.state, "EXPIRED");
   });
 
@@ -139,15 +139,15 @@ describe("VERIFIED overdue escrows expire (backlog #1422)", () => {
     );
     assert.deepEqual(
       {
-        inflow: byParty.sponsor.inflow,
-        outflow: byParty.sponsor.outflow,
-        net: byParty.sponsor.net,
+        inflow: byParty.sponsor!.inflow,
+        outflow: byParty.sponsor!.outflow,
+        net: byParty.sponsor!.net,
       },
       { inflow: 10630, outflow: 10630, net: 0 },
     );
-    assert.equal(byParty.creator.inflow, 0);
-    assert.equal(byParty.platform.inflow, 0);
-    assert.equal(byParty.referrer.inflow, 0);
+    assert.equal(byParty.creator!.inflow, 0);
+    assert.equal(byParty.platform!.inflow, 0);
+    assert.equal(byParty.referrer!.inflow, 0);
   });
 
   it("the EXPIRED report after a partial release refunds only the still-locked remainder", () => {
@@ -165,7 +165,7 @@ describe("VERIFIED overdue escrows expire (backlog #1422)", () => {
     escrow.dispatch("VERIFY_PASS", undefined, undefined, { at: VERIFY_AT });
     escrow.setDeadline(PAST);
     const [result] = expireOverdueEscrows([escrow], NOW);
-    assert.equal(result.expired, true);
+    assert.equal(result!.expired, true);
     assert.equal(escrow.state, "EXPIRED");
     const report = buildSettlementReport({
       escrowId: escrow.id,
@@ -182,13 +182,13 @@ describe("VERIFIED overdue escrows expire (backlog #1422)", () => {
     // 10630 locked, 4252 already paid out: only 6378 returns.
     assert.deepEqual(
       {
-        inflow: byParty.sponsor.inflow,
-        outflow: byParty.sponsor.outflow,
-        net: byParty.sponsor.net,
+        inflow: byParty.sponsor!.inflow,
+        outflow: byParty.sponsor!.outflow,
+        net: byParty.sponsor!.net,
       },
       { inflow: 6378, outflow: 10630, net: -4252 },
     );
-    assert.equal(byParty.creator.inflow, 4252);
+    assert.equal(byParty.creator!.inflow, 4252);
     assert.equal(report.totalInflow, 10630);
     assert.equal(report.totalOutflow, 10630);
   });
@@ -213,10 +213,10 @@ describe("VERIFIED overdue escrows expire (backlog #1422)", () => {
   it("a dry run predicts a VERIFIED expiry and changes nothing", () => {
     const verified = verifiedWithDeadline("verified-dry", PAST);
     const [result] = expireOverdueEscrows([verified], NOW, { dryRun: true });
-    assert.equal(result.wouldExpire, true);
-    assert.equal(result.expired, false);
-    assert.equal(result.error, undefined);
-    assert.equal("entry" in result, false);
+    assert.equal(result!.wouldExpire, true);
+    assert.equal(result!.expired, false);
+    assert.equal(result!.error, undefined);
+    assert.equal("entry" in result!, false);
     assert.equal(verified.state, "VERIFIED");
     assert.equal(verified.history.length, 3);
   });

@@ -342,8 +342,8 @@ describe("buildSettlementReport unknown-field fail-closed", () => {
       { ...bad, bogusField: 1 } as never,
     ]);
     assert.equal(results.length, 2);
-    assert.ok("report" in results[0] && results[0].report !== undefined);
-    assert.ok("error" in results[1]);
+    assert.ok("report" in results[0]! && results[0].report !== undefined);
+    assert.ok("error" in results[1]!);
     assert.match(
       (results[1] as { error: string }).error,
       /unknown field "bogusField"/,

@@ -680,9 +680,9 @@ test("demo lines print the settlement report as JSON between the CSV section and
   assert.equal(parsed.outcome, "released");
   assert.equal(typeof parsed.deposit.deposit, "number");
   assert.equal(parsed.deposit.deposit, 10630);
-  assert.equal(parsed.parties[1].party, "creator");
-  assert.equal(parsed.parties[1].net, 10098.5);
-  assert.equal(typeof parsed.parties[1].net, "number");
+  assert.equal(parsed.parties[1]!.party, "creator");
+  assert.equal(parsed.parties[1]!.net, 10098.5);
+  assert.equal(typeof parsed.parties[1]!.net, "number");
   assert.equal(parsed.totalInflow, 10630);
   assert.match(
     text,
@@ -741,8 +741,8 @@ test("demo imports the settlement report JSON back between the JSON section and 
   assert.equal(renderReportJson(reportJsonImported), reportJson);
   assert.notEqual(reportJsonImported, report);
   assert.notEqual(reportJsonImported.parties[1], report.parties[1]);
-  reportJsonImported.parties[1].inflow = -1;
-  assert.equal(report.parties[1].inflow, 10098.5);
+  reportJsonImported.parties[1]!.inflow = -1;
+  assert.equal(report.parties[1]!.inflow, 10098.5);
   // The damaged copy (parties field missing) is rejected verbatim.
   assert.equal(
     reportJsonDamagedError,
@@ -815,8 +815,8 @@ test("demo imports the settlement report CSV back between the JSON import sectio
   assert.equal(renderReportCsv(reportCsvImported), reportCsv);
   assert.notEqual(reportCsvImported, report);
   assert.notEqual(reportCsvImported.parties[1], report.parties[1]);
-  reportCsvImported.parties[1].inflow = -1;
-  assert.equal(report.parties[1].inflow, 10098.5);
+  reportCsvImported.parties[1]!.inflow = -1;
+  assert.equal(report.parties[1]!.inflow, 10098.5);
   // The damaged copy (TOTAL inflow 1 higher than the party-row sum)
   // is rejected verbatim.
   assert.equal(
@@ -1777,10 +1777,10 @@ test("demo dispute branch reaches DISPUTED, is refused below quorum, then refund
   // The arbitration entry carries the forwarded fixed actor + timestamp
   // and the auto-recorded quorum tally.
   const last = disputeEscrow.history[disputeEscrow.history.length - 1];
-  assert.equal(last.actor, DEMO_QUORUM_SIGNERS[1]);
-  assert.equal(last.at, DEMO_ARBITRATION_AT);
+  assert.equal(last!.actor, DEMO_QUORUM_SIGNERS[1]);
+  assert.equal(last!.at, DEMO_ARBITRATION_AT);
   assert.equal(
-    last.note,
+    last!.note,
     `Dispute upheld — refund the sponsor [quorum ${DEMO_QUORUM_THRESHOLD}/${DEMO_QUORUM_THRESHOLD} [${DEMO_QUORUM_SIGNERS[0]}, ${DEMO_QUORUM_SIGNERS[1]}]]`,
   );
   // Quorum: 2-of-3 reached, approval log on the fixed injected clock.
@@ -2265,7 +2265,7 @@ test("demo stateAt answers the five fixed moments and refuses an unparseable tim
     stateAtEscrow.history.map((entry) => entry.event),
     ["FUND", "SUBMIT_MILESTONE", "PARTIAL_RELEASE"],
   );
-  assert.equal(stateAtEscrow.history[2].amount, 1000);
+  assert.equal(stateAtEscrow.history[2]!.amount, 1000);
   // Before the first entry the escrow had not moved yet.
   assert.equal(stateAtBeforeFund, "CREATED");
   // Exactly on the FUND entry: the boundary is inclusive.
@@ -2557,15 +2557,15 @@ test("demo batch section isolates the still-FUNDED escrow's error and still repo
     batchResults.map((r) => r.escrowId),
     [DEMO_ESCROW_ID, DEMO_PENDING_ESCROW_ID, DEMO_DISPUTE_ESCROW_ID],
   );
-  assert.equal(batchResults[0].report?.outcome, "released");
-  assert.equal(batchResults[0].error, undefined);
-  assert.equal(batchResults[1].report, undefined);
+  assert.equal(batchResults[0]!.report?.outcome, "released");
+  assert.equal(batchResults[0]!.error, undefined);
+  assert.equal(batchResults[1]!.report, undefined);
   assert.equal(
-    batchResults[1].error,
+    batchResults[1]!.error,
     `cannot build settlement report for ${DEMO_PENDING_ESCROW_ID}: escrow is in FUNDED, no settlement has happened yet`,
   );
-  assert.equal(batchResults[2].report?.outcome, "refunded");
-  assert.equal(batchResults[2].error, undefined);
+  assert.equal(batchResults[2]!.report?.outcome, "refunded");
+  assert.equal(batchResults[2]!.error, undefined);
 });
 
 test("demo batch summary aggregates only the successful reports (hand-computed totals)", async () => {
@@ -3082,30 +3082,30 @@ test("demo batch webhooks sign each successful report with a distinct factory ev
   );
   // Successful items: factory eventIds in sequence, shared fixed `at`,
   // outcomes mirroring their reports.
-  assert.equal(batchWebhooks[0].error, undefined);
+  assert.equal(batchWebhooks[0]!.error, undefined);
   assert.equal(
-    batchWebhooks[0].webhook?.payload.eventId,
+    batchWebhooks[0]!.webhook?.payload.eventId,
     DEMO_BATCH_WEBHOOK_EVENT_IDS[0],
   );
-  assert.equal(batchWebhooks[0].webhook?.payload.outcome, "released");
-  assert.equal(batchWebhooks[0].webhook?.payload.at, DEMO_BATCH_WEBHOOK_AT);
-  assert.equal(batchWebhooks[2].error, undefined);
+  assert.equal(batchWebhooks[0]!.webhook?.payload.outcome, "released");
+  assert.equal(batchWebhooks[0]!.webhook?.payload.at, DEMO_BATCH_WEBHOOK_AT);
+  assert.equal(batchWebhooks[2]!.error, undefined);
   assert.equal(
-    batchWebhooks[2].webhook?.payload.eventId,
+    batchWebhooks[2]!.webhook?.payload.eventId,
     DEMO_BATCH_WEBHOOK_EVENT_IDS[1],
   );
-  assert.equal(batchWebhooks[2].webhook?.payload.outcome, "refunded");
-  assert.equal(batchWebhooks[2].webhook?.payload.at, DEMO_BATCH_WEBHOOK_AT);
+  assert.equal(batchWebhooks[2]!.webhook?.payload.outcome, "refunded");
+  assert.equal(batchWebhooks[2]!.webhook?.payload.at, DEMO_BATCH_WEBHOOK_AT);
   // Distinct ids: a receiver deduplicating on eventId keeps both.
   assert.notEqual(
-    batchWebhooks[0].webhook?.payload.eventId,
-    batchWebhooks[2].webhook?.payload.eventId,
+    batchWebhooks[0]!.webhook?.payload.eventId,
+    batchWebhooks[2]!.webhook?.payload.eventId,
   );
   // The failed item is forwarded untouched — same message the batch
   // report stage produced — and consumed no factory eventId (the
   // refunded webhook after it holds the second id, asserted above).
-  assert.equal(batchWebhooks[1].webhook, undefined);
-  assert.equal(batchWebhooks[1].error, batchResults[1].error);
+  assert.equal(batchWebhooks[1]!.webhook, undefined);
+  assert.equal(batchWebhooks[1]!.error, batchResults[1]!.error);
   // The demo's own re-verification passes, and an independent
   // re-verification of each built webhook agrees (raw body + object).
   assert.equal(batchWebhooksVerified, true);
@@ -3194,8 +3194,8 @@ test("demo fan-out delivers the main report to every fixed endpoint with a share
   // escrow, while the signatures are pairwise distinct — signed
   // independently per endpoint.
   assert.equal(fanoutCalls.length, 3);
-  assert.ok(fanoutCalls.every((call) => call.body === fanoutCalls[0].body));
-  const sharedPayload = JSON.parse(fanoutCalls[0].body);
+  assert.ok(fanoutCalls.every((call) => call.body === fanoutCalls[0]!.body));
+  const sharedPayload = JSON.parse(fanoutCalls[0]!.body);
   assert.equal(sharedPayload.eventId, DEMO_FANOUT_EVENT_ID);
   assert.equal(sharedPayload.at, DEMO_FANOUT_AT);
   assert.equal(sharedPayload.escrowId, DEMO_ESCROW_ID);
@@ -3286,27 +3286,27 @@ test("demo watchdog screening selects disjoint stale/expired subsets and expires
     // the entry that entered FUNDED — for that one.
     const entered =
       e.id === DEMO_STALE_ESCROW_ID ? e.history[0] : last;
-    return (nowMs - Date.parse(entered.at)) / DEMO_STALE_DAY_MS;
+    return (nowMs - Date.parse(entered!.at)) / DEMO_STALE_DAY_MS;
   });
   assert.deepEqual(dwellDays, [17, 1, 1]);
-  assert.equal(watchdogEscrows[0].history[0].at, DEMO_STALE_FUND_AT);
+  assert.equal(watchdogEscrows[0]!.history[0]!.at, DEMO_STALE_FUND_AT);
   assert.equal(
-    watchdogEscrows[1].history[watchdogEscrows[1].history.length - 1].at,
+    watchdogEscrows[1]!.history[watchdogEscrows[1]!.history.length - 1]!.at,
     DEMO_OVERDUE_ONLY_SUBMIT_AT,
   );
   assert.equal(
-    watchdogEscrows[2].history[watchdogEscrows[2].history.length - 1].at,
+    watchdogEscrows[2]!.history[watchdogEscrows[2]!.history.length - 1]!.at,
     DEMO_FRESH_FUND_AT,
   );
   // Deadlines are the fixtures that make the deadline axis diverge.
-  assert.equal(watchdogEscrows[0].getDeadline(), DEMO_STALE_DEADLINE);
-  assert.equal(watchdogEscrows[1].getDeadline(), DEMO_OVERDUE_ONLY_DEADLINE);
+  assert.equal(watchdogEscrows[0]!.getDeadline(), DEMO_STALE_DEADLINE);
+  assert.equal(watchdogEscrows[1]!.getDeadline(), DEMO_OVERDUE_ONLY_DEADLINE);
   // The executor attempted exactly the stale selection and expired it;
   // the other two escrows are untouched (states + history lengths).
   assert.equal(staleActionResults.length, 1);
-  assert.equal(staleActionResults[0].escrow, watchdogEscrows[0]);
-  assert.equal(staleActionResults[0].acted, true);
-  assert.equal(staleActionResults[0].error, undefined);
+  assert.equal(staleActionResults[0]!.escrow, watchdogEscrows[0]);
+  assert.equal(staleActionResults[0]!.acted, true);
+  assert.equal(staleActionResults[0]!.error, undefined);
   assert.deepEqual(
     watchdogEscrows.map((e) => e.state),
     ["EXPIRED", "MILESTONE_SUBMITTED", "FUNDED"],
@@ -3318,12 +3318,12 @@ test("demo watchdog screening selects disjoint stale/expired subsets and expires
   // The EXPIRE entry is pinned to the fixed now with the watchdog
   // actor — a wall-clock stamp here would break determinism.
   const expireEntry =
-    watchdogEscrows[0].history[watchdogEscrows[0].history.length - 1];
-  assert.equal(expireEntry.event, "EXPIRE");
-  assert.equal(expireEntry.from, "FUNDED");
-  assert.equal(expireEntry.to, "EXPIRED");
-  assert.equal(expireEntry.at, DEMO_STALE_NOW);
-  assert.equal(expireEntry.actor, "watchdog");
+    watchdogEscrows[0]!.history[watchdogEscrows[0]!.history.length - 1];
+  assert.equal(expireEntry!.event, "EXPIRE");
+  assert.equal(expireEntry!.from, "FUNDED");
+  assert.equal(expireEntry!.to, "EXPIRED");
+  assert.equal(expireEntry!.at, DEMO_STALE_NOW);
+  assert.equal(expireEntry!.actor, "watchdog");
 });
 
 test("demo lines print the watchdog screening section after the batch webhooks", async () => {
@@ -3409,8 +3409,8 @@ test("demo stale patrol selects only the long-stuck FUNDED escrow and notifies i
     patrolEscrows.map((e) => e.history.length),
     [1, 1, 4, 0, 3],
   );
-  assert.equal(patrolEscrows[0].history[0].at, DEMO_PATROL_STALE_FUND_AT);
-  assert.equal(patrolEscrows[1].history[0].at, DEMO_PATROL_EXACT_FUND_AT);
+  assert.equal(patrolEscrows[0]!.history[0]!.at, DEMO_PATROL_STALE_FUND_AT);
+  assert.equal(patrolEscrows[1]!.history[0]!.at, DEMO_PATROL_EXACT_FUND_AT);
   // Exactly at the 7-day budget is not stale (strictly past only):
   // the exact escrow's dwell equals the budget to the millisecond.
   assert.equal(
@@ -3418,11 +3418,11 @@ test("demo stale patrol selects only the long-stuck FUNDED escrow and notifies i
     DEMO_STALE_MAX_AGE_MS,
   );
   assert.equal(
-    patrolEscrows[2].history[patrolEscrows[2].history.length - 1].at,
+    patrolEscrows[2]!.history[patrolEscrows[2]!.history.length - 1]!.at,
     DEMO_PATROL_TERMINAL_RELEASE_AT,
   );
   assert.equal(
-    patrolEscrows[4].history[patrolEscrows[4].history.length - 1].at,
+    patrolEscrows[4]!.history[patrolEscrows[4]!.history.length - 1]!.at,
     DEMO_PATROL_UNMAPPED_VERIFY_AT,
   );
   // Only the stale escrow is selected, by identity.
@@ -3435,9 +3435,9 @@ test("demo stale patrol selects only the long-stuck FUNDED escrow and notifies i
   // recorded the id, and dispatched nothing (states/history above
   // are the post-run values).
   assert.equal(patrolStaleActionResults.length, 1);
-  assert.equal(patrolStaleActionResults[0].escrow, patrolEscrows[0]);
-  assert.equal(patrolStaleActionResults[0].acted, true);
-  assert.equal(patrolStaleActionResults[0].error, undefined);
+  assert.equal(patrolStaleActionResults[0]!.escrow, patrolEscrows[0]);
+  assert.equal(patrolStaleActionResults[0]!.acted, true);
+  assert.equal(patrolStaleActionResults[0]!.error, undefined);
   assert.deepEqual(patrolStaleNotifiedIds, [DEMO_PATROL_STALE_ESCROW_ID]);
   // Unknown state names in the budget map fail fast with the exact
   // pinned configuration error.
@@ -3543,30 +3543,30 @@ test("demo deadline watchdog expires the expirable escrow, isolates the DISPUTED
   assert.equal(deadlineExpiredSelected[1], deadlineEscrows[1]);
   assert.equal(deadlineStaleSelected[0], deadlineEscrows[2]);
   // Fixture deadlines and entry timestamps are the pinned constants.
-  assert.equal(deadlineEscrows[0].getDeadline(), DEMO_UNEXPIRABLE_DEADLINE);
-  assert.equal(deadlineEscrows[1].getDeadline(), DEMO_EXPIRABLE_DEADLINE);
+  assert.equal(deadlineEscrows[0]!.getDeadline(), DEMO_UNEXPIRABLE_DEADLINE);
+  assert.equal(deadlineEscrows[1]!.getDeadline(), DEMO_EXPIRABLE_DEADLINE);
   assert.equal(
-    deadlineEscrows[2].getDeadline(),
+    deadlineEscrows[2]!.getDeadline(),
     DEMO_DEADLINE_STALE_DEADLINE,
   );
   assert.equal(
-    deadlineEscrows[0].history[deadlineEscrows[0].history.length - 1].at,
+    deadlineEscrows[0]!.history[deadlineEscrows[0]!.history.length - 1]!.at,
     DEMO_UNEXPIRABLE_DISPUTE_AT,
   );
-  assert.equal(deadlineEscrows[1].history[0].at, DEMO_EXPIRABLE_FUND_AT);
-  assert.equal(deadlineEscrows[2].history[0].at, DEMO_DEADLINE_STALE_FUND_AT);
+  assert.equal(deadlineEscrows[1]!.history[0]!.at, DEMO_EXPIRABLE_FUND_AT);
+  assert.equal(deadlineEscrows[2]!.history[0]!.at, DEMO_DEADLINE_STALE_FUND_AT);
   // The executor attempted exactly the expired selection, in order:
   // the DISPUTED escrow first — classified unexpirable, escrow
   // untouched — and its classification did not block the FUNDED
   // escrow after it.
   assert.equal(deadlineExpireResults.length, 2);
-  assert.equal(deadlineExpireResults[0].escrow, deadlineEscrows[0]);
-  assert.equal(deadlineExpireResults[0].expired, false);
-  assert.equal(deadlineExpireResults[0].unexpirable, true);
-  assert.equal("error" in deadlineExpireResults[0], false);
-  assert.equal(deadlineExpireResults[1].escrow, deadlineEscrows[1]);
-  assert.equal(deadlineExpireResults[1].expired, true);
-  assert.equal(deadlineExpireResults[1].error, undefined);
+  assert.equal(deadlineExpireResults[0]!.escrow, deadlineEscrows[0]);
+  assert.equal(deadlineExpireResults[0]!.expired, false);
+  assert.equal(deadlineExpireResults[0]!.unexpirable, true);
+  assert.equal("error" in deadlineExpireResults[0]!, false);
+  assert.equal(deadlineExpireResults[1]!.escrow, deadlineEscrows[1]);
+  assert.equal(deadlineExpireResults[1]!.expired, true);
+  assert.equal(deadlineExpireResults[1]!.error, undefined);
   assert.deepEqual(
     deadlineEscrows.map((e) => e.state),
     ["DISPUTED", "EXPIRED", "FUNDED"],
@@ -3581,11 +3581,11 @@ test("demo deadline watchdog expires the expirable escrow, isolates the DISPUTED
     [2, 2, 1],
   );
   const expireEntry =
-    deadlineEscrows[1].history[deadlineEscrows[1].history.length - 1];
-  assert.equal(expireEntry.event, "EXPIRE");
-  assert.equal(expireEntry.from, "FUNDED");
-  assert.equal(expireEntry.to, "EXPIRED");
-  assert.equal(expireEntry.at, DEMO_STALE_NOW);
+    deadlineEscrows[1]!.history[deadlineEscrows[1]!.history.length - 1];
+  assert.equal(expireEntry!.event, "EXPIRE");
+  assert.equal(expireEntry!.from, "FUNDED");
+  assert.equal(expireEntry!.to, "EXPIRED");
+  assert.equal(expireEntry!.at, DEMO_STALE_NOW);
 });
 
 test("demo lines print the deadline watchdog section after the stale screening", async () => {
@@ -3657,15 +3657,15 @@ test("demo deadline watchdog cites the EXPIRE audit entry per result (backlog #6
   // recomputed from the executor itself.
   assert.equal(deadlineExpireEntryRefs.length, 2);
   assert.equal(
-    deadlineExpireEntryRefs[0].escrowId,
+    deadlineExpireEntryRefs[0]!.escrowId,
     DEMO_UNEXPIRABLE_ESCROW_ID,
   );
-  assert.equal(deadlineExpireEntryRefs[0].entry, undefined);
+  assert.equal(deadlineExpireEntryRefs[0]!.entry, undefined);
   assert.equal(
-    deadlineExpireEntryRefs[1].escrowId,
+    deadlineExpireEntryRefs[1]!.escrowId,
     DEMO_EXPIRABLE_ESCROW_ID,
   );
-  const entry = deadlineExpireEntryRefs[1].entry;
+  const entry = deadlineExpireEntryRefs[1]!.entry;
   assert.equal(entry?.seq, 2);
   assert.equal(entry?.event, "EXPIRE");
   assert.equal(entry?.from, "FUNDED");
@@ -3673,10 +3673,10 @@ test("demo deadline watchdog cites the EXPIRE audit entry per result (backlog #6
   assert.equal(entry?.at, DEMO_STALE_NOW);
   // The citation IS the escrow history's last entry — the whole
   // point of #615 is that a reader need not re-read the history.
-  const last = deadlineEscrows[1].history[deadlineEscrows[1].history.length - 1];
+  const last = deadlineEscrows[1]!.history[deadlineEscrows[1]!.history.length - 1];
   assert.deepEqual(entry, last);
-  assert.equal(deadlineExpireResults[1].entry, entry);
-  assert.equal(deadlineExpireResults[0].entry, undefined);
+  assert.equal(deadlineExpireResults[1]!.entry, entry);
+  assert.equal(deadlineExpireResults[0]!.entry, undefined);
   // Printed lines: the header plus one citation line per result,
   // placed after the per-result outcome lines and before the
   // deadline-vs-stale summary line.
@@ -3743,28 +3743,28 @@ test("demo watchdog dry-run rehearsal predicts both live selections and leaves z
   // action — one result, for the same escrow object as the stale
   // selection, wouldAct true, acted false, no error, no entry.
   assert.equal(staleActionDryRunResults.length, 1);
-  assert.equal(staleActionDryRunResults[0].escrow, watchdogEscrows[0]);
-  assert.equal(staleActionDryRunResults[0].escrow, staleSelected[0]);
-  assert.equal(staleActionDryRunResults[0].wouldAct, true);
-  assert.equal(staleActionDryRunResults[0].acted, false);
-  assert.equal(staleActionDryRunResults[0].error, undefined);
-  assert.equal(staleActionDryRunResults[0].entry, undefined);
+  assert.equal(staleActionDryRunResults[0]!.escrow, watchdogEscrows[0]);
+  assert.equal(staleActionDryRunResults[0]!.escrow, staleSelected[0]);
+  assert.equal(staleActionDryRunResults[0]!.wouldAct, true);
+  assert.equal(staleActionDryRunResults[0]!.acted, false);
+  assert.equal(staleActionDryRunResults[0]!.error, undefined);
+  assert.equal(staleActionDryRunResults[0]!.entry, undefined);
   assert.equal(staleDryRunUnchanged, true);
   // Deadline axis: same batch, same order as the expired selection —
   // the DISPUTED escrow as unexpirable, the FUNDED escrow as
   // would-expire, both expired false with no entry.
   assert.equal(deadlineExpireDryRunResults.length, 2);
-  assert.equal(deadlineExpireDryRunResults[0].escrow, deadlineEscrows[0]);
-  assert.equal(deadlineExpireDryRunResults[0].escrow, deadlineExpiredSelected[0]);
-  assert.equal(deadlineExpireDryRunResults[0].wouldExpire, false);
-  assert.equal(deadlineExpireDryRunResults[0].unexpirable, true);
-  assert.equal(deadlineExpireDryRunResults[0].expired, false);
-  assert.equal(deadlineExpireDryRunResults[0].entry, undefined);
-  assert.equal(deadlineExpireDryRunResults[1].escrow, deadlineEscrows[1]);
-  assert.equal(deadlineExpireDryRunResults[1].escrow, deadlineExpiredSelected[1]);
-  assert.equal(deadlineExpireDryRunResults[1].wouldExpire, true);
-  assert.equal(deadlineExpireDryRunResults[1].expired, false);
-  assert.equal(deadlineExpireDryRunResults[1].entry, undefined);
+  assert.equal(deadlineExpireDryRunResults[0]!.escrow, deadlineEscrows[0]);
+  assert.equal(deadlineExpireDryRunResults[0]!.escrow, deadlineExpiredSelected[0]);
+  assert.equal(deadlineExpireDryRunResults[0]!.wouldExpire, false);
+  assert.equal(deadlineExpireDryRunResults[0]!.unexpirable, true);
+  assert.equal(deadlineExpireDryRunResults[0]!.expired, false);
+  assert.equal(deadlineExpireDryRunResults[0]!.entry, undefined);
+  assert.equal(deadlineExpireDryRunResults[1]!.escrow, deadlineEscrows[1]);
+  assert.equal(deadlineExpireDryRunResults[1]!.escrow, deadlineExpiredSelected[1]);
+  assert.equal(deadlineExpireDryRunResults[1]!.wouldExpire, true);
+  assert.equal(deadlineExpireDryRunResults[1]!.expired, false);
+  assert.equal(deadlineExpireDryRunResults[1]!.entry, undefined);
   assert.equal(deadlineDryRunUnchanged, true);
   // The rehearsal predicted exactly what the live runs attempted, on
   // both axes — the same escrow objects, in the same order.
@@ -3905,17 +3905,17 @@ test("demo stuck-escrow screening selects only the DISPUTED escrow, matches the 
   // DISPUTED, history still FUND + DISPUTE (2 entries — setDeadline
   // appends none), and the flag says so.
   assert.equal(deadlineStuckUnchanged, true);
-  assert.equal(deadlineEscrows[0].state, "DISPUTED");
-  assert.equal(deadlineEscrows[0].history.length, 2);
-  assert.equal(deadlineEscrows[0].history[0].event, "FUND");
-  assert.equal(deadlineEscrows[0].history[1].event, "DISPUTE");
+  assert.equal(deadlineEscrows[0]!.state, "DISPUTED");
+  assert.equal(deadlineEscrows[0]!.history.length, 2);
+  assert.equal(deadlineEscrows[0]!.history[0]!.event, "FUND");
+  assert.equal(deadlineEscrows[0]!.history[1]!.event, "DISPUTE");
   // The other two batch members, for contrast: the expirable one
   // expired (FUND + EXPIRE), the stale-only one was never attempted
   // and is still FUNDED with its single FUND entry.
-  assert.equal(deadlineEscrows[1].state, "EXPIRED");
-  assert.equal(deadlineEscrows[1].history.length, 2);
-  assert.equal(deadlineEscrows[2].state, "FUNDED");
-  assert.equal(deadlineEscrows[2].history.length, 1);
+  assert.equal(deadlineEscrows[1]!.state, "EXPIRED");
+  assert.equal(deadlineEscrows[1]!.history.length, 2);
+  assert.equal(deadlineEscrows[2]!.state, "FUNDED");
+  assert.equal(deadlineEscrows[2]!.history.length, 1);
 });
 
 test("demo lines print the stuck-escrow screening section after the watchdog dry-run rehearsal and before the stale patrol (backlog #1500)", async () => {
@@ -4572,7 +4572,7 @@ test("demo shows arbitrated split: disputed escrow split 70/30 by quorum, settle
     ],
   );
   assert.deepEqual(
-    arbitrationSplitEscrow.history[arbitrationSplitEscrow.history.length - 1]
+    arbitrationSplitEscrow.history[arbitrationSplitEscrow.history.length - 1]!
       .splitCents,
     { creatorCents: 744100, sponsorCents: 318900 },
   );
@@ -4739,10 +4739,10 @@ test("demo shows history NDJSON round-trip: exported lines read back verbatim wi
     ["FUND", "SUBMIT_MILESTONE", "VERIFY_PASS", "RELEASE"],
   );
   for (const [i, entry] of historyNdjsonRoundTripped.entries()) {
-    if (i > 0) assert.equal(entry.from, historyNdjsonRoundTripped[i - 1].to);
+    if (i > 0) assert.equal(entry.from, historyNdjsonRoundTripped[i - 1]!.to);
   }
   assert.equal(
-    historyNdjsonRoundTripped[historyNdjsonRoundTripped.length - 1].to,
+    historyNdjsonRoundTripped[historyNdjsonRoundTripped.length - 1]!.to,
     "RELEASED",
   );
   assert.deepEqual(historyNdjsonRoundTripped, [...escrow.history]);
@@ -5013,7 +5013,7 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
   );
   assert.ok(
     out.includes(
-      `  ${DEMO_FANOUT_ENDPOINTS[0].url}: ok true — attempts 1, status 200`,
+      `  ${DEMO_FANOUT_ENDPOINTS[0]!.url}: ok true — attempts 1, status 200`,
     ),
   );
   assert.ok(
@@ -5371,12 +5371,12 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
   assert.match(out, /Quorum approval log \(approvalLog audit trail\):/);
   assert.ok(
     out.includes(
-      `  approval 1: ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[0].signerId} at ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[0].at}`,
+      `  approval 1: ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[0]!.signerId} at ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[0]!.at}`,
     ),
   );
   assert.ok(
     out.includes(
-      `  approval 2: ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[1].signerId} at ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[1].at}`,
+      `  approval 2: ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[1]!.signerId} at ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[1]!.at}`,
     ),
   );
   assert.ok(
@@ -6079,7 +6079,7 @@ test("demo shows standalone history parsing: serialized history parses back verb
     message: DEMO_PARSED_HISTORY_TAMPER_ERROR,
   });
   assert.notEqual(
-    escrow.history[DEMO_PARSED_HISTORY_TAMPERED_SEQ - 1].note,
+    escrow.history[DEMO_PARSED_HISTORY_TAMPERED_SEQ - 1]!.note,
     DEMO_PARSED_HISTORY_TAMPERED_NOTE,
   );
   // The segment follows the state-diagram segment and prints
@@ -6522,8 +6522,8 @@ test("demo shows the money guard: assertNonNegativeMoney accepts the legal corpu
   assert.equal(DEMO_MONEY_GUARD_ILLEGAL_AMOUNTS[0], -1);
   assert.ok(Number.isNaN(DEMO_MONEY_GUARD_ILLEGAL_AMOUNTS[1]));
   assert.equal(moneyGuardRejections.length, 2);
-  assert.equal(moneyGuardRejections[0].value, -1);
-  assert.ok(Number.isNaN(moneyGuardRejections[1].value));
+  assert.equal(moneyGuardRejections[0]!.value, -1);
+  assert.ok(Number.isNaN(moneyGuardRejections[1]!.value));
   for (const rejection of moneyGuardRejections) {
     assert.equal(
       rejection.message,
@@ -6594,11 +6594,11 @@ test("demo money guard segment is deterministic: two runs print byte-identical g
   assert.equal(a.moneyGuardRejections.length, b.moneyGuardRejections.length);
   for (let i = 0; i < a.moneyGuardRejections.length; i++) {
     assert.ok(
-      Object.is(a.moneyGuardRejections[i].value, b.moneyGuardRejections[i].value),
+      Object.is(a.moneyGuardRejections[i]!.value, b.moneyGuardRejections[i]!.value),
     );
     assert.equal(
-      a.moneyGuardRejections[i].message,
-      b.moneyGuardRejections[i].message,
+      a.moneyGuardRejections[i]!.message,
+      b.moneyGuardRejections[i]!.message,
     );
   }
 });
@@ -6645,8 +6645,8 @@ test("demo shows the deposit cap: an over-cap FUND is rejected with the pinned e
     (entry) => entry.event === "FUND",
   );
   assert.equal(fundEntries.length, 2);
-  assert.equal(fundEntries[0].amount, 9000);
-  assert.equal(fundEntries[1].amount, 1000);
+  assert.equal(fundEntries[0]!.amount, 9000);
+  assert.equal(fundEntries[1]!.amount, 1000);
 
   // The segment follows the money-guard segment (a different risk
   // control: boundary shape check vs per-instance cap) and precedes
@@ -6762,7 +6762,7 @@ test("demo shows the state visit budget: a FUNDED budget of 2 spends one visit o
     (entry) => entry.event === "PARTIAL_RELEASE",
   );
   assert.equal(releaseEntries.length, 1);
-  assert.equal(releaseEntries[0].amount, 100);
+  assert.equal(releaseEntries[0]!.amount, 100);
   assert.equal(
     visitBudgetDefaultEscrow.id,
     DEMO_VISIT_BUDGET_DEFAULT_ESCROW_ID,
@@ -7020,9 +7020,9 @@ test("demo shows subscription notifications: listener receives the first two dis
   // Each notification equals the audit entry with the same seq.
   for (const n of subscribeNotifications) {
     const entry = subscribeEscrow.history[n.seq - 1];
-    assert.equal(entry.event, n.event);
-    assert.equal(entry.from, n.from);
-    assert.equal(entry.to, n.to);
+    assert.equal(entry!.event, n.event);
+    assert.equal(entry!.from, n.from);
+    assert.equal(entry!.to, n.to);
   }
   // The post-unsubscribe dispatch landed (VERIFIED, 3 entries,
   // fixed timestamps + evidence) but produced no notification.
@@ -7039,7 +7039,7 @@ test("demo shows subscription notifications: listener receives the first two dis
     ],
   );
   assert.equal(
-    subscribeEscrow.history[2].evidence,
+    subscribeEscrow.history[2]!.evidence,
     DEMO_SUBSCRIBE_VERIFY_EVIDENCE,
   );
   // Independent cross-check: a fresh escrow with a fresh
@@ -7145,7 +7145,7 @@ test("demo shows deadline clearing: clearDeadline removes the deadline and turns
   assert.equal(deadlineClearEscrow.state, "FUNDED");
   assert.equal(deadlineClearEscrow.history.length, 1);
   assert.equal(
-    deadlineClearEscrow.history[0].at,
+    deadlineClearEscrow.history[0]!.at,
     DEMO_CLEAR_DEADLINE_FUND_AT,
   );
   assert.equal(
@@ -7157,7 +7157,7 @@ test("demo shows deadline clearing: clearDeadline removes the deadline and turns
   assert.equal(deadlineClearNoDeadlineEscrow.state, "FUNDED");
   assert.equal(deadlineClearNoDeadlineEscrow.history.length, 1);
   assert.equal(
-    deadlineClearNoDeadlineEscrow.history[0].at,
+    deadlineClearNoDeadlineEscrow.history[0]!.at,
     DEMO_CLEAR_DEADLINE_NO_DEADLINE_FUND_AT,
   );
   // Independent cross-checks: fresh escrows reproduce the
@@ -7286,7 +7286,7 @@ test("demo shows the quorum approval log: full trail in record order, and expire
       Date.parse(
         DEMO_QUORUM_APPROVAL_ATS[
           Math.min(probeTick++, DEMO_QUORUM_APPROVAL_ATS.length - 1)
-        ],
+        ]!,
       ),
   });
   probeDispute.approve(DEMO_QUORUM_SIGNERS[0]);
@@ -7323,8 +7323,8 @@ test("demo shows the quorum approval log: full trail in record order, and expire
   );
   for (const line of [
     `  dispute quorum (${DEMO_QUORUM_THRESHOLD}-of-${DEMO_QUORUM_SIGNERS.length}): approvalLog() — the full audit trail in record order, one line per vote`,
-    `  approval 1: ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[0].signerId} at ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[0].at}`,
-    `  approval 2: ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[1].signerId} at ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[1].at}`,
+    `  approval 1: ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[0]!.signerId} at ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[0]!.at}`,
+    `  approval 2: ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[1]!.signerId} at ${DEMO_DISPUTE_APPROVAL_LOG_ENTRIES[1]!.at}`,
     `  trail survives the restart: the pre-restart vote (${DEMO_QUORUM_SIGNERS[0]}) kept its original timestamp ${DEMO_QUORUM_APPROVAL_ATS[0]} through the snapshot round-trip`,
     `  expiring quorum (maxApprovalAgeMs ${DEMO_APPROVAL_LOG_WINDOW_MS}): approvals at ${DEMO_APPROVAL_LOG_FIRST_AT} and ${DEMO_APPROVAL_LOG_SECOND_AT} — approvalCount 2, hasQuorum: true`,
     `  at ${DEMO_APPROVAL_LOG_CHECK_AT} the first vote is 60001 ms old — past the window: approvalCount 1, hasQuorum: false`,
@@ -7398,10 +7398,10 @@ test("demo shows quorum approval evidence: one vote with a proposal reference, o
     DEMO_QUORUM_EVIDENCE_LOG_BEFORE,
   );
   assert.equal(
-    quorumEvidenceLogBefore[0].evidence,
+    quorumEvidenceLogBefore[0]!.evidence,
     DEMO_QUORUM_EVIDENCE_REF,
   );
-  assert.equal("evidence" in quorumEvidenceLogBefore[1], false);
+  assert.equal("evidence" in quorumEvidenceLogBefore[1]!, false);
   assert.deepEqual(
     quorumEvidenceLogAfterRestore,
     DEMO_QUORUM_EVIDENCE_LOG_BEFORE,
@@ -7568,8 +7568,8 @@ test("demo shows single-target delivery: deliverSettlementWebhook retries a scri
   assert.equal(singleDeliverySignatureVerified, true);
   assert.equal(
     verifySettlementWebhook(
-      singleDeliveryCalls[1].body,
-      singleDeliveryCalls[1].signature,
+      singleDeliveryCalls[1]!.body,
+      singleDeliveryCalls[1]!.signature,
       DEMO_WEBHOOK_SECRET,
     ),
     true,
@@ -7603,11 +7603,11 @@ test("demo shows single-target delivery: deliverSettlementWebhook retries a scri
   }
   assert.deepEqual(probeResult, { status: 200, attempts: 2 });
   assert.equal(probeCalls.length, 2);
-  assert.equal(probeCalls[0].body, probeCalls[1].body);
+  assert.equal(probeCalls[0]!.body, probeCalls[1]!.body);
   assert.equal(
     verifySettlementWebhook(
-      probeCalls[1].body,
-      probeCalls[1].signature,
+      probeCalls[1]!.body,
+      probeCalls[1]!.signature,
       DEMO_WEBHOOK_SECRET,
     ),
     true,
@@ -7724,8 +7724,8 @@ test("demo shows X-Event-Id header: deliverSettlementWebhook retries over a loop
     assert.equal(call.bodyEventId, DEMO_EVENT_ID_HEADER_FANOUT_EVENT_ID);
   }
   assert.equal(
-    eventIdHeaderFanoutCalls[0].body,
-    eventIdHeaderFanoutCalls[1].body,
+    eventIdHeaderFanoutCalls[0]!.body,
+    eventIdHeaderFanoutCalls[1]!.body,
   );
   // Independent cross-check: a fresh loopback server
   // through the library entry points reproduces the same
@@ -7932,8 +7932,8 @@ test("demo shows 429 Retry-After delivery: deliverSettlementWebhook parses the p
   assert.equal(retryAfterDeliverySignatureVerified, true);
   assert.equal(
     verifySettlementWebhook(
-      retryAfterDeliveryCalls[1].body,
-      retryAfterDeliveryCalls[1].signature,
+      retryAfterDeliveryCalls[1]!.body,
+      retryAfterDeliveryCalls[1]!.signature,
       DEMO_WEBHOOK_SECRET,
     ),
     true,
@@ -7975,11 +7975,11 @@ test("demo shows 429 Retry-After delivery: deliverSettlementWebhook parses the p
   }
   assert.deepEqual(probeResult, { status: 200, attempts: 2 });
   assert.equal(probeCalls.length, 2);
-  assert.equal(probeCalls[0].body, probeCalls[1].body);
+  assert.equal(probeCalls[0]!.body, probeCalls[1]!.body);
   assert.equal(
     verifySettlementWebhook(
-      probeCalls[1].body,
-      probeCalls[1].signature,
+      probeCalls[1]!.body,
+      probeCalls[1]!.signature,
       DEMO_WEBHOOK_SECRET,
     ),
     true,
@@ -8528,9 +8528,9 @@ test("demo shows subscribe onError routing: a throwing listener's errors reach o
   // same position: the routing never mislabels a dispatch.
   for (const [i, report] of onErrorReports.entries()) {
     const entry = onErrorEscrow.history[i];
-    assert.equal(report.event, entry.event);
-    assert.equal(report.from, entry.from);
-    assert.equal(report.to, entry.to);
+    assert.equal(report.event, entry!.event);
+    assert.equal(report.from, entry!.from);
+    assert.equal(report.to, entry!.to);
   }
   assert.equal(onErrorProbeEscrow.id, DEMO_ONERROR_PROBE_ESCROW_ID);
   assert.equal(onErrorProbeState, "FUNDED");
@@ -8971,7 +8971,7 @@ test("demo shows dispatch expectedSeq optimistic concurrency: matching pins adva
     ],
   );
   assert.equal(
-    expectedSeqEscrow.history[2].evidence,
+    expectedSeqEscrow.history[2]!.evidence,
     DEMO_EXPECTED_SEQ_VERIFY_EVIDENCE,
   );
 
@@ -9112,7 +9112,7 @@ test("demo shows requireVerifyEvidence gate: an evidence-free VERIFY_PASS is ref
     ],
   );
   assert.equal(
-    verifyEvidenceEscrow.history[2].evidence,
+    verifyEvidenceEscrow.history[2]!.evidence,
     DEMO_VERIFY_EVIDENCE_REF,
   );
   assert.equal(verifyEvidenceDefaultState, "VERIFIED");
@@ -9123,7 +9123,7 @@ test("demo shows requireVerifyEvidence gate: an evidence-free VERIFY_PASS is ref
   assert.equal(verifyEvidenceDefaultEscrow.state, "VERIFIED");
   assert.equal(verifyEvidenceDefaultEscrow.history.length, 3);
   assert.ok(
-    !("evidence" in verifyEvidenceDefaultEscrow.history[2]),
+    !("evidence" in verifyEvidenceDefaultEscrow.history[2]!),
     "default escrow VERIFY_PASS entry must carry no evidence field",
   );
 
@@ -9149,12 +9149,12 @@ test("demo shows requireVerifyEvidence gate: an evidence-free VERIFY_PASS is ref
     }),
     "VERIFIED",
   );
-  assert.equal(probeStrict.history[2].evidence, "probe-evidence-ref");
+  assert.equal(probeStrict.history[2]!.evidence, "probe-evidence-ref");
   const probeDefault = new Escrow("probe-verify-evidence-default-demo");
   probeDefault.dispatch("FUND", undefined, 100);
   probeDefault.dispatch("SUBMIT_MILESTONE");
   assert.equal(probeDefault.dispatch("VERIFY_PASS"), "VERIFIED");
-  assert.ok(!("evidence" in probeDefault.history[2]));
+  assert.ok(!("evidence" in probeDefault.history[2]!));
 
   // The segment follows the expectedSeq segment and
   // prints its lines verbatim; the auditKey and
@@ -9281,7 +9281,7 @@ test("demo shows requireSettlementRef / requireRefundRef gates: a reference-free
     ],
   );
   assert.equal(
-    settlementRefGateEscrow.history[3].settlementRef,
+    settlementRefGateEscrow.history[3]!.settlementRef,
     DEMO_SETTLEMENT_REF_GATE_REF,
   );
   assert.equal(
@@ -9300,7 +9300,7 @@ test("demo shows requireSettlementRef / requireRefundRef gates: a reference-free
   assert.equal(settlementRefGateRestoredEscrow.state, "RELEASED");
   assert.equal(settlementRefGateRestoredEscrow.history.length, 4);
   assert.equal(
-    settlementRefGateRestoredEscrow.history[3].settlementRef,
+    settlementRefGateRestoredEscrow.history[3]!.settlementRef,
     DEMO_SETTLEMENT_REF_GATE_REF,
   );
   assert.equal(
@@ -9315,7 +9315,7 @@ test("demo shows requireSettlementRef / requireRefundRef gates: a reference-free
   assert.equal(settlementRefGateDefaultEscrow.state, "RELEASED");
   assert.equal(settlementRefGateDefaultEscrow.history.length, 4);
   assert.ok(
-    !("settlementRef" in settlementRefGateDefaultEscrow.history[3]),
+    !("settlementRef" in settlementRefGateDefaultEscrow.history[3]!),
     "default escrow RELEASE entry must carry no settlementRef field",
   );
 
@@ -9337,7 +9337,7 @@ test("demo shows requireSettlementRef / requireRefundRef gates: a reference-free
     ],
   );
   assert.equal(
-    refundRefGateEscrow.history[2].refundRef,
+    refundRefGateEscrow.history[2]!.refundRef,
     DEMO_REFUND_REF_GATE_REF,
   );
   assert.equal(refundRefGateRestoredError, DEMO_REFUND_REF_GATE_ERROR);
@@ -9353,7 +9353,7 @@ test("demo shows requireSettlementRef / requireRefundRef gates: a reference-free
   assert.equal(refundRefGateRestoredEscrow.state, "REFUNDED");
   assert.equal(refundRefGateRestoredEscrow.history.length, 3);
   assert.equal(
-    refundRefGateRestoredEscrow.history[2].refundRef,
+    refundRefGateRestoredEscrow.history[2]!.refundRef,
     DEMO_REFUND_REF_GATE_REF,
   );
   assert.equal(
@@ -9368,7 +9368,7 @@ test("demo shows requireSettlementRef / requireRefundRef gates: a reference-free
   assert.equal(refundRefGateDefaultEscrow.state, "REFUNDED");
   assert.equal(refundRefGateDefaultEscrow.history.length, 3);
   assert.ok(
-    !("refundRef" in refundRefGateDefaultEscrow.history[2]),
+    !("refundRef" in refundRefGateDefaultEscrow.history[2]!),
     "default escrow ARBITRATE_REFUND entry must carry no refundRef field",
   );
 
@@ -9406,7 +9406,7 @@ test("demo shows requireSettlementRef / requireRefundRef gates: a reference-free
     "RELEASED",
   );
   assert.equal(
-    probeSettlementRestored.history[3].settlementRef,
+    probeSettlementRestored.history[3]!.settlementRef,
     "probe-settlement-ref",
   );
   assert.equal(
@@ -9415,13 +9415,13 @@ test("demo shows requireSettlementRef / requireRefundRef gates: a reference-free
     }),
     "RELEASED",
   );
-  assert.equal(probeSettlement.history[3].settlementRef, "probe-settlement-ref");
+  assert.equal(probeSettlement.history[3]!.settlementRef, "probe-settlement-ref");
   const probeSettlementDefault = new Escrow("probe-settlement-default-demo");
   probeSettlementDefault.dispatch("FUND", undefined, 100);
   probeSettlementDefault.dispatch("SUBMIT_MILESTONE");
   probeSettlementDefault.dispatch("VERIFY_PASS");
   assert.equal(probeSettlementDefault.dispatch("RELEASE"), "RELEASED");
-  assert.ok(!("settlementRef" in probeSettlementDefault.history[3]));
+  assert.ok(!("settlementRef" in probeSettlementDefault.history[3]!));
   const probeRefund = new Escrow("probe-refund-ref-demo", {
     requireRefundRef: true,
   });
@@ -9447,7 +9447,7 @@ test("demo shows requireSettlementRef / requireRefundRef gates: a reference-free
     "REFUNDED",
   );
   assert.equal(
-    probeRefundRestored.history[2].refundRef,
+    probeRefundRestored.history[2]!.refundRef,
     "probe-refund-ref",
   );
   assert.equal(
@@ -9456,12 +9456,12 @@ test("demo shows requireSettlementRef / requireRefundRef gates: a reference-free
     }),
     "REFUNDED",
   );
-  assert.equal(probeRefund.history[2].refundRef, "probe-refund-ref");
+  assert.equal(probeRefund.history[2]!.refundRef, "probe-refund-ref");
   const probeRefundDefault = new Escrow("probe-refund-default-demo");
   probeRefundDefault.dispatch("FUND", undefined, 100);
   probeRefundDefault.dispatch("DISPUTE");
   assert.equal(probeRefundDefault.dispatch("ARBITRATE_REFUND"), "REFUNDED");
-  assert.ok(!("refundRef" in probeRefundDefault.history[2]));
+  assert.ok(!("refundRef" in probeRefundDefault.history[2]!));
 
   // The segment follows the verifyEvidence segment and
   // prints its lines verbatim; the auditKey segment
@@ -9576,18 +9576,18 @@ test("demo shows verifyHistoryChain auditKey keyed chain: the correct key verifi
       [4, "RELEASE", DEMO_AUDIT_KEY_RELEASE_AT],
     ],
   );
-  assert.equal(auditKeyEscrow.history[0].prevHash, GENESIS_PREV_HASH);
+  assert.equal(auditKeyEscrow.history[0]!.prevHash, GENESIS_PREV_HASH);
   for (let i = 1; i < auditKeyEscrow.history.length; i++) {
     assert.equal(
-      auditKeyEscrow.history[i].prevHash,
-      auditKeyEscrow.history[i - 1].hash,
+      auditKeyEscrow.history[i]!.prevHash,
+      auditKeyEscrow.history[i - 1]!.hash,
     );
   }
   for (const entry of auditKeyEscrow.history) {
     assert.match(entry.hash ?? "", /^[0-9a-f]{64}$/);
   }
   assert.equal(
-    auditKeyEscrow.history[2].evidence,
+    auditKeyEscrow.history[2]!.evidence,
     DEMO_AUDIT_KEY_VERIFY_EVIDENCE,
   );
   // The escrow's own history still verifies after the
@@ -9629,7 +9629,7 @@ test("demo shows verifyHistoryChain auditKey keyed chain: the correct key verifi
   assert.equal(verifyHistoryChain(probe.history, DEMO_AUDIT_WRONG_KEY), false);
   assert.equal(verifyHistoryChain(probe.history), false);
   const probeTampered = probe.history.map((e) => ({ ...e }));
-  probeTampered[1] = { ...probeTampered[1], note: DEMO_AUDIT_KEY_TAMPERED_NOTE };
+  probeTampered[1] = { ...probeTampered[1]!, note: DEMO_AUDIT_KEY_TAMPERED_NOTE };
   assert.equal(verifyHistoryChain(probeTampered, DEMO_AUDIT_KEY), false);
   assert.equal(verifyHistoryChain(probe.history, DEMO_AUDIT_KEY), true);
   const probePlain = new Escrow("probe-audit-key-demo");
@@ -9650,7 +9650,7 @@ test("demo shows verifyHistoryChain auditKey keyed chain: the correct key verifi
     actor: "system",
     at: DEMO_AUDIT_KEY_RELEASE_AT,
   });
-  assert.notEqual(probePlain.history[0].hash, probe.history[0].hash);
+  assert.notEqual(probePlain.history[0]!.hash, probe.history[0]!.hash);
   assert.equal(verifyHistoryChain(probePlain.history), true);
   assert.equal(verifyHistoryChain(probePlain.history, DEMO_AUDIT_KEY), false);
 
@@ -10386,11 +10386,11 @@ test("demo shows staged top-up: two FUND instalments settle to a 12630 deposit w
   assert.equal(topupEscrow.history.length, 5);
   const [fundOne, fundTwo] = topupEscrow.history;
   assert.deepEqual(
-    [fundOne.event, fundOne.from, fundOne.to, fundOne.amount],
+    [fundOne!.event, fundOne!.from, fundOne!.to, fundOne!.amount],
     ["FUND", "CREATED", "FUNDED", 10630],
   );
   assert.deepEqual(
-    [fundTwo.event, fundTwo.from, fundTwo.to, fundTwo.amount],
+    [fundTwo!.event, fundTwo!.from, fundTwo!.to, fundTwo!.amount],
     ["FUND", "FUNDED", "FUNDED", 2000],
   );
   assert.equal(topupTracedDeposit, 12630);
@@ -10548,22 +10548,22 @@ test("demo shows fan-out limits: over-cap throws before any request, deadline ke
   assert.equal(fanoutLimitDeadlineResult.failed, 1);
   assert.equal(fanoutLimitDeadlineResult.deadlineExceeded, true);
   assert.ok(
-    fanoutLimitDeadlineResult.results[0].url.endsWith(
+    fanoutLimitDeadlineResult.results[0]!.url.endsWith(
       DEMO_FANOUT_LIMIT_FAST_A_PATH,
     ),
   );
-  assert.equal(fanoutLimitDeadlineResult.results[0].ok, true);
-  assert.equal(fanoutLimitDeadlineResult.results[0].attempts, 1);
-  assert.equal(fanoutLimitDeadlineResult.results[0].status, 200);
+  assert.equal(fanoutLimitDeadlineResult.results[0]!.ok, true);
+  assert.equal(fanoutLimitDeadlineResult.results[0]!.attempts, 1);
+  assert.equal(fanoutLimitDeadlineResult.results[0]!.status, 200);
   assert.ok(
-    fanoutLimitDeadlineResult.results[1].url.endsWith(
+    fanoutLimitDeadlineResult.results[1]!.url.endsWith(
       DEMO_FANOUT_LIMIT_HANG_PATH,
     ),
   );
-  assert.equal(fanoutLimitDeadlineResult.results[1].ok, false);
-  assert.equal(fanoutLimitDeadlineResult.results[1].attempts, 1);
+  assert.equal(fanoutLimitDeadlineResult.results[1]!.ok, false);
+  assert.equal(fanoutLimitDeadlineResult.results[1]!.attempts, 1);
   assert.equal(
-    fanoutLimitDeadlineResult.results[1].error,
+    fanoutLimitDeadlineResult.results[1]!.error,
     DEMO_FANOUT_LIMIT_DEADLINE_ERROR,
   );
 
@@ -10682,11 +10682,11 @@ test("demo shows delivery jitter: jittered waits fall inside the spread windows,
   // and [2 * backoff, 2 * backoff + jitter].
   assert.equal(jitterSleeps.length, 2);
   assert.ok(
-    jitterSleeps[0] >= 10 && jitterSleeps[0] <= 60,
+    jitterSleeps[0]! >= 10 && jitterSleeps[0]! <= 60,
     `first jittered wait ${jitterSleeps[0]} must fall inside [10, 60]`,
   );
   assert.ok(
-    jitterSleeps[1] >= 20 && jitterSleeps[1] <= 70,
+    jitterSleeps[1]! >= 20 && jitterSleeps[1]! <= 70,
     `second jittered wait ${jitterSleeps[1]} must fall inside [20, 70]`,
   );
 
@@ -10764,8 +10764,8 @@ test("demo delivery-jitter segment is deterministic: two runs print byte-identic
   // need not agree on them.
   for (const sleeps of [a.jitterSleeps, b.jitterSleeps]) {
     assert.equal(sleeps.length, 2);
-    assert.ok(sleeps[0] >= 10 && sleeps[0] <= 60);
-    assert.ok(sleeps[1] >= 20 && sleeps[1] <= 70);
+    assert.ok(sleeps[0]! >= 10 && sleeps[0]! <= 60);
+    assert.ok(sleeps[1]! >= 20 && sleeps[1]! <= 70);
   }
 });
 
@@ -12007,25 +12007,25 @@ test("demo shows settlement reconciliation: reconcileSettlements pairs three rep
     reconcileResult.matched.map((r) => r.escrowId),
     [DEMO_RECONCILE_MATCHED_ID],
   );
-  assert.equal(reconcileResult.matched[0].totalOutflow, 10630);
+  assert.equal(reconcileResult.matched[0]!.totalOutflow, 10630);
   assert.deepEqual(
     reconcileResult.reportOnly.map((r) => r.escrowId),
     [DEMO_RECONCILE_REPORT_ONLY_ID],
   );
-  assert.equal(reconcileResult.reportOnly[0].totalOutflow, 1100);
-  assert.equal(reconcileResult.reportOnly[0].outcome, "expired");
+  assert.equal(reconcileResult.reportOnly[0]!.totalOutflow, 1100);
+  assert.equal(reconcileResult.reportOnly[0]!.outcome, "expired");
   assert.deepEqual(
     reconcileResult.ledgerOnly.map((r) => r.escrowId),
     [DEMO_RECONCILE_LEDGER_ONLY_ID],
   );
-  assert.equal(reconcileResult.ledgerOnly[0].amount, 500);
+  assert.equal(reconcileResult.ledgerOnly[0]!.amount, 500);
   assert.equal(reconcileResult.amountMismatch.length, 1);
   assert.equal(
-    reconcileResult.amountMismatch[0].report.escrowId,
+    reconcileResult.amountMismatch[0]!.report.escrowId,
     DEMO_RECONCILE_MISMATCH_ID,
   );
-  assert.equal(reconcileResult.amountMismatch[0].reportAmount, 10630);
-  assert.equal(reconcileResult.amountMismatch[0].ledgerAmount, 10000);
+  assert.equal(reconcileResult.amountMismatch[0]!.reportAmount, 10630);
+  assert.equal(reconcileResult.amountMismatch[0]!.ledgerAmount, 10000);
 
   // The printed section follows the refund-settlement segment and
   // is itself followed by the snapshot-comparison segment.
@@ -12119,7 +12119,7 @@ test("demo shows snapshot comparison: diffEscrowSnapshots reports the state chan
   assert.equal(snapshotDiff.historyAppended?.fromSeq, 2);
   assert.equal(snapshotDiff.historyAppended?.toSeq, 2);
   assert.equal(snapshotDiff.historyAppended?.entries.length, 1);
-  assert.equal(snapshotDiff.historyAppended?.entries[0].event, "SUBMIT_MILESTONE");
+  assert.equal(snapshotDiff.historyAppended?.entries[0]!.event, "SUBMIT_MILESTONE");
   assert.deepEqual(snapshotDiffIdentical, {});
   assert.equal(
     snapshotDiffCrossIdError,

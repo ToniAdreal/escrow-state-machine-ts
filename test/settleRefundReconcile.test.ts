@@ -110,9 +110,9 @@ test("ledger one cent short of the refund lands in amountMismatch, not matched",
   ]);
   assert.deepEqual(result.matched, []);
   assert.equal(result.amountMismatch.length, 1);
-  assert.equal(result.amountMismatch[0].report.escrowId, "esc-refund-short");
-  assert.equal(result.amountMismatch[0].reportAmount, 10630);
-  assert.equal(result.amountMismatch[0].ledgerAmount, 10629.99);
+  assert.equal(result.amountMismatch[0]!.report.escrowId, "esc-refund-short");
+  assert.equal(result.amountMismatch[0]!.reportAmount, 10630);
+  assert.equal(result.amountMismatch[0]!.ledgerAmount, 10629.99);
 });
 
 test("ledger one cent over the refund lands in amountMismatch, not matched", () => {
@@ -122,8 +122,8 @@ test("ledger one cent over the refund lands in amountMismatch, not matched", () 
   ]);
   assert.deepEqual(result.matched, []);
   assert.equal(result.amountMismatch.length, 1);
-  assert.equal(result.amountMismatch[0].reportAmount, 1100);
-  assert.equal(result.amountMismatch[0].ledgerAmount, 1100.01);
+  assert.equal(result.amountMismatch[0]!.reportAmount, 1100);
+  assert.equal(result.amountMismatch[0]!.ledgerAmount, 1100.01);
 });
 
 test("zero-deposit refund closes the loop: refund, report, and ledger all zero", () => {

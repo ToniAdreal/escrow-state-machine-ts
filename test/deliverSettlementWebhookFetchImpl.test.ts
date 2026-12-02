@@ -73,7 +73,7 @@ function scriptedFetch(
   let index = 0;
   return async (url, init) => {
     calls.push({ url, init });
-    const next = script[Math.min(index, script.length - 1)];
+    const next = script[Math.min(index, script.length - 1)]!;
     index += 1;
     if (next instanceof Error) throw next;
     return next;
@@ -94,23 +94,23 @@ test("injected fetch receives the signed POST and succeeds", async () => {
   assert.deepEqual(result, { status: 200, attempts: 1 });
   assert.equal(calls.length, 1);
   const [call] = calls;
-  assert.equal(typeof call.url, "string");
-  assert.equal(call.url, URL_A);
-  assert.equal(call.init.method, "POST");
-  assert.equal(call.init.redirect, "manual");
-  const headers = call.init.headers as Record<string, string>;
+  assert.equal(typeof call!.url, "string");
+  assert.equal(call!.url, URL_A);
+  assert.equal(call!.init.method, "POST");
+  assert.equal(call!.init.redirect, "manual");
+  const headers = call!.init.headers as Record<string, string>;
   assert.equal(headers["X-Signature"], webhook.signature);
   assert.equal(headers["X-Event-Id"], webhook.payload.eventId);
   assert.equal(headers["Idempotency-Key"], webhook.payload.eventId);
-  assert.equal(typeof call.init.body, "string");
+  assert.equal(typeof call!.init.body, "string");
   // The posted body is byte-identical to what was signed: the receiver
   // can verify it over the raw bytes.
   assert.equal(
-    verifySettlementWebhook(call.init.body as string, webhook.signature, SECRET),
+    verifySettlementWebhook(call!.init.body as string, webhook.signature, SECRET),
     true,
   );
   assert.equal(
-    JSON.parse(call.init.body as string).eventId,
+    JSON.parse(call!.init.body as string).eventId,
     webhook.payload.eventId,
   );
 });
@@ -132,7 +132,7 @@ test("injected fetch drives the retry loop (500 then 200)", async () => {
   assert.deepEqual(result, { status: 200, attempts: 2 });
   assert.equal(calls.length, 2);
   // Retries re-send the identical webhook: same body, same signature.
-  assert.equal(calls[0].init.body, calls[1].init.body);
+  assert.equal(calls[0]!.init.body, calls[1]!.init.body);
 });
 
 test("injected fetch honors a 429 Retry-After hint", async () => {
@@ -217,7 +217,7 @@ test("injected fetch that ignores its signal still times out per attempt", async
     /webhook delivery timed out after 50ms/,
   );
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].init.signal instanceof AbortSignal);
+  assert.ok(calls[0]!.init.signal instanceof AbortSignal);
 });
 
 test("no fetchImpl keeps the loopback global-fetch behavior", async () => {
@@ -244,7 +244,7 @@ test("no fetchImpl keeps the loopback global-fetch behavior", async () => {
     );
     assert.deepEqual(result, { status: 200, attempts: 1 });
     assert.equal(received.length, 1);
-    assert.equal(verifySettlementWebhook(received[0], webhook.signature, SECRET), true);
+    assert.equal(verifySettlementWebhook(received[0]!, webhook.signature, SECRET), true);
   } finally {
     server.close();
   }
@@ -267,32 +267,32 @@ test("fan-out shares the call-level fetchImpl across endpoints", async () => {
   assert.equal(out.delivered, 2);
   assert.equal(out.failed, 0);
   assert.equal(calls.length, 2);
-  assert.equal(calls[0].url, URL_A);
-  assert.equal(calls[1].url, URL_B);
+  assert.equal(calls[0]!.url, URL_A);
+  assert.equal(calls[1]!.url, URL_B);
   // Each endpoint's copy is signed under its own secret.
-  const headersA = calls[0].init.headers as Record<string, string>;
-  const headersB = calls[1].init.headers as Record<string, string>;
+  const headersA = calls[0]!.init.headers as Record<string, string>;
+  const headersB = calls[1]!.init.headers as Record<string, string>;
   assert.notEqual(headersA["X-Signature"], headersB["X-Signature"]);
   assert.equal(
     verifySettlementWebhook(
-      calls[0].init.body as string,
-      headersA["X-Signature"],
+      calls[0]!.init.body as string,
+      headersA["X-Signature"]!,
       SECRET,
     ),
     true,
   );
   assert.equal(
     verifySettlementWebhook(
-      calls[1].init.body as string,
-      headersB["X-Signature"],
+      calls[1]!.init.body as string,
+      headersB["X-Signature"]!,
       OTHER_SECRET,
     ),
     true,
   );
   assert.equal(
     verifySettlementWebhook(
-      calls[0].init.body as string,
-      headersA["X-Signature"],
+      calls[0]!.init.body as string,
+      headersA["X-Signature"]!,
       OTHER_SECRET,
     ),
     false,
@@ -321,9 +321,9 @@ test("fan-out per-endpoint fetchImpl overrides the call-level one", async () => 
   assert.equal(out.delivered, 2);
   assert.equal(out.failed, 0);
   assert.equal(overrideCalls.length, 1);
-  assert.equal(overrideCalls[0].url, URL_A);
+  assert.equal(overrideCalls[0]!.url, URL_A);
   assert.equal(sharedCalls.length, 1);
-  assert.equal(sharedCalls[0].url, URL_B);
+  assert.equal(sharedCalls[0]!.url, URL_B);
 });
 
 test("fan-out call-level non-function fetchImpl throws before any request", async () => {
@@ -361,13 +361,13 @@ test("fan-out per-endpoint non-function fetchImpl fails only that endpoint", asy
   );
   assert.equal(out.delivered, 1);
   assert.equal(out.failed, 1);
-  assert.equal(out.results[0].ok, false);
-  assert.equal(out.results[0].attempts, 0);
+  assert.equal(out.results[0]!.ok, false);
+  assert.equal(out.results[0]!.attempts, 0);
   assert.match(
-    out.results[0].error ?? "",
+    out.results[0]!.error ?? "",
     /cannot deliver settlement webhook: fetchImpl must be a function/,
   );
-  assert.equal(out.results[1].ok, true);
+  assert.equal(out.results[1]!.ok, true);
   assert.equal(sharedCalls.length, 1);
-  assert.equal(sharedCalls[0].url, URL_B);
+  assert.equal(sharedCalls[0]!.url, URL_B);
 });

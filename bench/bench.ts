@@ -2245,7 +2245,7 @@ function runQuorumToThreshold(): Quorum {
     now: () => BASE_MS,
   });
   for (let i = 0; i < QUORUM_THRESHOLD; i++) {
-    quorum.approve(QUORUM_SIGNERS[i]);
+    quorum.approve(QUORUM_SIGNERS[i]!);
     quorum.hasQuorum();
   }
   return quorum;
@@ -2332,7 +2332,7 @@ if (verifyHistoryChain(keyedHistoryFixture)) {
   throw new Error("benchmark fixture failed: keyed chain verified without a key");
 }
 for (let i = 0; i < keyedHistoryFixture.length; i++) {
-  if (keyedHistoryFixture[i].hash === historyFixture[i].hash) {
+  if (keyedHistoryFixture[i]!.hash === historyFixture[i]!.hash) {
     throw new Error("benchmark fixture failed: keyed hash matches unkeyed hash");
   }
 }
@@ -2358,10 +2358,10 @@ const batchEscrows = [
   runReleasedLifecycle("BENCH-BATCH-004"),
 ];
 const batchInputs: SettlementReportInputs[] = [
-  settlementInputsFor(batchEscrows[0]),
-  settlementInputsFor(batchEscrows[1]),
-  settlementInputsFor(batchEscrows[2]),
-  { ...settlementInputsFor(batchEscrows[3]), finalState: "REFUNDED" },
+  settlementInputsFor(batchEscrows[0]!),
+  settlementInputsFor(batchEscrows[1]!),
+  settlementInputsFor(batchEscrows[2]!),
+  { ...settlementInputsFor(batchEscrows[3]!), finalState: "REFUNDED" },
 ];
 const BATCH_EXPECTED_OUTCOMES: Array<string | undefined> = [
   "released",
@@ -2376,14 +2376,14 @@ function checkBatchResults(
     throw new Error("benchmark batch check failed: result count mismatch");
   }
   for (let i = 0; i < results.length; i++) {
-    if (results[i].escrowId !== batchInputs[i].escrowId) {
+    if (results[i]!.escrowId !== batchInputs[i]!.escrowId) {
       throw new Error("benchmark batch check failed: order not preserved");
     }
     const expected = BATCH_EXPECTED_OUTCOMES[i];
     if (expected === undefined) {
-      const err = results[i].error;
+      const err = results[i]!.error;
       if (
-        results[i].report !== undefined ||
+        results[i]!.report !== undefined ||
         typeof err !== "string" ||
         !err.includes(
           "state is REFUNDED but the last audit event is RELEASE",
@@ -2392,9 +2392,9 @@ function checkBatchResults(
         throw new Error("benchmark batch check failed: bad item shape");
       }
     } else if (
-      results[i].error !== undefined ||
-      results[i].report?.outcome !== expected ||
-      !results[i].report?.balanced
+      results[i]!.error !== undefined ||
+      results[i]!.report?.outcome !== expected ||
+      !results[i]!.report?.balanced
     ) {
       throw new Error("benchmark batch check failed: outcome mismatch");
     }
@@ -2445,10 +2445,10 @@ function checkBatchSummary(
     summary.parties.length !== parties.length ||
     summary.parties.some(
       (p, i) =>
-        p.party !== parties[i][0] ||
-        p.inflow !== parties[i][1] ||
-        p.outflow !== parties[i][2] ||
-        p.net !== parties[i][3],
+        p.party !== parties[i]![0] ||
+        p.inflow !== parties[i]![1] ||
+        p.outflow !== parties[i]![2] ||
+        p.net !== parties[i]![3],
     )
   ) {
     throw new Error("benchmark summary check failed: summarize mismatch");
@@ -2523,10 +2523,11 @@ function checkTopupBatchResults(
   if (results.length !== topupBatchInputs.length) {
     throw new Error("benchmark top-up batch check failed: result count mismatch");
   }
-  const [topup, control] = results;
+  const topup = results[0]!;
+  const control = results[1]!;
   if (
-    topup.escrowId !== topupBatchInputs[0].escrowId ||
-    control.escrowId !== topupBatchInputs[1].escrowId ||
+    topup.escrowId !== topupBatchInputs[0]!.escrowId ||
+    control.escrowId !== topupBatchInputs[1]!.escrowId ||
     topup.error !== undefined ||
     topup.report?.outcome !== "released" ||
     topup.report?.deposit.deposit !== 10630 ||
@@ -2584,26 +2585,26 @@ function checkBatchWebhooks(
   }
   const seenEventIds = new Set<string>();
   for (let i = 0; i < built.length; i++) {
-    if (built[i].escrowId !== batchResults[i].escrowId) {
+    if (built[i]!.escrowId !== batchResults[i]!.escrowId) {
       throw new Error("benchmark batch webhook check failed: order not preserved");
     }
     const expectedOutcome = BATCH_EXPECTED_OUTCOMES[i];
     if (expectedOutcome === undefined) {
-      const entryError = built[i].error;
+      const entryError = built[i]!.error;
       if (
-        built[i].webhook !== undefined ||
-        entryError !== batchResults[i].error ||
+        built[i]!.webhook !== undefined ||
+        entryError !== batchResults[i]!.error ||
         typeof entryError !== "string" ||
         entryError.length === 0
       ) {
         throw new Error("benchmark batch webhook check failed: error not forwarded");
       }
     } else {
-      const webhook = built[i].webhook;
+      const webhook = built[i]!.webhook;
       if (
-        built[i].error !== undefined ||
+        built[i]!.error !== undefined ||
         webhook === undefined ||
-        webhook.payload.escrowId !== batchResults[i].escrowId ||
+        webhook.payload.escrowId !== batchResults[i]!.escrowId ||
         webhook.payload.outcome !== expectedOutcome ||
         webhook.payload.eventId !==
           BATCH_WEBHOOK_EVENT_IDS[seenEventIds.size] ||
@@ -2955,16 +2956,16 @@ if (!verifyHistoryChain(ndjsonHistoryFixture)) {
     now: () => BASE_MS,
   });
   for (let i = 0; i < QUORUM_THRESHOLD - 1; i++) {
-    quorum.approve(QUORUM_SIGNERS[i]);
+    quorum.approve(QUORUM_SIGNERS[i]!);
   }
   if (quorum.hasQuorum() || quorum.approvalCount() !== QUORUM_THRESHOLD - 1) {
     throw new Error("benchmark fixture failed: quorum below threshold");
   }
-  quorum.approve(QUORUM_SIGNERS[QUORUM_THRESHOLD - 1]);
+  quorum.approve(QUORUM_SIGNERS[QUORUM_THRESHOLD - 1]!);
   if (!quorum.hasQuorum() || quorum.approvalCount() !== QUORUM_THRESHOLD) {
     throw new Error("benchmark fixture failed: quorum at threshold");
   }
-  quorum.approve(QUORUM_SIGNERS[0]);
+  quorum.approve(QUORUM_SIGNERS[0]!);
   if (
     quorum.approvalCount() !== QUORUM_THRESHOLD ||
     quorum.approvals().length !== QUORUM_THRESHOLD
@@ -3041,7 +3042,7 @@ function runQuorumRevokeCycle(): Quorum {
     now: () => BASE_MS,
   });
   for (let i = 0; i < QUORUM_THRESHOLD; i++) {
-    quorum.approve(QUORUM_SIGNERS[i]);
+    quorum.approve(QUORUM_SIGNERS[i]!);
   }
   checkQuorumRevokeState(
     quorum,
@@ -3083,7 +3084,7 @@ runQuorumRevokeCycle();
     signers: QUORUM_SIGNERS,
     now: () => BASE_MS,
   });
-  probe.approve(QUORUM_SIGNERS[0]);
+  probe.approve(QUORUM_SIGNERS[0]!);
   let unknownError: unknown;
   try {
     probe.revoke("mallory");
@@ -3209,13 +3210,13 @@ function runQuorumApprovalExpiry(): Quorum {
     now: () => clockMs,
     maxApprovalAgeMs: EXPIRY_WINDOW_MS,
   });
-  quorum.approve(QUORUM_SIGNERS[0]); // dao-1 at BASE
+  quorum.approve(QUORUM_SIGNERS[0]!); // dao-1 at BASE
   clockMs = BASE_MS + 30_000;
-  quorum.approve(QUORUM_SIGNERS[1]); // dao-2 at BASE + 30s
+  quorum.approve(QUORUM_SIGNERS[1]!); // dao-2 at BASE + 30s
   clockMs = BASE_MS + EXPIRY_WINDOW_MS;
-  quorum.approve(QUORUM_SIGNERS[2]); // dao-3..dao-5 at BASE + 60s
-  quorum.approve(QUORUM_SIGNERS[3]);
-  quorum.approve(QUORUM_SIGNERS[4]);
+  quorum.approve(QUORUM_SIGNERS[2]!); // dao-3..dao-5 at BASE + 60s
+  quorum.approve(QUORUM_SIGNERS[3]!);
+  quorum.approve(QUORUM_SIGNERS[4]!);
   checkQuorumExpiryState(
     quorum,
     QUORUM_THRESHOLD,
@@ -3251,7 +3252,7 @@ function runQuorumApprovalExpiry(): Quorum {
     5,
     "dao-2 expired",
   );
-  quorum.approve(QUORUM_SIGNERS[0]); // dao-1 re-approves at BASE + 90s + 1
+  quorum.approve(QUORUM_SIGNERS[0]!); // dao-1 re-approves at BASE + 90s + 1
   checkQuorumExpiryState(
     quorum,
     QUORUM_THRESHOLD - 1,
@@ -3260,7 +3261,7 @@ function runQuorumApprovalExpiry(): Quorum {
     6,
     "dao-1 re-approved",
   );
-  quorum.approve(QUORUM_SIGNERS[1]); // dao-2 re-approves at BASE + 90s + 1
+  quorum.approve(QUORUM_SIGNERS[1]!); // dao-2 re-approves at BASE + 90s + 1
   checkQuorumExpiryState(
     quorum,
     QUORUM_THRESHOLD,
@@ -3290,7 +3291,7 @@ runQuorumApprovalExpiry();
     maxApprovalAgeMs: EXPIRY_WINDOW_MS,
   });
   for (let i = 0; i < QUORUM_THRESHOLD; i++) {
-    probe.approve(QUORUM_SIGNERS[i]);
+    probe.approve(QUORUM_SIGNERS[i]!);
   }
   probeClockMs = BASE_MS + EXPIRY_WINDOW_MS + 1;
   const logAfterExpiry = probe.approvalLog();
@@ -3309,15 +3310,15 @@ runQuorumApprovalExpiry();
       "benchmark fixture failed: quorum expiry probe (log retention)",
     );
   }
-  probe.approve(QUORUM_SIGNERS[0]);
+  probe.approve(QUORUM_SIGNERS[0]!);
   const logAfterReapprove = probe.approvalLog();
   if (
     probe.approvalCount() !== 1 ||
     probe.approvals().length !== 1 ||
     probe.approvals()[0] !== QUORUM_SIGNERS[0] ||
     logAfterReapprove.length !== QUORUM_THRESHOLD + 1 ||
-    logAfterReapprove[QUORUM_THRESHOLD].signerId !== QUORUM_SIGNERS[0] ||
-    logAfterReapprove[QUORUM_THRESHOLD].at !== "2026-01-01T00:01:00.001Z"
+    logAfterReapprove[QUORUM_THRESHOLD]!.signerId !== QUORUM_SIGNERS[0] ||
+    logAfterReapprove[QUORUM_THRESHOLD]!.at !== "2026-01-01T00:01:00.001Z"
   ) {
     throw new Error(
       "benchmark fixture failed: quorum expiry probe (re-approval)",
@@ -3347,7 +3348,7 @@ const remainingApprovalsQuorum = createQuorum({
   signers: REMAINING_APPROVALS_SIGNERS,
   now: () => BASE_MS,
 });
-remainingApprovalsQuorum.approve(REMAINING_APPROVALS_SIGNERS[0]);
+remainingApprovalsQuorum.approve(REMAINING_APPROVALS_SIGNERS[0]!);
 function checkRemainingApprovals(where: string): void {
   // One measured op is exactly one `remainingApprovals()` call; the
   // count / quorum cross-checks live in the fixture validation below,
@@ -3369,9 +3370,9 @@ if (
   remainingApprovalsQuorum.approvals()[0] !==
     REMAINING_APPROVALS_SIGNERS[0] ||
   remainingApprovalsQuorum.approvalLog().length !== 1 ||
-  remainingApprovalsQuorum.approvalLog()[0].signerId !==
+  remainingApprovalsQuorum.approvalLog()[0]!.signerId !==
     REMAINING_APPROVALS_SIGNERS[0] ||
-  remainingApprovalsQuorum.approvalLog()[0].at !==
+  remainingApprovalsQuorum.approvalLog()[0]!.at !==
     "2026-01-01T00:00:00.000Z"
 ) {
   throw new Error(
@@ -3414,7 +3415,7 @@ checkRemainingApprovals("fixture");
     );
   }
   probe.approve(REMAINING_APPROVALS_SIGNERS[0]);
-  probe.approve(REMAINING_APPROVALS_SIGNERS[1]);
+  probe.approve(REMAINING_APPROVALS_SIGNERS[1]!);
   if (
     probe.remainingApprovals() !== 0 ||
     probe.hasQuorum() !== true
@@ -3427,19 +3428,19 @@ checkRemainingApprovals("fixture");
   // so the remaining rises to 1 and the quorum drops below threshold.
   // (A third approval would still count, so the past-threshold pin
   // below runs after the re-approval, not before the revoke.)
-  probe.revoke(REMAINING_APPROVALS_SIGNERS[1]);
+  probe.revoke(REMAINING_APPROVALS_SIGNERS[1]!);
   if (probe.remainingApprovals() !== 1 || probe.hasQuorum() !== false) {
     throw new Error(
       "benchmark fixture failed: quorum remainingApprovals after revoke",
     );
   }
-  probe.approve(REMAINING_APPROVALS_SIGNERS[1]);
+  probe.approve(REMAINING_APPROVALS_SIGNERS[1]!);
   if (probe.remainingApprovals() !== 0) {
     throw new Error(
       "benchmark fixture failed: quorum remainingApprovals after re-approve",
     );
   }
-  probe.approve(REMAINING_APPROVALS_SIGNERS[2]);
+  probe.approve(REMAINING_APPROVALS_SIGNERS[2]!);
   if (probe.remainingApprovals() !== 0) {
     throw new Error(
       "benchmark fixture failed: quorum remainingApprovals past threshold",
@@ -3477,7 +3478,7 @@ const restoreSnapshot: QuorumSnapshot = ((): QuorumSnapshot => {
   });
   for (let i = 0; i < RESTORE_APPROVAL_COUNT; i++) {
     clockMs = BASE_MS + i * 1000;
-    source.approve(QUORUM_SIGNERS[i]);
+    source.approve(QUORUM_SIGNERS[i]!);
   }
   return source.snapshot();
 })();
@@ -3546,7 +3547,7 @@ const quorumExportSource: Quorum = ((): Quorum => {
   });
   for (let i = 0; i < QUORUM_EXPORT_APPROVAL_COUNT; i++) {
     clockMs = BASE_MS + i * 1000;
-    source.approve(QUORUM_SIGNERS[i]);
+    source.approve(QUORUM_SIGNERS[i]!);
   }
   return source;
 })();
@@ -3564,8 +3565,8 @@ function checkQuorumSnapshotExport(
     snapshot.approvals.length !== QUORUM_EXPORT_APPROVAL_COUNT ||
     snapshot.approvals.some(
       (entry, i) =>
-        entry.signerId !== QUORUM_EXPORT_EXPECTED_APPROVALS[i].signerId ||
-        entry.at !== QUORUM_EXPORT_EXPECTED_APPROVALS[i].at,
+        entry.signerId !== QUORUM_EXPORT_EXPECTED_APPROVALS[i]!.signerId ||
+        entry.at !== QUORUM_EXPORT_EXPECTED_APPROVALS[i]!.at,
     )
   ) {
     throw new Error(`benchmark ${where} failed: quorum snapshot export shape`);
@@ -3639,10 +3640,10 @@ async function runFanout() {
     out.results.length !== FANOUT_ENDPOINTS.length ||
     out.delivered !== FANOUT_ENDPOINTS.length ||
     out.failed !== 0 ||
-    out.results.some((r, i) => !r.ok || r.attempts !== 1 || r.status !== 200 || r.url !== FANOUT_ENDPOINTS[i].url) ||
+    out.results.some((r, i) => !r.ok || r.attempts !== 1 || r.status !== 200 || r.url !== FANOUT_ENDPOINTS[i]!.url) ||
     fanoutCalls.length !== FANOUT_ENDPOINTS.length ||
-    fanoutCalls.some((c) => c.body !== fanoutCalls[0].body) ||
-    JSON.parse(fanoutCalls[0].body).eventId !== WEBHOOK_EVENT_ID
+    fanoutCalls.some((c) => c.body !== fanoutCalls[0]!.body) ||
+    JSON.parse(fanoutCalls[0]!.body).eventId !== WEBHOOK_EVENT_ID
   ) {
     throw new Error("benchmark self-check failed: deliverSettlementWebhookToMany");
   }
@@ -3718,12 +3719,12 @@ async function runBatchPipelineDelivery(): Promise<void> {
   checkBatchWebhooks(built);
   const successful = built.filter((entry) => entry.webhook !== undefined);
   for (let i = 0; i < built.length; i++) {
-    const entry = built[i];
-    if (entry.webhook === undefined || results[i].report === undefined) {
+    const entry = built[i]!;
+    if (entry.webhook === undefined || results[i]!.report === undefined) {
       continue;
     }
     const out = await deliverSettlementWebhookToMany(
-      results[i].report!,
+      results[i]!.report!,
       FANOUT_ENDPOINTS,
       {
         now: WEBHOOK_NOW,
@@ -3738,7 +3739,7 @@ async function runBatchPipelineDelivery(): Promise<void> {
           !r.ok ||
           r.attempts !== 1 ||
           r.status !== 200 ||
-          r.url !== FANOUT_ENDPOINTS[j].url,
+          r.url !== FANOUT_ENDPOINTS[j]!.url,
       )
     ) {
       throw new Error(
@@ -3764,7 +3765,7 @@ async function runBatchPipelineDelivery(): Promise<void> {
       );
     }
     for (let i = 0; i < successful.length; i++) {
-      if (mine[i].body !== JSON.stringify(successful[i].webhook!.payload)) {
+      if (mine[i]!.body !== JSON.stringify(successful[i]!.webhook!.payload)) {
         throw new Error(
           "benchmark self-check failed: batch pipeline delivery body mismatch",
         );
@@ -3888,12 +3889,14 @@ function checkFanoutTimeoutResult(
   out: Awaited<ReturnType<typeof deliverSettlementWebhookToMany>>,
   why: string,
 ): void {
-  const [slow, fastA, fastB] = out.results;
+  const slow = out.results[0]!;
+  const fastA = out.results[1]!;
+  const fastB = out.results[2]!;
   if (
     out.results.length !== FANOUT_TIMEOUT_ENDPOINTS.length ||
     slow.url !== FANOUT_TIMEOUT_ENDPOINT_URL ||
-    fastA.url !== FANOUT_TIMEOUT_ENDPOINTS[1].url ||
-    fastB.url !== FANOUT_TIMEOUT_ENDPOINTS[2].url ||
+    fastA.url !== FANOUT_TIMEOUT_ENDPOINTS[1]!.url ||
+    fastB.url !== FANOUT_TIMEOUT_ENDPOINTS[2]!.url ||
     slow.ok !== false ||
     slow.attempts !== 1 ||
     slow.error !== FANOUT_TIMEOUT_ERROR ||
@@ -3908,10 +3911,10 @@ function checkFanoutTimeoutResult(
     fanoutTimeoutCalls.filter((c) => c.url === FANOUT_TIMEOUT_ENDPOINT_URL)
       .length !== 1 ||
     fanoutTimeoutCalls.filter(
-      (c) => c.url === FANOUT_TIMEOUT_ENDPOINTS[1].url,
+      (c) => c.url === FANOUT_TIMEOUT_ENDPOINTS[1]!.url,
     ).length !== 1 ||
     fanoutTimeoutCalls.filter(
-      (c) => c.url === FANOUT_TIMEOUT_ENDPOINTS[2].url,
+      (c) => c.url === FANOUT_TIMEOUT_ENDPOINTS[2]!.url,
     ).length !== 1
   ) {
     throw new Error(`benchmark self-check failed: ${why}`);
@@ -3973,7 +3976,9 @@ await runFanoutTimeoutDelivery();
     illegalEndpoints,
     FANOUT_TIMEOUT_CALL_OPTS,
   );
-  const [slow, fastA, fastB] = out.results;
+  const slow = out.results[0]!;
+  const fastA = out.results[1]!;
+  const fastB = out.results[2]!;
   if (
     out.results.length !== 3 ||
     slow.ok !== false ||
@@ -4033,7 +4038,7 @@ await runFanoutTimeoutDelivery();
         !r.ok ||
         r.attempts !== 1 ||
         r.status !== 200 ||
-        r.url !== noOverrideEndpoints[i].url,
+        r.url !== noOverrideEndpoints[i]!.url,
     ) ||
     noOverrideCalls !== 3
   ) {
@@ -4145,7 +4150,8 @@ function checkFanoutLimitResult(
   out: Awaited<ReturnType<typeof deliverSettlementWebhookToMany>>,
   why: string,
 ): void {
-  const [fast, hang] = out.results;
+  const fast = out.results[0]!;
+  const hang = out.results[1]!;
   if (
     out.results.length !== FANOUT_LIMIT_ENDPOINTS.length ||
     fast.url !== FANOUT_LIMIT_FAST_URL ||
@@ -4278,7 +4284,7 @@ await runFanoutLimits();
         !r.ok ||
         r.attempts !== 1 ||
         r.status !== 200 ||
-        r.url !== capEqualEndpoints[i].url,
+        r.url !== capEqualEndpoints[i]!.url,
     ) ||
     fanoutLimitCalls.length !== 2
   ) {
@@ -4353,8 +4359,8 @@ function checkHeaderDeliveryCalls(calls: HeaderDeliveryCall[]): void {
     }
   }
   if (
-    calls[0].eventId !== calls[1].eventId ||
-    calls[0].idempotencyKey !== calls[1].idempotencyKey
+    calls[0]!.eventId !== calls[1]!.eventId ||
+    calls[0]!.idempotencyKey !== calls[1]!.idempotencyKey
   ) {
     throw new Error(
       "benchmark self-check failed: deliverSettlementWebhook delivery headers changed across retry",
@@ -4407,11 +4413,11 @@ await runHeaderDelivery();
   });
   if (
     headerCalls.length !== 1 ||
-    headerCalls[0].eventId !== "forged-event-id" ||
-    headerCalls[0].idempotencyKey !== "forged-event-id" ||
+    headerCalls[0]!.eventId !== "forged-event-id" ||
+    headerCalls[0]!.idempotencyKey !== "forged-event-id" ||
     !verifySettlementWebhook(
-      headerCalls[0].body,
-      headerCalls[0].signature ?? "",
+      headerCalls[0]!.body,
+      headerCalls[0]!.signature ?? "",
       WEBHOOK_SECRET,
     )
   ) {
@@ -4531,7 +4537,7 @@ async function runJitterDelivery(jitterMs: number): Promise<number[]> {
   if (jitterMs > 0) {
     const bases = [JITTER_BACKOFF_MS, JITTER_BACKOFF_MS * 2];
     const inWindow = sleeps.every(
-      (sleep, i) => sleep >= bases[i] && sleep <= bases[i] + jitterMs,
+      (sleep, i) => sleep >= bases[i]! && sleep <= bases[i]! + jitterMs,
     );
     if (!inWindow) {
       throw new Error(
@@ -4565,7 +4571,7 @@ await runJitterDelivery(0);
   const originalRandom = Math.random;
   const stubSequence = [0, 0.5];
   let stubIndex = 0;
-  Math.random = () => stubSequence[stubIndex++ % stubSequence.length];
+  Math.random = () => stubSequence[stubIndex++ % stubSequence.length]!;
   try {
     const stubbed = await runJitterDelivery(JITTER_JITTER_MS);
     if (stubbed[0] !== 100 || stubbed[1] !== 700) {
@@ -4657,10 +4663,10 @@ async function runFanoutJitterDelivery(jitterMs: number): Promise<number[]> {
       out.delivered !== FANOUT_JITTER_ENDPOINTS.length ||
       out.failed !== 0 ||
       out.results.some(
-        (r, i) => !r.ok || r.url !== FANOUT_JITTER_ENDPOINTS[i].url,
+        (r, i) => !r.ok || r.url !== FANOUT_JITTER_ENDPOINTS[i]!.url,
       ) ||
-      out.results[0].attempts !== JITTER_RETRIES + 1 ||
-      out.results[0].status !== 200 ||
+      out.results[0]!.attempts !== JITTER_RETRIES + 1 ||
+      out.results[0]!.status !== 200 ||
       out.results.slice(1).some((r) => r.attempts !== 1 || r.status !== 200) ||
       (callsByUrl.get(FANOUT_JITTER_FLAKY_URL) ?? 0) !== JITTER_RETRIES + 1 ||
       FANOUT_JITTER_ENDPOINTS.slice(1).some(
@@ -4680,7 +4686,7 @@ async function runFanoutJitterDelivery(jitterMs: number): Promise<number[]> {
   if (jitterMs > 0) {
     const bases = [JITTER_BACKOFF_MS, JITTER_BACKOFF_MS * 2];
     const inWindow = sleeps.every(
-      (sleep, i) => sleep >= bases[i] && sleep <= bases[i] + jitterMs,
+      (sleep, i) => sleep >= bases[i]! && sleep <= bases[i]! + jitterMs,
     );
     if (!inWindow) {
       throw new Error(
@@ -4723,7 +4729,7 @@ for (const endpoint of FANOUT_JITTER_ENDPOINTS) {
   const originalRandom = Math.random;
   const stubSequence = [0, 0.5];
   let stubIndex = 0;
-  Math.random = () => stubSequence[stubIndex++ % stubSequence.length];
+  Math.random = () => stubSequence[stubIndex++ % stubSequence.length]!;
   try {
     const stubbed = await runFanoutJitterDelivery(JITTER_JITTER_MS);
     if (stubbed[0] !== 100 || stubbed[1] !== 700) {
@@ -4815,10 +4821,10 @@ async function runFanoutMaxRetryDelivery(): Promise<number[]> {
       out.delivered !== FANOUT_MAXRETRY_ENDPOINTS.length ||
       out.failed !== 0 ||
       out.results.some(
-        (r, i) => !r.ok || r.url !== FANOUT_MAXRETRY_ENDPOINTS[i].url,
+        (r, i) => !r.ok || r.url !== FANOUT_MAXRETRY_ENDPOINTS[i]!.url,
       ) ||
-      out.results[0].attempts !== 2 ||
-      out.results[0].status !== 200 ||
+      out.results[0]!.attempts !== 2 ||
+      out.results[0]!.status !== 200 ||
       out.results.slice(1).some((r) => r.attempts !== 1 || r.status !== 200) ||
       (callsByUrl.get(FANOUT_MAXRETRY_HINTED_URL) ?? 0) !== 2 ||
       FANOUT_MAXRETRY_ENDPOINTS.slice(1).some(
@@ -4918,9 +4924,9 @@ async function runSingleDelivery() {
     result.attempts !== 1 ||
     result.status !== 200 ||
     singleCalls.length !== 1 ||
-    singleCalls[0].url !== SINGLE_DELIVERY_URL ||
-    singleCalls[0].body !== webhookBody ||
-    singleCalls[0].signature !== webhook.signature
+    singleCalls[0]!.url !== SINGLE_DELIVERY_URL ||
+    singleCalls[0]!.body !== webhookBody ||
+    singleCalls[0]!.signature !== webhook.signature
   ) {
     throw new Error("benchmark self-check failed: deliverSettlementWebhook");
   }
@@ -4931,7 +4937,7 @@ async function runSingleDelivery() {
 // signature verifies over the captured body under the bench secret.
 await runSingleDelivery();
 if (
-  !verifySettlementWebhook(singleCalls[0].body, singleCalls[0].signature, WEBHOOK_SECRET)
+  !verifySettlementWebhook(singleCalls[0]!.body, singleCalls[0]!.signature, WEBHOOK_SECRET)
 ) {
   throw new Error(
     "benchmark fixture failed: single-target signature does not verify",
@@ -5357,7 +5363,7 @@ for (const id of dedupeIds) {
 // judged a duplicate on the second; and the stats counters agree
 // exactly with the calls made so far (1,000 prefill misses, then
 // hit + miss + hit, no evictions).
-if (!dedupe.checkAndRecord(dedupeIds[0])) {
+if (!dedupe.checkAndRecord(dedupeIds[0]!)) {
   throw new Error("benchmark fixture failed: dedupe missed a recorded id");
 }
 if (dedupe.checkAndRecord("bench-dedupe-unseen")) {
@@ -5550,7 +5556,7 @@ async function runFanoutReceiverFlow(): Promise<void> {
           !r.ok ||
           r.attempts !== 1 ||
           r.status !== 200 ||
-          r.url !== FANOUT_ENDPOINTS[i].url,
+          r.url !== FANOUT_ENDPOINTS[i]!.url,
       ) ||
       fanoutCalls.length !== FANOUT_ENDPOINTS.length
     ) {
@@ -5570,16 +5576,16 @@ async function runFanoutReceiverFlow(): Promise<void> {
   });
   const firstCalls = checkFanout(first, "first");
   for (let i = 0; i < FANOUT_ENDPOINTS.length; i++) {
-    const call = firstCalls.find((c) => c.url === FANOUT_ENDPOINTS[i].url);
+    const call = firstCalls.find((c) => c.url === FANOUT_ENDPOINTS[i]!.url);
     if (
       !call ||
       !verifySettlementWebhook(
         call.body,
         call.signature,
-        FANOUT_ENDPOINTS[i].secret,
+        FANOUT_ENDPOINTS[i]!.secret,
       ) ||
       JSON.parse(call.body).eventId !== eventId ||
-      fanoutReceiverDedupes[i].checkAndRecord(eventId)
+      fanoutReceiverDedupes[i]!.checkAndRecord(eventId)
     ) {
       throw new Error(
         "benchmark self-check failed: deliverSettlementWebhookToMany x dedupe first sighting",
@@ -5596,16 +5602,16 @@ async function runFanoutReceiverFlow(): Promise<void> {
   });
   const secondCalls = checkFanout(second, "redelivery");
   for (let i = 0; i < FANOUT_ENDPOINTS.length; i++) {
-    const call = secondCalls.find((c) => c.url === FANOUT_ENDPOINTS[i].url);
+    const call = secondCalls.find((c) => c.url === FANOUT_ENDPOINTS[i]!.url);
     if (
       !call ||
       !verifySettlementWebhook(
         call.body,
         call.signature,
-        FANOUT_ENDPOINTS[i].secret,
+        FANOUT_ENDPOINTS[i]!.secret,
       ) ||
       JSON.parse(call.body).eventId !== eventId ||
-      !fanoutReceiverDedupes[i].checkAndRecord(eventId)
+      !fanoutReceiverDedupes[i]!.checkAndRecord(eventId)
     ) {
       throw new Error(
         "benchmark self-check failed: deliverSettlementWebhookToMany x dedupe redelivery must be duplicate",
@@ -5699,7 +5705,7 @@ async function runFanoutRotationDedupeFlow(): Promise<void> {
           !r.ok ||
           r.attempts !== 1 ||
           r.status !== 200 ||
-          r.url !== FANOUT_ROTATION_ENDPOINTS[i].url,
+          r.url !== FANOUT_ROTATION_ENDPOINTS[i]!.url,
       ) ||
       fanoutCalls.length !== FANOUT_ROTATION_ENDPOINTS.length
     ) {
@@ -5710,7 +5716,7 @@ async function runFanoutRotationDedupeFlow(): Promise<void> {
     return [...fanoutCalls];
   };
   const rotationOpts = (i: number) => ({
-    secrets: [FANOUT_ROTATION_NEW_SECRETS[i], FANOUT_ROTATION_ENDPOINTS[i].secret],
+    secrets: [FANOUT_ROTATION_NEW_SECRETS[i]!, FANOUT_ROTATION_ENDPOINTS[i]!.secret],
   });
   // First fan-out: every endpoint's copy verifies under its own
   // [new, old] candidates (signed under old: one failed HMAC trial,
@@ -5726,13 +5732,13 @@ async function runFanoutRotationDedupeFlow(): Promise<void> {
   const firstCalls = checkFanout(first, "first");
   for (let i = 0; i < FANOUT_ROTATION_ENDPOINTS.length; i++) {
     const call = firstCalls.find(
-      (c) => c.url === FANOUT_ROTATION_ENDPOINTS[i].url,
+      (c) => c.url === FANOUT_ROTATION_ENDPOINTS[i]!.url,
     );
     if (
       !call ||
       !verifySettlementWebhook(call.body, call.signature, rotationOpts(i)) ||
       JSON.parse(call.body).eventId !== eventId ||
-      fanoutRotationDedupes[i].checkAndRecord(eventId)
+      fanoutRotationDedupes[i]!.checkAndRecord(eventId)
     ) {
       throw new Error(
         "benchmark self-check failed: deliverSettlementWebhookToMany x rotation x dedupe first sighting",
@@ -5751,13 +5757,13 @@ async function runFanoutRotationDedupeFlow(): Promise<void> {
   const secondCalls = checkFanout(second, "redelivery");
   for (let i = 0; i < FANOUT_ROTATION_ENDPOINTS.length; i++) {
     const call = secondCalls.find(
-      (c) => c.url === FANOUT_ROTATION_ENDPOINTS[i].url,
+      (c) => c.url === FANOUT_ROTATION_ENDPOINTS[i]!.url,
     );
     if (
       !call ||
       !verifySettlementWebhook(call.body, call.signature, rotationOpts(i)) ||
       JSON.parse(call.body).eventId !== eventId ||
-      !fanoutRotationDedupes[i].checkAndRecord(eventId)
+      !fanoutRotationDedupes[i]!.checkAndRecord(eventId)
     ) {
       throw new Error(
         "benchmark self-check failed: deliverSettlementWebhookToMany x rotation x dedupe redelivery must be duplicate",
@@ -5771,7 +5777,7 @@ async function runFanoutRotationDedupeFlow(): Promise<void> {
   // still recording as new afterwards.
   for (let i = 0; i < FANOUT_ROTATION_ENDPOINTS.length; i++) {
     const call = firstCalls.find(
-      (c) => c.url === FANOUT_ROTATION_ENDPOINTS[i].url,
+      (c) => c.url === FANOUT_ROTATION_ENDPOINTS[i]!.url,
     );
     if (!call) {
       throw new Error(
@@ -5782,7 +5788,7 @@ async function runFanoutRotationDedupeFlow(): Promise<void> {
     if (
       JSON.parse(tamperedBody).eventId !== tamperedId ||
       verifySettlementWebhook(tamperedBody, call.signature, rotationOpts(i)) ||
-      fanoutRotationDedupes[i].checkAndRecord(tamperedId)
+      fanoutRotationDedupes[i]!.checkAndRecord(tamperedId)
     ) {
       throw new Error(
         "benchmark self-check failed: deliverSettlementWebhookToMany x rotation x dedupe tampered copy must verify-fail and record nothing",
@@ -5849,7 +5855,7 @@ async function runFanoutLimitsDedupe(): Promise<void> {
           !r.ok ||
           r.attempts !== 1 ||
           r.status !== 200 ||
-          r.url !== FANOUT_ENDPOINTS[i].url,
+          r.url !== FANOUT_ENDPOINTS[i]!.url,
       ) ||
       fanoutCalls.length !== FANOUT_ENDPOINTS.length
     ) {
@@ -5893,16 +5899,16 @@ async function runFanoutLimitsDedupe(): Promise<void> {
   });
   const firstCalls = checkFanout(first, "first");
   for (let i = 0; i < FANOUT_ENDPOINTS.length; i++) {
-    const call = firstCalls.find((c) => c.url === FANOUT_ENDPOINTS[i].url);
+    const call = firstCalls.find((c) => c.url === FANOUT_ENDPOINTS[i]!.url);
     if (
       !call ||
       !verifySettlementWebhook(
         call.body,
         call.signature,
-        FANOUT_ENDPOINTS[i].secret,
+        FANOUT_ENDPOINTS[i]!.secret,
       ) ||
       JSON.parse(call.body).eventId !== eventId ||
-      fanoutLimitsDedupes[i].checkAndRecord(eventId)
+      fanoutLimitsDedupes[i]!.checkAndRecord(eventId)
     ) {
       throw new Error(
         "benchmark self-check failed: deliverSettlementWebhookToMany x fan-out limits x dedupe first sighting",
@@ -5919,16 +5925,16 @@ async function runFanoutLimitsDedupe(): Promise<void> {
   });
   const secondCalls = checkFanout(second, "redelivery");
   for (let i = 0; i < FANOUT_ENDPOINTS.length; i++) {
-    const call = secondCalls.find((c) => c.url === FANOUT_ENDPOINTS[i].url);
+    const call = secondCalls.find((c) => c.url === FANOUT_ENDPOINTS[i]!.url);
     if (
       !call ||
       !verifySettlementWebhook(
         call.body,
         call.signature,
-        FANOUT_ENDPOINTS[i].secret,
+        FANOUT_ENDPOINTS[i]!.secret,
       ) ||
       JSON.parse(call.body).eventId !== eventId ||
-      !fanoutLimitsDedupes[i].checkAndRecord(eventId)
+      !fanoutLimitsDedupes[i]!.checkAndRecord(eventId)
     ) {
       throw new Error(
         "benchmark self-check failed: deliverSettlementWebhookToMany x fan-out limits x dedupe redelivery must be duplicate",
@@ -6204,7 +6210,7 @@ function buildDedupeClearFixture(): SettlementEventDedupe {
       );
     }
   }
-  if (!fresh.checkAndRecord(dedupeClearIds[0])) {
+  if (!fresh.checkAndRecord(dedupeClearIds[0]!)) {
     throw new Error(
       "benchmark fixture failed: dedupe clear prefill missed a recorded id",
     );
@@ -6232,7 +6238,7 @@ function checkDedupeClear(where: string): void {
     afterClear.hits !== 0 ||
     afterClear.misses !== 0 ||
     afterClear.evictions !== 0 ||
-    fresh.checkAndRecord(dedupeClearIds[0])
+    fresh.checkAndRecord(dedupeClearIds[0]!)
   ) {
     throw new Error(`benchmark ${where} failed: SettlementEventDedupe clear`);
   }
@@ -6266,7 +6272,7 @@ checkDedupeClear("fixture");
     emptyStats.hits !== 0 ||
     emptyStats.misses !== 0 ||
     emptyStats.evictions !== 0 ||
-    empty.checkAndRecord(dedupeClearIds[0])
+    empty.checkAndRecord(dedupeClearIds[0]!)
   ) {
     throw new Error(
       "benchmark fixture failed: empty dedupe clear is not a no-op",
@@ -6335,7 +6341,7 @@ for (const id of DEDUPE_STATS_LIVE_IDS) {
     );
   }
 }
-if (!dedupeStats.checkAndRecord(DEDUPE_STATS_LIVE_IDS[0])) {
+if (!dedupeStats.checkAndRecord(DEDUPE_STATS_LIVE_IDS[0]!)) {
   throw new Error(
     "benchmark fixture failed: dedupe stats prefill missed a recorded id",
   );
@@ -6574,11 +6580,11 @@ function checkOutboxDeadLetter(where: string): void {
     fresh.size !== 1 ||
     pending.length !== 0 ||
     dead.length !== 1 ||
-    dead[0].endpoint !== OUTBOX_ENDPOINT ||
-    dead[0].eventId !== "bench-outbox-dead-001" ||
-    dead[0].attempts !== OUTBOX_MAX_ATTEMPTS ||
-    dead[0].lastError !== OUTBOX_ERROR ||
-    dead[0].lastAt !== OUTBOX_NOW_MS
+    dead[0]!.endpoint !== OUTBOX_ENDPOINT ||
+    dead[0]!.eventId !== "bench-outbox-dead-001" ||
+    dead[0]!.attempts !== OUTBOX_MAX_ATTEMPTS ||
+    dead[0]!.lastError !== OUTBOX_ERROR ||
+    dead[0]!.lastAt !== OUTBOX_NOW_MS
   ) {
     throw new Error(
       `benchmark ${where} failed: SettlementWebhookOutbox dead-letter boundary`,
@@ -6614,8 +6620,8 @@ function checkOutboxDeadLetter(where: string): void {
     probe.size !== 1 ||
     stillPending.length !== 1 ||
     probe.deadLetter().length !== 0 ||
-    stillPending[0].attempts !== 2 ||
-    stillPending[0].lastError !== OUTBOX_ERROR
+    stillPending[0]!.attempts !== 2 ||
+    stillPending[0]!.lastError !== OUTBOX_ERROR
   ) {
     throw new Error(
       "benchmark fixture failed: outbox pair at 2 failures is not pending",
@@ -6640,9 +6646,9 @@ function checkOutboxDeadLetter(where: string): void {
     probe.size !== 1 ||
     probe.pending().length !== 0 ||
     stillDead.length !== 1 ||
-    stillDead[0].attempts !== OUTBOX_MAX_ATTEMPTS ||
-    stillDead[0].lastError !== "connection reset" ||
-    stillDead[0].lastAt !== OUTBOX_NOW_MS
+    stillDead[0]!.attempts !== OUTBOX_MAX_ATTEMPTS ||
+    stillDead[0]!.lastError !== "connection reset" ||
+    stillDead[0]!.lastAt !== OUTBOX_NOW_MS
   ) {
     throw new Error(
       "benchmark fixture failed: outbox 4th failure did not stay capped at the dead letter",
@@ -6738,11 +6744,11 @@ async function checkOutboxRedrive(where: string): Promise<void> {
     fresh.size !== 1 ||
     redriven.length !== 1 ||
     fresh.deadLetter().length !== 0 ||
-    redriven[0].endpoint !== OUTBOX_ENDPOINT ||
-    redriven[0].eventId !== WEBHOOK_EVENT_ID ||
-    redriven[0].attempts !== 0 ||
-    redriven[0].lastAt !== OUTBOX_REDRIVE_NOW_MS ||
-    redriven[0].lastError !== undefined
+    redriven[0]!.endpoint !== OUTBOX_ENDPOINT ||
+    redriven[0]!.eventId !== WEBHOOK_EVENT_ID ||
+    redriven[0]!.attempts !== 0 ||
+    redriven[0]!.lastAt !== OUTBOX_REDRIVE_NOW_MS ||
+    redriven[0]!.lastError !== undefined
   ) {
     throw new Error(
       `benchmark ${where} failed: SettlementWebhookOutbox redrive did not return the pair to pending`,
@@ -6760,9 +6766,9 @@ async function checkOutboxRedrive(where: string): Promise<void> {
     result.attempts !== 1 ||
     result.status !== 200 ||
     redriveCalls.length !== 1 ||
-    redriveCalls[0].url !== OUTBOX_ENDPOINT ||
-    redriveCalls[0].body !== webhookBody ||
-    redriveCalls[0].signature !== webhook.signature
+    redriveCalls[0]!.url !== OUTBOX_ENDPOINT ||
+    redriveCalls[0]!.body !== webhookBody ||
+    redriveCalls[0]!.signature !== webhook.signature
   ) {
     throw new Error(
       `benchmark ${where} failed: SettlementWebhookOutbox redrive redelivery`,
@@ -6848,8 +6854,8 @@ async function checkOutboxRedrive(where: string): Promise<void> {
 await checkOutboxRedrive("fixture");
 if (
   !verifySettlementWebhook(
-    redriveCalls[0].body,
-    redriveCalls[0].signature,
+    redriveCalls[0]!.body,
+    redriveCalls[0]!.signature,
     WEBHOOK_SECRET,
   )
 ) {
@@ -6931,24 +6937,24 @@ async function checkOutboxRetry(where: string): Promise<void> {
     summary.aborted !== false ||
     summary.wouldRetry !== undefined ||
     calls.length !== 6 ||
-    calls[0].endpoint !== OUTBOX_ENDPOINT ||
-    calls[0].eventId !== OUTBOX_RETRY_EVENT_IDS[0] ||
-    calls[0].ok !== false ||
-    calls[1].endpoint !== OUTBOX_ENDPOINT ||
-    calls[1].eventId !== OUTBOX_RETRY_EVENT_IDS[1] ||
-    calls[1].ok !== false ||
-    calls[2].endpoint !== OUTBOX_ENDPOINT ||
-    calls[2].eventId !== OUTBOX_RETRY_EVENT_IDS[2] ||
-    calls[2].ok !== false ||
-    calls[3].endpoint !== OUTBOX_ENDPOINT ||
-    calls[3].eventId !== OUTBOX_RETRY_EVENT_IDS[0] ||
-    calls[3].ok !== true ||
-    calls[4].endpoint !== OUTBOX_ENDPOINT ||
-    calls[4].eventId !== OUTBOX_RETRY_EVENT_IDS[1] ||
-    calls[4].ok !== true ||
-    calls[5].endpoint !== OUTBOX_ENDPOINT ||
-    calls[5].eventId !== OUTBOX_RETRY_EVENT_IDS[2] ||
-    calls[5].ok !== true ||
+    calls[0]!.endpoint !== OUTBOX_ENDPOINT ||
+    calls[0]!.eventId !== OUTBOX_RETRY_EVENT_IDS[0] ||
+    calls[0]!.ok !== false ||
+    calls[1]!.endpoint !== OUTBOX_ENDPOINT ||
+    calls[1]!.eventId !== OUTBOX_RETRY_EVENT_IDS[1] ||
+    calls[1]!.ok !== false ||
+    calls[2]!.endpoint !== OUTBOX_ENDPOINT ||
+    calls[2]!.eventId !== OUTBOX_RETRY_EVENT_IDS[2] ||
+    calls[2]!.ok !== false ||
+    calls[3]!.endpoint !== OUTBOX_ENDPOINT ||
+    calls[3]!.eventId !== OUTBOX_RETRY_EVENT_IDS[0] ||
+    calls[3]!.ok !== true ||
+    calls[4]!.endpoint !== OUTBOX_ENDPOINT ||
+    calls[4]!.eventId !== OUTBOX_RETRY_EVENT_IDS[1] ||
+    calls[4]!.ok !== true ||
+    calls[5]!.endpoint !== OUTBOX_ENDPOINT ||
+    calls[5]!.eventId !== OUTBOX_RETRY_EVENT_IDS[2] ||
+    calls[5]!.ok !== true ||
     fresh.size !== 0 ||
     fresh.pending().length !== 0 ||
     fresh.deadLetter().length !== 0
@@ -6997,9 +7003,9 @@ async function checkOutboxRetry(where: string): Promise<void> {
     dryRunSummary.wouldRetry[0]?.wouldRetry !== true ||
     dryRunCalls !== 0 ||
     dryRunPending.length !== 1 ||
-    dryRunPending[0].attempts !== 1 ||
-    dryRunPending[0].lastError !== OUTBOX_ERROR ||
-    dryRunPending[0].lastAt !== OUTBOX_NOW_MS
+    dryRunPending[0]!.attempts !== 1 ||
+    dryRunPending[0]!.lastError !== OUTBOX_ERROR ||
+    dryRunPending[0]!.lastAt !== OUTBOX_NOW_MS
   ) {
     throw new Error(
       "benchmark fixture failed: retrySettlementWebhookOutbox dry run changed the ledger or called deliverOne",
@@ -7046,9 +7052,9 @@ async function checkOutboxRetry(where: string): Promise<void> {
     deadLetterCalls[0] !== "bench-outbox-retry-live" ||
     deadLetterCalls[1] !== "bench-outbox-retry-live" ||
     deadLettered.length !== 1 ||
-    deadLettered[0].eventId !== "bench-outbox-retry-dead" ||
-    deadLettered[0].attempts !== OUTBOX_MAX_ATTEMPTS ||
-    deadLettered[0].lastError !== OUTBOX_ERROR ||
+    deadLettered[0]!.eventId !== "bench-outbox-retry-dead" ||
+    deadLettered[0]!.attempts !== OUTBOX_MAX_ATTEMPTS ||
+    deadLettered[0]!.lastError !== OUTBOX_ERROR ||
     deadLetterOutbox.pending().length !== 0 ||
     deadLetterOutbox.size !== 1
   ) {
@@ -7091,7 +7097,7 @@ for (let i = 0; i < OUTBOX_LIST_PREFILL; i++) {
   for (let f = 0; f < outboxListExpectedAttempts(i); f++) {
     outboxListSource.recordAttempt({
       endpoint: OUTBOX_ENDPOINT,
-      eventId: outboxListIds[i],
+      eventId: outboxListIds[i]!,
       ok: false,
       status: 500,
       error: OUTBOX_ERROR,
@@ -7108,22 +7114,22 @@ function checkOutboxLists(where: string): void {
     outboxListSource.size !== OUTBOX_LIST_PREFILL ||
     pending.length !== OUTBOX_LIST_PENDING ||
     dead.length !== OUTBOX_LIST_PREFILL - OUTBOX_LIST_PENDING ||
-    pending[0].eventId !== outboxListIds[0] ||
-    pending[0].attempts !== 1 ||
-    pending[0].lastError !== OUTBOX_ERROR ||
-    pending[0].lastAt !== OUTBOX_NOW_MS ||
-    pending[349].eventId !== outboxListIds[349] ||
-    pending[349].attempts !== 1 ||
-    pending[350].eventId !== outboxListIds[350] ||
-    pending[350].attempts !== 2 ||
-    pending[699].eventId !== outboxListIds[699] ||
-    pending[699].attempts !== 2 ||
-    dead[0].eventId !== outboxListIds[700] ||
-    dead[0].attempts !== 3 ||
-    dead[0].lastError !== OUTBOX_ERROR ||
-    dead[0].lastAt !== OUTBOX_NOW_MS ||
-    dead[299].eventId !== outboxListIds[999] ||
-    dead[299].attempts !== 3
+    pending[0]!.eventId !== outboxListIds[0] ||
+    pending[0]!.attempts !== 1 ||
+    pending[0]!.lastError !== OUTBOX_ERROR ||
+    pending[0]!.lastAt !== OUTBOX_NOW_MS ||
+    pending[349]!.eventId !== outboxListIds[349] ||
+    pending[349]!.attempts !== 1 ||
+    pending[350]!.eventId !== outboxListIds[350] ||
+    pending[350]!.attempts !== 2 ||
+    pending[699]!.eventId !== outboxListIds[699] ||
+    pending[699]!.attempts !== 2 ||
+    dead[0]!.eventId !== outboxListIds[700] ||
+    dead[0]!.attempts !== 3 ||
+    dead[0]!.lastError !== OUTBOX_ERROR ||
+    dead[0]!.lastAt !== OUTBOX_NOW_MS ||
+    dead[299]!.eventId !== outboxListIds[999] ||
+    dead[299]!.attempts !== 3
   ) {
     throw new Error(
       `benchmark ${where} failed: SettlementWebhookOutbox pending/deadLetter lists`,
@@ -7166,17 +7172,17 @@ function checkOutboxRestore(where: string): void {
     restored.size !== OUTBOX_LIST_PREFILL ||
     pending.length !== OUTBOX_LIST_PENDING ||
     dead.length !== OUTBOX_LIST_PREFILL - OUTBOX_LIST_PENDING ||
-    pending[0].eventId !== outboxListIds[0] ||
-    pending[0].attempts !== 1 ||
-    pending[0].lastError !== OUTBOX_ERROR ||
-    pending[699].eventId !== outboxListIds[699] ||
-    pending[699].attempts !== 2 ||
-    dead[0].eventId !== outboxListIds[700] ||
-    dead[0].attempts !== 3 ||
-    dead[0].lastError !== OUTBOX_ERROR ||
-    dead[0].lastAt !== OUTBOX_NOW_MS ||
-    dead[299].eventId !== outboxListIds[999] ||
-    dead[299].attempts !== 3
+    pending[0]!.eventId !== outboxListIds[0] ||
+    pending[0]!.attempts !== 1 ||
+    pending[0]!.lastError !== OUTBOX_ERROR ||
+    pending[699]!.eventId !== outboxListIds[699] ||
+    pending[699]!.attempts !== 2 ||
+    dead[0]!.eventId !== outboxListIds[700] ||
+    dead[0]!.attempts !== 3 ||
+    dead[0]!.lastError !== OUTBOX_ERROR ||
+    dead[0]!.lastAt !== OUTBOX_NOW_MS ||
+    dead[299]!.eventId !== outboxListIds[999] ||
+    dead[299]!.attempts !== 3
   ) {
     throw new Error(
       `benchmark ${where} failed: SettlementWebhookOutbox restore`,
@@ -7254,14 +7260,14 @@ checkOutboxExportSnapshot(outboxListSource.exportSnapshot(), "fixture export");
   }
   restoredProbe.recordAttempt({
     endpoint: OUTBOX_ENDPOINT,
-    eventId: outboxListIds[0],
+    eventId: outboxListIds[0]!,
     ok: false,
     status: 500,
     error: OUTBOX_ERROR,
   });
   restoredProbe.recordAttempt({
     endpoint: OUTBOX_ENDPOINT,
-    eventId: outboxListIds[0],
+    eventId: outboxListIds[0]!,
     ok: false,
     status: 500,
     error: OUTBOX_ERROR,
@@ -7270,8 +7276,8 @@ checkOutboxExportSnapshot(outboxListSource.exportSnapshot(), "fixture export");
     restoredProbe.pending().length !== OUTBOX_LIST_PENDING - 1 ||
     restoredProbe.deadLetter().length !==
       OUTBOX_LIST_PREFILL - OUTBOX_LIST_PENDING + 1 ||
-    restoredProbe.deadLetter()[0].eventId !== outboxListIds[0] ||
-    restoredProbe.deadLetter()[0].attempts !== 3
+    restoredProbe.deadLetter()[0]!.eventId !== outboxListIds[0] ||
+    restoredProbe.deadLetter()[0]!.attempts !== 3
   ) {
     throw new Error(
       "benchmark fixture failed: restored outbox did not keep counting after restore",
@@ -7399,11 +7405,11 @@ function checkDedupeSignedSnapshotExport(
     !SIGNED_SNAPSHOT_MAC_RE.test(envelope.mac) ||
     !Array.isArray(envelope.snapshot.entries) ||
     envelope.snapshot.entries.length !== DEDUPE_RESTORE_PREFILL ||
-    envelope.snapshot.entries[0][0] !== dedupeRestoreIds[0] ||
-    envelope.snapshot.entries[0][1] !== DEDUPE_RESTORE_NOW_MS ||
-    envelope.snapshot.entries[DEDUPE_RESTORE_PREFILL - 1][0] !==
+    envelope.snapshot.entries[0]![0] !== dedupeRestoreIds[0] ||
+    envelope.snapshot.entries[0]![1] !== DEDUPE_RESTORE_NOW_MS ||
+    envelope.snapshot.entries[DEDUPE_RESTORE_PREFILL - 1]![0] !==
       dedupeRestoreIds[DEDUPE_RESTORE_PREFILL - 1] ||
-    envelope.snapshot.entries[DEDUPE_RESTORE_PREFILL - 1][1] !==
+    envelope.snapshot.entries[DEDUPE_RESTORE_PREFILL - 1]![1] !==
       DEDUPE_RESTORE_NOW_MS
   ) {
     throw new Error(
@@ -7422,8 +7428,8 @@ function checkEscrowSignedSnapshotExport(
     envelope.snapshot.id !== "BENCH-001" ||
     envelope.snapshot.state !== "RELEASED" ||
     envelope.snapshot.history.length !== 4 ||
-    envelope.snapshot.history[0].seq !== 1 ||
-    envelope.snapshot.history[3].seq !== 4
+    envelope.snapshot.history[0]!.seq !== 1 ||
+    envelope.snapshot.history[3]!.seq !== 4
   ) {
     throw new Error(
       `benchmark self-check failed: Escrow exportSignedSnapshot ${where}`,
@@ -7462,12 +7468,12 @@ function checkDedupeSignedSnapshotRestore(where: string): void {
     fresh.hits !== 0 ||
     fresh.misses !== 0 ||
     fresh.evictions !== 0 ||
-    !restored.checkAndRecord(dedupeRestoreIds[0]) ||
+    !restored.checkAndRecord(dedupeRestoreIds[0]!) ||
     !restored.checkAndRecord(
-      dedupeRestoreIds[DEDUPE_RESTORE_PREFILL / 2],
+      dedupeRestoreIds[DEDUPE_RESTORE_PREFILL / 2]!,
     ) ||
     !restored.checkAndRecord(
-      dedupeRestoreIds[DEDUPE_RESTORE_PREFILL - 1],
+      dedupeRestoreIds[DEDUPE_RESTORE_PREFILL - 1]!,
     ) ||
     restored.stats().hits !== 3
   ) {
@@ -7507,17 +7513,17 @@ function checkOutboxSignedSnapshotRestore(where: string): void {
     restored.size !== OUTBOX_LIST_PREFILL ||
     pending.length !== OUTBOX_LIST_PENDING ||
     dead.length !== OUTBOX_LIST_PREFILL - OUTBOX_LIST_PENDING ||
-    pending[0].eventId !== outboxListIds[0] ||
-    pending[0].attempts !== 1 ||
-    pending[0].lastError !== OUTBOX_ERROR ||
-    pending[699].eventId !== outboxListIds[699] ||
-    pending[699].attempts !== 2 ||
-    dead[0].eventId !== outboxListIds[700] ||
-    dead[0].attempts !== 3 ||
-    dead[0].lastError !== OUTBOX_ERROR ||
-    dead[0].lastAt !== OUTBOX_NOW_MS ||
-    dead[299].eventId !== outboxListIds[999] ||
-    dead[299].attempts !== 3
+    pending[0]!.eventId !== outboxListIds[0] ||
+    pending[0]!.attempts !== 1 ||
+    pending[0]!.lastError !== OUTBOX_ERROR ||
+    pending[699]!.eventId !== outboxListIds[699] ||
+    pending[699]!.attempts !== 2 ||
+    dead[0]!.eventId !== outboxListIds[700] ||
+    dead[0]!.attempts !== 3 ||
+    dead[0]!.lastError !== OUTBOX_ERROR ||
+    dead[0]!.lastAt !== OUTBOX_NOW_MS ||
+    dead[299]!.eventId !== outboxListIds[999] ||
+    dead[299]!.attempts !== 3
   ) {
     throw new Error(
       `benchmark self-check failed: SettlementWebhookOutbox restoreSignedSnapshot ${where}`,
@@ -7692,7 +7698,7 @@ checkQuorumSignedSnapshotRoundTrip("fixture restore");
   }
   if (
     dedupeSignedGood.stats().size !== DEDUPE_RESTORE_PREFILL ||
-    !dedupeSignedGood.checkAndRecord(dedupeRestoreIds[0])
+    !dedupeSignedGood.checkAndRecord(dedupeRestoreIds[0]!)
   ) {
     throw new Error(
       "benchmark fixture failed: restored dedupe changed after rejected signed restores",
@@ -7889,8 +7895,8 @@ function checkOutboxAcknowledge(where: string): void {
   const before = fresh.pending();
   if (
     before.length !== 1 ||
-    before[0].attempts !== 2 ||
-    before[0].lastError !== OUTBOX_ERROR
+    before[0]!.attempts !== 2 ||
+    before[0]!.lastError !== OUTBOX_ERROR
   ) {
     throw new Error(
       `benchmark ${where} failed: SettlementWebhookOutbox acknowledge setup`,
@@ -8528,14 +8534,14 @@ function checkAgingResult(
     const e = expected[bucket];
     if (
       f.length !== e.length ||
-      f.some((entry, i) => entry.id !== e[i].id || entry.ageDays !== e[i].ageDays)
+      f.some((entry, i) => entry.id !== e[i]!.id || entry.ageDays !== e[i]!.ageDays)
     ) {
       throw new Error(`benchmark aging check failed: ${label} ${bucket}`);
     }
   }
   if (
     found.unknown.length !== expected.unknown.length ||
-    found.unknown.some((entry, i) => entry.id !== expected.unknown[i].id)
+    found.unknown.some((entry, i) => entry.id !== expected.unknown[i]!.id)
   ) {
     throw new Error(`benchmark aging check failed: ${label} unknown`);
   }
@@ -8575,21 +8581,21 @@ const UNREC_AT = [
 ];
 function unrecReleased(id: string, settlementRef?: string): Escrow {
   const escrow = new Escrow(id);
-  escrow.dispatch("FUND", undefined, 1000, { at: UNREC_AT[0] });
+  escrow.dispatch("FUND", undefined, 1000, { at: UNREC_AT[0]! });
   escrow.dispatch("SUBMIT_MILESTONE", undefined, undefined, {
-    at: UNREC_AT[1],
+    at: UNREC_AT[1]!,
   });
-  escrow.dispatch("VERIFY_PASS", undefined, undefined, { at: UNREC_AT[2] });
+  escrow.dispatch("VERIFY_PASS", undefined, undefined, { at: UNREC_AT[2]! });
   escrow.dispatch("RELEASE", undefined, undefined, {
-    at: UNREC_AT[3],
+    at: UNREC_AT[3]!,
     ...(settlementRef !== undefined ? { settlementRef } : {}),
   });
   return escrow;
 }
 function unrecDisputed(id: string): Escrow {
   const escrow = new Escrow(id);
-  escrow.dispatch("FUND", undefined, 1000, { at: UNREC_AT[0] });
-  escrow.dispatch("DISPUTE", undefined, undefined, { at: UNREC_AT[1] });
+  escrow.dispatch("FUND", undefined, 1000, { at: UNREC_AT[0]! });
+  escrow.dispatch("DISPUTE", undefined, undefined, { at: UNREC_AT[1]! });
   return escrow;
 }
 function unrecQuorum(): Quorum {
@@ -8599,7 +8605,7 @@ function unrecQuorum(): Quorum {
     now: () => BASE_MS,
   });
   for (let i = 0; i < QUORUM_THRESHOLD; i++) {
-    quorum.approve(QUORUM_SIGNERS[i]);
+    quorum.approve(QUORUM_SIGNERS[i]!);
   }
   return quorum;
 }
@@ -8607,7 +8613,7 @@ function unrecQuorum(): Quorum {
 function unrecArbitrationReleased(id: string): Escrow {
   const escrow = unrecDisputed(id);
   dispatchArbitration(escrow, unrecQuorum(), "release", undefined, {
-    at: UNREC_AT[3],
+    at: UNREC_AT[3]!,
   });
   return escrow;
 }
@@ -8615,28 +8621,28 @@ function unrecArbitrationReleased(id: string): Escrow {
 function unrecArbitrationRefunded(id: string): Escrow {
   const escrow = unrecDisputed(id);
   dispatchArbitration(escrow, unrecQuorum(), "refund", undefined, {
-    at: UNREC_AT[3],
+    at: UNREC_AT[3]!,
   });
   return escrow;
 }
 function unrecExpired(id: string): Escrow {
   const escrow = new Escrow(id);
-  escrow.dispatch("FUND", undefined, 1000, { at: UNREC_AT[0] });
-  escrow.dispatch("EXPIRE", undefined, undefined, { at: UNREC_AT[1] });
+  escrow.dispatch("FUND", undefined, 1000, { at: UNREC_AT[0]! });
+  escrow.dispatch("EXPIRE", undefined, undefined, { at: UNREC_AT[1]! });
   return escrow;
 }
 function unrecFunded(id: string): Escrow {
   const escrow = new Escrow(id);
-  escrow.dispatch("FUND", undefined, 1000, { at: UNREC_AT[0] });
+  escrow.dispatch("FUND", undefined, 1000, { at: UNREC_AT[0]! });
   return escrow;
 }
 function unrecVerified(id: string): Escrow {
   const escrow = new Escrow(id);
-  escrow.dispatch("FUND", undefined, 1000, { at: UNREC_AT[0] });
+  escrow.dispatch("FUND", undefined, 1000, { at: UNREC_AT[0]! });
   escrow.dispatch("SUBMIT_MILESTONE", undefined, undefined, {
-    at: UNREC_AT[1],
+    at: UNREC_AT[1]!,
   });
-  escrow.dispatch("VERIFY_PASS", undefined, undefined, { at: UNREC_AT[2] });
+  escrow.dispatch("VERIFY_PASS", undefined, undefined, { at: UNREC_AT[2]! });
   return escrow;
 }
 const unrecBatch: Escrow[] = [
@@ -8844,7 +8850,7 @@ checkStateAtFromHistory(
 const stateAtFromHistoryTampered: EscrowHistoryEntry[] =
   stateAtFromHistoryFixture.map((e) => ({ ...e }));
 stateAtFromHistoryTampered[31] = {
-  ...stateAtFromHistoryTampered[31],
+  ...stateAtFromHistoryTampered[31]!,
   note: "mallory",
 };
 let stateAtFromHistoryTamperRejected = false;
@@ -9328,8 +9334,8 @@ function checkExpireOverdueResults(
         r.error !== undefined ||
         r.escrow.state !== "EXPIRED" ||
         r.escrow.history.length !== expectedHistoryLengths[i] ||
-        r.escrow.history[r.escrow.history.length - 1].event !== "EXPIRE" ||
-        r.escrow.history[r.escrow.history.length - 1].to !== "EXPIRED",
+        r.escrow.history[r.escrow.history.length - 1]!.event !== "EXPIRE" ||
+        r.escrow.history[r.escrow.history.length - 1]!.to !== "EXPIRED",
     )
   ) {
     throw new Error(`benchmark watchdog check failed: ${label}`);
@@ -9342,7 +9348,7 @@ function checkExpireOverdueResults(
   // reported the wrong audit record with no bench check failing.
   if (
     results.some((r) => {
-      const last = r.escrow.history[r.escrow.history.length - 1];
+      const last = r.escrow.history[r.escrow.history.length - 1]!;
       return (
         r.entry === undefined ||
         r.entry.seq !== last.seq ||
@@ -9375,8 +9381,8 @@ function checkActOnStaleResults(
         r.error !== undefined ||
         r.escrow.state !== "EXPIRED" ||
         r.escrow.history.length !== expectedHistoryLengths[i] ||
-        r.escrow.history[r.escrow.history.length - 1].event !== "EXPIRE" ||
-        r.escrow.history[r.escrow.history.length - 1].to !== "EXPIRED",
+        r.escrow.history[r.escrow.history.length - 1]!.event !== "EXPIRE" ||
+        r.escrow.history[r.escrow.history.length - 1]!.to !== "EXPIRED",
     )
   ) {
     throw new Error(`benchmark watchdog check failed: ${label}`);
@@ -9400,9 +9406,9 @@ function checkActOnStaleSubscribeResults(
     throw new Error(`benchmark watchdog check failed: ${label}`);
   }
   for (let i = 0; i < results.length; i++) {
-    const r = results[i];
-    const n = notifications[i];
-    const last = r.escrow.history[r.escrow.history.length - 1];
+    const r = results[i]!;
+    const n = notifications[i]!;
+    const last = r.escrow.history[r.escrow.history.length - 1]!;
     if (
       n.event !== "EXPIRE" ||
       n.to !== "EXPIRED" ||
@@ -9459,9 +9465,9 @@ function checkExpireOverdueSubscribeResults(
     throw new Error(`benchmark watchdog check failed: ${label}`);
   }
   for (let i = 0; i < results.length; i++) {
-    const r = results[i];
-    const n = notifications[i];
-    const last = r.escrow.history[r.escrow.history.length - 1];
+    const r = results[i]!;
+    const n = notifications[i]!;
+    const last = r.escrow.history[r.escrow.history.length - 1]!;
     if (
       n.event !== "EXPIRE" ||
       n.to !== "EXPIRED" ||
@@ -9621,14 +9627,14 @@ checkActOnStaleResults(
   const results = expireOverdueEscrows([stuck, open], WATCHDOG_NOW);
   if (
     results.length !== 2 ||
-    results[0].expired !== false ||
-    results[0].unexpirable !== true ||
-    "error" in results[0] ||
-    "entry" in results[0] ||
-    results[1].expired !== true ||
-    results[1].error !== undefined ||
+    results[0]!.expired !== false ||
+    results[0]!.unexpirable !== true ||
+    "error" in results[0]! ||
+    "entry" in results[0]! ||
+    results[1]!.expired !== true ||
+    results[1]!.error !== undefined ||
     notifications.length !== 1 ||
-    notifications[0].event !== "EXPIRE" ||
+    notifications[0]!.event !== "EXPIRE" ||
     stuck.state !== "DISPUTED" ||
     stuck.history.length !== 2 ||
     open.state !== "EXPIRED"
@@ -9669,7 +9675,7 @@ const ndjsonRoundTrip = historyFromNdjson(ndjsonFixture);
 // rather than raw object stringification.
 if (
   ndjsonRoundTrip.length !== 8 ||
-  ndjsonRoundTrip[7].to !== "RELEASED" ||
+  ndjsonRoundTrip[7]!.to !== "RELEASED" ||
   historyToNdjson(ndjsonRoundTrip) !== ndjsonFixture
 ) {
   throw new Error("benchmark fixture failed: NDJSON round-trip mismatch");
@@ -10671,7 +10677,7 @@ function checkDispatchArbitration(): void {
   const state = dispatchArbitration(escrow, quorum, "refund", undefined, {
     at: ARBITRATION_AT,
   });
-  const last = escrow.history[escrow.history.length - 1];
+  const last = escrow.history[escrow.history.length - 1]!;
   if (
     escrow.state !== "REFUNDED" ||
     state !== "REFUNDED" ||
@@ -10991,9 +10997,9 @@ function checkTransitionTableJson(): void {
     edge.from === expected.from && edge.event === expected.event && edge.to === expected.to;
   if (
     edges.length !== TRANSITION_TABLE_JSON_EDGE_COUNT ||
-    !pinned(edges[0], TRANSITION_TABLE_JSON_FIRST) ||
-    !pinned(edges[TRANSITION_TABLE_JSON_RELEASE_INDEX], TRANSITION_TABLE_JSON_RELEASE) ||
-    !pinned(edges[edges.length - 1], TRANSITION_TABLE_JSON_LAST) ||
+    !pinned(edges[0]!, TRANSITION_TABLE_JSON_FIRST) ||
+    !pinned(edges[TRANSITION_TABLE_JSON_RELEASE_INDEX]!, TRANSITION_TABLE_JSON_RELEASE) ||
+    !pinned(edges[edges.length - 1]!, TRANSITION_TABLE_JSON_LAST) ||
     edges.some((edge) => Object.keys(edge).join(",") !== "from,event,to")
   ) {
     throw new Error("benchmark self-check failed: transitionTableJson");
@@ -11056,16 +11062,16 @@ function checkTransitionTable(): void {
     edges.some(
       (edge, i) =>
         transitionTableTriple(edge) !==
-          transitionTableTriple(TRANSITION_TABLE_EDGES[i]) ||
+          transitionTableTriple(TRANSITION_TABLE_EDGES[i]!) ||
         Object.keys(edge).join(",") !== "from,event,to",
     ) ||
-    transitionTableTriple(edges[0]) !==
+    transitionTableTriple(edges[0]!) !==
       `${TRANSITION_TABLE_JSON_FIRST.from}/${TRANSITION_TABLE_JSON_FIRST.event}/${TRANSITION_TABLE_JSON_FIRST.to}` ||
     transitionTableTriple(
-      edges[TRANSITION_TABLE_JSON_RELEASE_INDEX],
+      edges[TRANSITION_TABLE_JSON_RELEASE_INDEX]!,
     ) !==
       `${TRANSITION_TABLE_JSON_RELEASE.from}/${TRANSITION_TABLE_JSON_RELEASE.event}/${TRANSITION_TABLE_JSON_RELEASE.to}` ||
-    transitionTableTriple(edges[edges.length - 1]) !==
+    transitionTableTriple(edges[edges.length - 1]!) !==
       `${TRANSITION_TABLE_JSON_LAST.from}/${TRANSITION_TABLE_JSON_LAST.event}/${TRANSITION_TABLE_JSON_LAST.to}`
   ) {
     throw new Error("benchmark self-check failed: transitionTable");
@@ -11277,9 +11283,9 @@ function checkSubscribe(
     throw new Error(`benchmark self-check failed: ${where}`);
   }
   for (let i = 0; i < SUBSCRIBE_EXPECTED.length; i++) {
-    const n = notifications[i];
-    const expected = SUBSCRIBE_EXPECTED[i];
-    const entry = escrow.history[i];
+    const n = notifications[i]!;
+    const expected = SUBSCRIBE_EXPECTED[i]!;
+    const entry = escrow.history[i]!;
     if (
       n.event !== expected.event ||
       n.from !== expected.from ||
@@ -11356,7 +11362,7 @@ function checkSubscribe(
   if (
     to !== "FUNDED" ||
     escrow.history.length !== 1 ||
-    escrow.history[0].event !== "FUND" ||
+    escrow.history[0]!.event !== "FUND" ||
     seen.length !== 1
   ) {
     throw new Error("benchmark self-check failed: subscribe isolation");
@@ -11480,9 +11486,9 @@ function checkSubscribeOnError(
     throw new Error(`benchmark self-check failed: ${where}`);
   }
   for (let i = 0; i < SUBSCRIBE_ONERROR_EXPECTED_REPORTS.length; i++) {
-    const report = reports[i];
-    const expected = SUBSCRIBE_ONERROR_EXPECTED_REPORTS[i];
-    const entry = escrow.history[i];
+    const report = reports[i]!;
+    const expected = SUBSCRIBE_ONERROR_EXPECTED_REPORTS[i]!;
+    const entry = escrow.history[i]!;
     if (
       report.message !== expected.message ||
       report.event !== expected.event ||
@@ -11615,8 +11621,8 @@ function checkSnapshotRoundTrip(restored: Escrow, where: string): void {
     throw new Error(`benchmark self-check failed: ${where}`);
   }
   for (let i = 0; i < snapshotFixture.history.length; i++) {
-    const a = restored.history[i];
-    const b = snapshotFixture.history[i];
+    const a = restored.history[i]!;
+    const b = snapshotFixture.history[i]!;
     if (
       a.seq !== b.seq ||
       a.event !== b.event ||
@@ -11790,8 +11796,8 @@ function checkPolicySnapshotRoundTrip(restored: Escrow, where: string): void {
     throw new Error(`benchmark self-check failed: ${where}`);
   }
   for (let i = 0; i < policySnapshotFixture.history.length; i++) {
-    const a = restored.history[i];
-    const b = policySnapshotFixture.history[i];
+    const a = restored.history[i]!;
+    const b = policySnapshotFixture.history[i]!;
     if (
       a.seq !== b.seq ||
       a.event !== b.event ||
@@ -11922,8 +11928,8 @@ function checkParsedHistory(
     throw new Error(`benchmark self-check failed: ${where}`);
   }
   for (let i = 0; i < historyFixture.length; i++) {
-    const a = parsed[i];
-    const b = historyFixture[i];
+    const a = parsed[i]!;
+    const b = historyFixture[i]!;
     if (
       a.seq !== b.seq ||
       a.event !== b.event ||
@@ -11940,7 +11946,7 @@ function checkParsedHistory(
       throw new Error(`benchmark self-check failed: ${where}`);
     }
   }
-  const last = parsed[parsed.length - 1];
+  const last = parsed[parsed.length - 1]!;
   if (last.seq !== 4 || last.event !== "RELEASE" || last.to !== "RELEASED") {
     throw new Error(`benchmark self-check failed: ${where}`);
   }
@@ -12039,22 +12045,22 @@ const transitionSnapshot: EscrowSnapshot = transitionFundedEscrow.toJSON();
 if (
   transitionSnapshot.state !== "FUNDED" ||
   transitionSnapshot.history.length !== 1 ||
-  transitionSnapshot.history[0].seq !== 1 ||
-  transitionSnapshot.history[0].event !== "FUND" ||
-  transitionSnapshot.history[0].from !== "CREATED" ||
-  transitionSnapshot.history[0].to !== "FUNDED" ||
-  transitionSnapshot.history[0].amount !== DEPOSIT_AMOUNT ||
-  transitionSnapshot.history[0].at !== new Date(BASE_MS).toISOString()
+  transitionSnapshot.history[0]!.seq !== 1 ||
+  transitionSnapshot.history[0]!.event !== "FUND" ||
+  transitionSnapshot.history[0]!.from !== "CREATED" ||
+  transitionSnapshot.history[0]!.to !== "FUNDED" ||
+  transitionSnapshot.history[0]!.amount !== DEPOSIT_AMOUNT ||
+  transitionSnapshot.history[0]!.at !== new Date(BASE_MS).toISOString()
 ) {
   throw new Error("benchmark fixture failed: single-step transition snapshot shape");
 }
 function checkTransitionStep(restored: Escrow, where: string): void {
   const history = restored.history;
-  const last = history[history.length - 1];
+  const last = history[history.length - 1]!;
   if (
     restored.state !== "MILESTONE_SUBMITTED" ||
     history.length !== transitionSnapshot.history.length + 1 ||
-    last.seq !== transitionSnapshot.history[transitionSnapshot.history.length - 1].seq + 1 ||
+    last.seq !== transitionSnapshot.history[transitionSnapshot.history.length - 1]!.seq + 1 ||
     last.event !== "SUBMIT_MILESTONE" ||
     last.from !== "FUNDED" ||
     last.to !== "MILESTONE_SUBMITTED" ||
@@ -12215,7 +12221,7 @@ function benchTransition(): number {
   if (
     continuedState !== "RELEASED" ||
     continuedLength !== 4 ||
-    continued.history[3].seq !== 4 ||
+    continued.history[3]!.seq !== 4 ||
     historyToNdjson(continued.history) !== historyToNdjson(historyFixture)
   ) {
     throw new Error("benchmark fixture failed: fromHistory continuation gap");
@@ -12256,8 +12262,8 @@ function checkFromHistory(rebuilt: Escrow, where: string): void {
     throw new Error(`benchmark self-check failed: ${where}`);
   }
   for (let i = 0; i < historyFixture.length; i++) {
-    const a = rebuilt.history[i];
-    const b = historyFixture[i];
+    const a = rebuilt.history[i]!;
+    const b = historyFixture[i]!;
     if (
       a.seq !== b.seq ||
       a.event !== b.event ||
@@ -12288,7 +12294,7 @@ const fromHistoryTampered: EscrowHistoryEntry[] = historyFixture.map(
   (e) => ({ ...e }),
 );
 fromHistoryTampered[0] = {
-  ...fromHistoryTampered[0],
+  ...fromHistoryTampered[0]!,
   amount: DEPOSIT_AMOUNT + 1,
 };
 let fromHistoryTamperRejected = false;
@@ -12352,11 +12358,11 @@ function checkVerifyHistoryChain(where: string): void {
   if (!verifyHistoryChain(historyFixture)) {
     throw new Error(`benchmark self-check failed: ${where}`);
   }
-  if (historyFixture[0].prevHash !== GENESIS_PREV_HASH) {
+  if (historyFixture[0]!.prevHash !== GENESIS_PREV_HASH) {
     throw new Error(`benchmark self-check failed: ${where}`);
   }
   for (let i = 1; i < historyFixture.length; i++) {
-    if (historyFixture[i].prevHash !== historyFixture[i - 1].hash) {
+    if (historyFixture[i]!.prevHash !== historyFixture[i - 1]!.hash) {
       throw new Error(`benchmark self-check failed: ${where}`);
     }
   }
@@ -12371,7 +12377,7 @@ const verifyChainTampered: EscrowHistoryEntry[] = historyFixture.map(
   (e) => ({ ...e }),
 );
 verifyChainTampered[1] = {
-  ...verifyChainTampered[1],
+  ...verifyChainTampered[1]!,
   note: "rewritten by an attacker",
 };
 if (verifyHistoryChain(verifyChainTampered)) {
@@ -12410,11 +12416,11 @@ function checkVerifyHistoryChainAuditKey(where: string): void {
   if (verifyHistoryChain(keyedHistoryFixture, AUDIT_KEY) !== true) {
     throw new Error(`benchmark self-check failed: ${where}`);
   }
-  if (keyedHistoryFixture[0].prevHash !== GENESIS_PREV_HASH) {
+  if (keyedHistoryFixture[0]!.prevHash !== GENESIS_PREV_HASH) {
     throw new Error(`benchmark self-check failed: ${where}`);
   }
   for (let i = 1; i < keyedHistoryFixture.length; i++) {
-    if (keyedHistoryFixture[i].prevHash !== keyedHistoryFixture[i - 1].hash) {
+    if (keyedHistoryFixture[i]!.prevHash !== keyedHistoryFixture[i - 1]!.hash) {
       throw new Error(`benchmark self-check failed: ${where}`);
     }
   }
@@ -12428,7 +12434,7 @@ const keyedChainTampered: EscrowHistoryEntry[] = keyedHistoryFixture.map(
   (e) => ({ ...e }),
 );
 keyedChainTampered[1] = {
-  ...keyedChainTampered[1],
+  ...keyedChainTampered[1]!,
   note: "rewritten by an attacker",
 };
 if (verifyHistoryChain(keyedChainTampered, AUDIT_KEY)) {
@@ -12567,12 +12573,12 @@ function checkRenderReportCsv(text: string): void {
   let outflow = 0;
   let net = 0;
   for (let i = 1; i <= 4; i++) {
-    const cols = lines[i].split(",");
+    const cols = lines[i]!.split(",");
     inflow = Math.round((inflow + Number(cols[6])) * 100) / 100;
     outflow = Math.round((outflow + Number(cols[7])) * 100) / 100;
     net = Math.round((net + Number(cols[8])) * 100) / 100;
   }
-  const totalCols = lines[5].split(",");
+  const totalCols = lines[5]!.split(",");
   if (
     totalCols[5] !== "TOTAL" ||
     totalCols[6] !== inflow.toFixed(2) ||
@@ -12685,8 +12691,8 @@ function checkRenderReportJson(text: string): void {
     throw new Error("benchmark self-check failed: renderReportJson");
   }
   for (let i = 0; i < RENDER_JSON_EXPECTED_PARTIES.length; i++) {
-    const expected = RENDER_JSON_EXPECTED_PARTIES[i];
-    const actual = parsed.parties[i];
+    const expected = RENDER_JSON_EXPECTED_PARTIES[i]!;
+    const actual = parsed.parties[i]!;
     if (
       actual.party !== expected[0] ||
       typeof actual.inflow !== "number" ||
@@ -12809,7 +12815,7 @@ checkParseSettlementReportJson(parseSettlementReportJson(REPORT_JSON));
     );
   }
   const firstParse = parseSettlementReportJson(REPORT_JSON);
-  firstParse.parties[0].inflow = -1;
+  firstParse.parties[0]!.inflow = -1;
   checkParseSettlementReportJson(parseSettlementReportJson(REPORT_JSON));
 }
 
@@ -12857,8 +12863,8 @@ function checkParseSettlementReportCsv(parsed: SettlementReportCsv): void {
     );
   }
   for (let i = 0; i < report.parties.length; i++) {
-    const expected = report.parties[i];
-    const actual = parsed.parties[i];
+    const expected = report.parties[i]!;
+    const actual = parsed.parties[i]!;
     if (
       actual.party !== expected.party ||
       actual.label !== expected.label ||
@@ -12909,7 +12915,7 @@ checkParseSettlementReportCsv(parseSettlementReportCsv(REPORT_CSV));
     );
   }
   const firstParse = parseSettlementReportCsv(REPORT_CSV);
-  firstParse.parties[0].inflow = -1;
+  firstParse.parties[0]!.inflow = -1;
   checkParseSettlementReportCsv(parseSettlementReportCsv(REPORT_CSV));
 }
 
@@ -13284,7 +13290,7 @@ async function benchDeliverSettlementWebhookJitter(): Promise<number> {
 function benchSettlementEventDedupe(): number {
   const hitsBefore = dedupe.stats().hits;
   const ops = measure(() => {
-    const id = dedupeIds[dedupeCursor];
+    const id = dedupeIds[dedupeCursor]!;
     dedupeCursor = (dedupeCursor + 1) % dedupeIds.length;
     if (!dedupe.checkAndRecord(id)) {
       throw new Error("benchmark self-check failed: SettlementEventDedupe hit");
@@ -13366,12 +13372,12 @@ function benchSettlementEventDedupeRestore(): number {
       fresh.hits !== 0 ||
       fresh.misses !== 0 ||
       fresh.evictions !== 0 ||
-      !restored.checkAndRecord(dedupeRestoreIds[0]) ||
+      !restored.checkAndRecord(dedupeRestoreIds[0]!) ||
       !restored.checkAndRecord(
-        dedupeRestoreIds[DEDUPE_RESTORE_PREFILL / 2],
+        dedupeRestoreIds[DEDUPE_RESTORE_PREFILL / 2]!,
       ) ||
       !restored.checkAndRecord(
-        dedupeRestoreIds[DEDUPE_RESTORE_PREFILL - 1],
+        dedupeRestoreIds[DEDUPE_RESTORE_PREFILL - 1]!,
       ) ||
       restored.stats().hits !== 3
     ) {
@@ -13490,7 +13496,7 @@ function benchSettlementWebhookOutboxRecord(): number {
   if (
     outboxRecord.size !== WARMUP + ITERATIONS ||
     afterSecond.length !== WARMUP + ITERATIONS ||
-    afterSecond[0].attempts !== 2 ||
+    afterSecond[0]!.attempts !== 2 ||
     outboxRecord.deadLetter().length !== 0
   ) {
     throw new Error(
@@ -13705,7 +13711,7 @@ function benchHistoryFromNdjson(): number {
     const entries = historyFromNdjson(ndjsonFixture);
     if (
       entries.length !== 8 ||
-      entries[7].to !== "RELEASED" ||
+      entries[7]!.to !== "RELEASED" ||
       historyToNdjson(entries) !== ndjsonFixture
     ) {
       throw new Error("benchmark self-check failed: historyFromNdjson");
@@ -14180,8 +14186,8 @@ for (const c of SETTLE_PARTIAL_RELEASE_CASES) {
   checkSettlePartialReleaseCase(settlePartialRelease(c.inputs), c);
 }
 {
-  const first = settlePartialRelease(SETTLE_PARTIAL_RELEASE_CASES[0].inputs);
-  const second = settlePartialRelease(SETTLE_PARTIAL_RELEASE_CASES[1].inputs);
+  const first = settlePartialRelease(SETTLE_PARTIAL_RELEASE_CASES[0]!.inputs);
+  const second = settlePartialRelease(SETTLE_PARTIAL_RELEASE_CASES[1]!.inputs);
   const single = settleRelease({ gross: 10630, proFeeBps: 500 });
   if (
     first.proFee + second.proFee !== single.proFee ||
@@ -14220,8 +14226,8 @@ function benchSettlePartialRelease(): number {
     // Per-iteration self-check: the two golden tranches' fees and
     // nets sum back to the single-release split, so a split release
     // never double-charges the fee.
-    const first = settlePartialRelease(SETTLE_PARTIAL_RELEASE_CASES[0].inputs);
-    const second = settlePartialRelease(SETTLE_PARTIAL_RELEASE_CASES[1].inputs);
+    const first = settlePartialRelease(SETTLE_PARTIAL_RELEASE_CASES[0]!.inputs);
+    const second = settlePartialRelease(SETTLE_PARTIAL_RELEASE_CASES[1]!.inputs);
     const single = settleRelease({ gross: 10630, proFeeBps: 500 });
     if (
       first.proFee + second.proFee !== single.proFee ||
@@ -14364,8 +14370,8 @@ function checkSettlePartialReleasesCase(
     throw new Error("benchmark self-check failed: settlePartialReleases");
   }
   for (let i = 0; i < expected.tranches.length; i++) {
-    const tranche = result.releases[i];
-    const want = expected.tranches[i];
+    const tranche = result.releases[i]!;
+    const want = expected.tranches[i]!;
     const wantCredits = i === 0 ? (expected.inputs.referralCredits ?? 0) : 0;
     if (
       tranche.released !== expected.inputs.releases[i] ||
@@ -14391,16 +14397,16 @@ for (const c of SETTLE_PARTIAL_RELEASES_CASES) {
   checkSettlePartialReleasesCase(settlePartialReleases(c.inputs), c);
 }
 {
-  const golden = SETTLE_PARTIAL_RELEASES_CASES[0];
+  const golden = SETTLE_PARTIAL_RELEASES_CASES[0]!;
   const batch = settlePartialReleases(golden.inputs);
   const first = settlePartialRelease({
     gross: golden.inputs.gross,
-    released: golden.inputs.releases[0],
+    released: golden.inputs.releases[0]!,
     proFeeBps: golden.inputs.proFeeBps,
   });
   const second = settlePartialRelease({
-    gross: golden.inputs.gross - golden.inputs.releases[0],
-    released: golden.inputs.releases[1],
+    gross: golden.inputs.gross - golden.inputs.releases[0]!,
+    released: golden.inputs.releases[1]!,
     proFeeBps: golden.inputs.proFeeBps,
   });
   const single = settleRelease({
@@ -14408,10 +14414,10 @@ for (const c of SETTLE_PARTIAL_RELEASES_CASES) {
     proFeeBps: golden.inputs.proFeeBps,
   });
   if (
-    first.proFee !== batch.releases[0].proFee ||
-    first.net !== batch.releases[0].net ||
-    second.proFee !== batch.releases[1].proFee ||
-    second.net !== batch.releases[1].net ||
+    first.proFee !== batch.releases[0]!.proFee ||
+    first.net !== batch.releases[0]!.net ||
+    second.proFee !== batch.releases[1]!.proFee ||
+    second.net !== batch.releases[1]!.net ||
     batch.totalProFee !== single.proFee ||
     batch.totalNet !== single.net
   ) {
@@ -14442,16 +14448,16 @@ function benchSettlePartialReleases(): number {
     // single settlePartialRelease helper tranche for tranche, and the
     // batch totals match the single-release split, so batching a
     // release never changes its fee or net.
-    const golden = SETTLE_PARTIAL_RELEASES_CASES[0];
+    const golden = SETTLE_PARTIAL_RELEASES_CASES[0]!;
     const batch = settlePartialReleases(golden.inputs);
     const first = settlePartialRelease({
       gross: golden.inputs.gross,
-      released: golden.inputs.releases[0],
+      released: golden.inputs.releases[0]!,
       proFeeBps: golden.inputs.proFeeBps,
     });
     const second = settlePartialRelease({
-      gross: golden.inputs.gross - golden.inputs.releases[0],
-      released: golden.inputs.releases[1],
+      gross: golden.inputs.gross - golden.inputs.releases[0]!,
+      released: golden.inputs.releases[1]!,
       proFeeBps: golden.inputs.proFeeBps,
     });
     const single = settleRelease({
@@ -14459,10 +14465,10 @@ function benchSettlePartialReleases(): number {
       proFeeBps: golden.inputs.proFeeBps,
     });
     if (
-      first.proFee !== batch.releases[0].proFee ||
-      first.net !== batch.releases[0].net ||
-      second.proFee !== batch.releases[1].proFee ||
-      second.net !== batch.releases[1].net ||
+      first.proFee !== batch.releases[0]!.proFee ||
+      first.net !== batch.releases[0]!.net ||
+      second.proFee !== batch.releases[1]!.proFee ||
+      second.net !== batch.releases[1]!.net ||
       batch.totalProFee !== single.proFee ||
       batch.totalNet !== single.net
     ) {
@@ -14642,8 +14648,8 @@ function checkSettlePartialReleasesCentsCase(
     );
   }
   for (let i = 0; i < expected.tranches.length; i++) {
-    const tranche = result.releases[i];
-    const want = expected.tranches[i];
+    const tranche = result.releases[i]!;
+    const want = expected.tranches[i]!;
     const wantCredits =
       i === 0 ? (expected.inputs.referralCreditsCents ?? 0) : 0;
     if (
@@ -14679,17 +14685,17 @@ for (const c of SETTLE_PARTIAL_RELEASES_CENTS_CASES) {
   );
 }
 {
-  const golden = SETTLE_PARTIAL_RELEASES_CENTS_CASES[0];
+  const golden = SETTLE_PARTIAL_RELEASES_CENTS_CASES[0]!;
   const batch = settlePartialReleasesCents(golden.inputs);
   const first = settlePartialReleaseCents({
     grossCents: golden.inputs.grossCents,
-    releasedCents: golden.inputs.releasesCents[0],
+    releasedCents: golden.inputs.releasesCents[0]!,
     proFeeBps: golden.inputs.proFeeBps,
   });
   const second = settlePartialReleaseCents({
     grossCents:
-      golden.inputs.grossCents - golden.inputs.releasesCents[0],
-    releasedCents: golden.inputs.releasesCents[1],
+      golden.inputs.grossCents - golden.inputs.releasesCents[0]!,
+    releasedCents: golden.inputs.releasesCents[1]!,
     proFeeBps: golden.inputs.proFeeBps,
   });
   const single = settleReleaseCents({
@@ -14702,10 +14708,10 @@ for (const c of SETTLE_PARTIAL_RELEASES_CENTS_CASES) {
     proFeeBps: golden.inputs.proFeeBps,
   });
   if (
-    first.proFeeCents !== batch.releases[0].proFeeCents ||
-    first.netCents !== batch.releases[0].netCents ||
-    second.proFeeCents !== batch.releases[1].proFeeCents ||
-    second.netCents !== batch.releases[1].netCents ||
+    first.proFeeCents !== batch.releases[0]!.proFeeCents ||
+    first.netCents !== batch.releases[0]!.netCents ||
+    second.proFeeCents !== batch.releases[1]!.proFeeCents ||
+    second.netCents !== batch.releases[1]!.netCents ||
     batch.totalProFeeCents !== single.proFeeCents ||
     batch.totalNetCents !== single.netCents ||
     batch.totalProFeeCents !== dollar.totalProFee * 100 ||
@@ -14719,7 +14725,7 @@ for (const c of SETTLE_PARTIAL_RELEASES_CENTS_CASES) {
   }
 }
 {
-  const bound = SETTLE_PARTIAL_RELEASES_CENTS_CASES[3];
+  const bound = SETTLE_PARTIAL_RELEASES_CENTS_CASES[3]!;
   const batch = settlePartialReleasesCents(bound.inputs);
   const oneShot = settleReleaseCents({
     grossCents: bound.totalReleasedCents,
@@ -14768,17 +14774,17 @@ function benchSettlePartialReleasesCents(): number {
     // above the one-shot fee on the same 10 cents — the divergence
     // bound attained, so batching a release never silently changes
     // its fee or net by more than the pinned bound.
-    const golden = SETTLE_PARTIAL_RELEASES_CENTS_CASES[0];
+    const golden = SETTLE_PARTIAL_RELEASES_CENTS_CASES[0]!;
     const batch = settlePartialReleasesCents(golden.inputs);
     const first = settlePartialReleaseCents({
       grossCents: golden.inputs.grossCents,
-      releasedCents: golden.inputs.releasesCents[0],
+      releasedCents: golden.inputs.releasesCents[0]!,
       proFeeBps: golden.inputs.proFeeBps,
     });
     const second = settlePartialReleaseCents({
       grossCents:
-        golden.inputs.grossCents - golden.inputs.releasesCents[0],
-      releasedCents: golden.inputs.releasesCents[1],
+        golden.inputs.grossCents - golden.inputs.releasesCents[0]!,
+      releasedCents: golden.inputs.releasesCents[1]!,
       proFeeBps: golden.inputs.proFeeBps,
     });
     const single = settleReleaseCents({
@@ -14786,10 +14792,10 @@ function benchSettlePartialReleasesCents(): number {
       proFeeBps: golden.inputs.proFeeBps,
     });
     if (
-      first.proFeeCents !== batch.releases[0].proFeeCents ||
-      first.netCents !== batch.releases[0].netCents ||
-      second.proFeeCents !== batch.releases[1].proFeeCents ||
-      second.netCents !== batch.releases[1].netCents ||
+      first.proFeeCents !== batch.releases[0]!.proFeeCents ||
+      first.netCents !== batch.releases[0]!.netCents ||
+      second.proFeeCents !== batch.releases[1]!.proFeeCents ||
+      second.netCents !== batch.releases[1]!.netCents ||
       batch.totalProFeeCents !== single.proFeeCents ||
       batch.totalNetCents !== single.netCents
     ) {
@@ -14797,7 +14803,7 @@ function benchSettlePartialReleasesCents(): number {
         "benchmark self-check failed: settlePartialReleasesCents tranche cross-check",
       );
     }
-    const bound = SETTLE_PARTIAL_RELEASES_CENTS_CASES[3];
+    const bound = SETTLE_PARTIAL_RELEASES_CENTS_CASES[3]!;
     const boundBatch = settlePartialReleasesCents(bound.inputs);
     const oneShot = settleReleaseCents({
       grossCents: bound.totalReleasedCents,
@@ -14907,7 +14913,7 @@ for (const c of SETTLE_ARBITRATION_SPLIT_CENTS_CASES) {
   );
 }
 {
-  const golden = SETTLE_ARBITRATION_SPLIT_CENTS_CASES[0];
+  const golden = SETTLE_ARBITRATION_SPLIT_CENTS_CASES[0]!;
   const split = settleArbitrationSplitCents(golden.inputs);
   const leg = settlePartialReleaseCents({
     grossCents: golden.inputs.grossCents,
@@ -14960,7 +14966,7 @@ function benchSettleArbitrationSplitCents(): number {
     // iteration re-checks the split against its hand-written
     // expectations and the creator leg against the independent
     // settlePartialReleaseCents call on the same amount.
-    const golden = SETTLE_ARBITRATION_SPLIT_CENTS_CASES[0];
+    const golden = SETTLE_ARBITRATION_SPLIT_CENTS_CASES[0]!;
     const split = settleArbitrationSplitCents(golden.inputs);
     checkSettleArbitrationSplitCentsCase(split, golden);
     const leg = settlePartialReleaseCents({
@@ -15071,7 +15077,7 @@ for (const c of SETTLE_ARBITRATION_SPLIT_CASES) {
   checkSettleArbitrationSplitCase(settleArbitrationSplit(c.inputs), c);
 }
 {
-  const golden = SETTLE_ARBITRATION_SPLIT_CASES[0];
+  const golden = SETTLE_ARBITRATION_SPLIT_CASES[0]!;
   const split = settleArbitrationSplit(golden.inputs);
   const leg = settlePartialRelease({
     gross: golden.inputs.gross,
@@ -15124,7 +15130,7 @@ function benchSettleArbitrationSplit(): number {
     // iteration re-checks the split against its hand-written
     // expectations and the creator leg against the independent
     // settlePartialRelease call on the same amount.
-    const golden = SETTLE_ARBITRATION_SPLIT_CASES[0];
+    const golden = SETTLE_ARBITRATION_SPLIT_CASES[0]!;
     const split = settleArbitrationSplit(golden.inputs);
     checkSettleArbitrationSplitCase(split, golden);
     const leg = settlePartialRelease({
@@ -15230,9 +15236,9 @@ function checkReconcileSettlements(
     result.ledgerOnly.map((r) => r.escrowId).join(",") !==
       "BENCH-RECONCILE-LEDGER-ONLY" ||
     result.amountMismatch.length !== 1 ||
-    result.amountMismatch[0].report.escrowId !== "BENCH-RECONCILE-MISMATCH" ||
-    result.amountMismatch[0].reportAmount !== 10630 ||
-    result.amountMismatch[0].ledgerAmount !== 10000 ||
+    result.amountMismatch[0]!.report.escrowId !== "BENCH-RECONCILE-MISMATCH" ||
+    result.amountMismatch[0]!.reportAmount !== 10630 ||
+    result.amountMismatch[0]!.ledgerAmount !== 10000 ||
     matchedTotal !== 10630
   ) {
     throw new Error("benchmark self-check failed: reconcileSettlements");
@@ -15308,9 +15314,9 @@ function checkDiffEscrowSnapshots(
     diff.historyAppended?.fromSeq !== 22 ||
     diff.historyAppended?.toSeq !== 23 ||
     diff.historyAppended?.entries.length !== 2 ||
-    diff.historyAppended?.entries[0].event !== "FUND" ||
+    diff.historyAppended?.entries[0]!.event !== "FUND" ||
     diff.historyAppended?.entries[0].amount !== 100 ||
-    diff.historyAppended?.entries[1].event !== "SUBMIT_MILESTONE"
+    diff.historyAppended?.entries[1]!.event !== "SUBMIT_MILESTONE"
   ) {
     throw new Error("benchmark self-check failed: diffEscrowSnapshots");
   }
@@ -15326,7 +15332,7 @@ if (Object.keys(diffEscrowSnapshots(DIFF_BEFORE, DIFF_BEFORE)).length !== 0) {
   );
 }
 const DIFF_TAMPERED = JSON.parse(JSON.stringify(DIFF_AFTER)) as typeof DIFF_AFTER;
-DIFF_TAMPERED.history[0].amount = 10631;
+DIFF_TAMPERED.history[0]!.amount = 10631;
 try {
   diffEscrowSnapshots(DIFF_BEFORE, DIFF_TAMPERED);
   throw new Error(
@@ -15385,7 +15391,7 @@ function buildQuorumDiffSnapshot(
   });
   for (let i = 0; i < QUORUM_DIFF_APPROVAL_COUNT; i++) {
     clockMs = BASE_MS + i * 1000;
-    quorum.approve(QUORUM_SIGNERS[i]);
+    quorum.approve(QUORUM_SIGNERS[i]!);
   }
   return quorum.snapshot();
 }
@@ -15738,28 +15744,28 @@ function checkParsedSettlementReportsSummary(
     parsed.totalRemaining !== 0 ||
     parsed.balanced !== true ||
     parsed.parties.length !== 4 ||
-    parsed.parties[0].party !== "sponsor" ||
-    parsed.parties[0].inflow !== 10630 ||
-    parsed.parties[0].outflow !== 31890 ||
-    parsed.parties[0].net !== -21260 ||
-    parsed.parties[1].party !== "creator" ||
-    parsed.parties[1].inflow !== 20197 ||
-    parsed.parties[1].outflow !== 0 ||
-    parsed.parties[1].net !== 20197 ||
-    parsed.parties[2].party !== "platform" ||
-    parsed.parties[2].inflow !== 1063 ||
-    parsed.parties[2].outflow !== 0 ||
-    parsed.parties[2].net !== 1063 ||
-    parsed.parties[3].party !== "referrer" ||
-    parsed.parties[3].inflow !== 0 ||
-    parsed.parties[3].outflow !== 0 ||
-    parsed.parties[3].net !== 0 ||
+    parsed.parties[0]!.party !== "sponsor" ||
+    parsed.parties[0]!.inflow !== 10630 ||
+    parsed.parties[0]!.outflow !== 31890 ||
+    parsed.parties[0]!.net !== -21260 ||
+    parsed.parties[1]!.party !== "creator" ||
+    parsed.parties[1]!.inflow !== 20197 ||
+    parsed.parties[1]!.outflow !== 0 ||
+    parsed.parties[1]!.net !== 20197 ||
+    parsed.parties[2]!.party !== "platform" ||
+    parsed.parties[2]!.inflow !== 1063 ||
+    parsed.parties[2]!.outflow !== 0 ||
+    parsed.parties[2]!.net !== 1063 ||
+    parsed.parties[3]!.party !== "referrer" ||
+    parsed.parties[3]!.inflow !== 0 ||
+    parsed.parties[3]!.outflow !== 0 ||
+    parsed.parties[3]!.net !== 0 ||
     Object.keys(parsed.byCurrency).join(",") !== "UNSPECIFIED" ||
-    parsed.byCurrency.UNSPECIFIED.reports !== 3 ||
-    parsed.byCurrency.UNSPECIFIED.totalDeposit !== 31890 ||
-    parsed.byCurrency.UNSPECIFIED.totalInflow !== 31890 ||
-    parsed.byCurrency.UNSPECIFIED.totalOutflow !== 31890 ||
-    parsed.byCurrency.UNSPECIFIED.totalRemaining !== 0
+    parsed.byCurrency.UNSPECIFIED!.reports !== 3 ||
+    parsed.byCurrency.UNSPECIFIED!.totalDeposit !== 31890 ||
+    parsed.byCurrency.UNSPECIFIED!.totalInflow !== 31890 ||
+    parsed.byCurrency.UNSPECIFIED!.totalOutflow !== 31890 ||
+    parsed.byCurrency.UNSPECIFIED!.totalRemaining !== 0
   ) {
     throw new Error(
       `benchmark self-check failed: ${label} summary equality`,
@@ -15846,7 +15852,7 @@ checkParsedSettlementReportsSummaryJson(
     );
   }
   const firstCsvParse = parseSettlementReportsSummaryCsv(SUMMARY_CSV);
-  firstCsvParse.parties[0].inflow = -1;
+  firstCsvParse.parties[0]!.inflow = -1;
   checkParsedSettlementReportsSummary(
     parseSettlementReportsSummaryCsv(SUMMARY_CSV),
     SUMMARY_CSV,
@@ -15854,7 +15860,7 @@ checkParsedSettlementReportsSummaryJson(
     "parseSettlementReportsSummaryCsv",
   );
   const firstJsonParse = parseSettlementReportsSummaryJson(SUMMARY_JSON);
-  firstJsonParse.parties[0].inflow = -1;
+  firstJsonParse.parties[0]!.inflow = -1;
   checkParsedSettlementReportsSummaryJson(
     parseSettlementReportsSummaryJson(SUMMARY_JSON),
   );
@@ -15946,28 +15952,28 @@ function checkRenderedSettlementReportsSummaryJson(text: string): void {
     parsed.totalRemaining !== 0 ||
     parsed.balanced !== true ||
     parsed.parties.length !== 4 ||
-    parsed.parties[0].party !== "sponsor" ||
-    parsed.parties[0].inflow !== 10630 ||
-    parsed.parties[0].outflow !== 31890 ||
-    parsed.parties[0].net !== -21260 ||
-    parsed.parties[1].party !== "creator" ||
-    parsed.parties[1].inflow !== 20197 ||
-    parsed.parties[1].outflow !== 0 ||
-    parsed.parties[1].net !== 20197 ||
-    parsed.parties[2].party !== "platform" ||
-    parsed.parties[2].inflow !== 1063 ||
-    parsed.parties[2].outflow !== 0 ||
-    parsed.parties[2].net !== 1063 ||
-    parsed.parties[3].party !== "referrer" ||
-    parsed.parties[3].inflow !== 0 ||
-    parsed.parties[3].outflow !== 0 ||
-    parsed.parties[3].net !== 0 ||
+    parsed.parties[0]!.party !== "sponsor" ||
+    parsed.parties[0]!.inflow !== 10630 ||
+    parsed.parties[0]!.outflow !== 31890 ||
+    parsed.parties[0]!.net !== -21260 ||
+    parsed.parties[1]!.party !== "creator" ||
+    parsed.parties[1]!.inflow !== 20197 ||
+    parsed.parties[1]!.outflow !== 0 ||
+    parsed.parties[1]!.net !== 20197 ||
+    parsed.parties[2]!.party !== "platform" ||
+    parsed.parties[2]!.inflow !== 1063 ||
+    parsed.parties[2]!.outflow !== 0 ||
+    parsed.parties[2]!.net !== 1063 ||
+    parsed.parties[3]!.party !== "referrer" ||
+    parsed.parties[3]!.inflow !== 0 ||
+    parsed.parties[3]!.outflow !== 0 ||
+    parsed.parties[3]!.net !== 0 ||
     Object.keys(parsed.byCurrency).join(",") !== "UNSPECIFIED" ||
-    parsed.byCurrency.UNSPECIFIED.reports !== 3 ||
-    parsed.byCurrency.UNSPECIFIED.totalDeposit !== 31890 ||
-    parsed.byCurrency.UNSPECIFIED.totalInflow !== 31890 ||
-    parsed.byCurrency.UNSPECIFIED.totalOutflow !== 31890 ||
-    parsed.byCurrency.UNSPECIFIED.totalRemaining !== 0
+    parsed.byCurrency.UNSPECIFIED!.reports !== 3 ||
+    parsed.byCurrency.UNSPECIFIED!.totalDeposit !== 31890 ||
+    parsed.byCurrency.UNSPECIFIED!.totalInflow !== 31890 ||
+    parsed.byCurrency.UNSPECIFIED!.totalOutflow !== 31890 ||
+    parsed.byCurrency.UNSPECIFIED!.totalRemaining !== 0
   ) {
     throw new Error(
       "benchmark self-check failed: renderSettlementReportsSummaryJson summary equality",
@@ -16336,8 +16342,8 @@ function checkApprovalStatements(label: string): void {
   // signature for dao-1 can never verify as dao-2's).
   const seen = new Set<string>();
   for (let i = 0; i < APPROVAL_STATEMENT_SIGNERS.length; i++) {
-    const statement = approvalStatement(APPROVAL_STATEMENT_SIGNERS[i]);
-    const expected = Buffer.from(APPROVAL_STATEMENT_EXPECTED[i], "utf8");
+    const statement = approvalStatement(APPROVAL_STATEMENT_SIGNERS[i]!);
+    const expected = Buffer.from(APPROVAL_STATEMENT_EXPECTED[i]!, "utf8");
     if (!statement.equals(expected)) {
       throw new Error(
         `benchmark self-check failed (${label}): approvalStatement(${APPROVAL_STATEMENT_SIGNERS[i]}): expected ${APPROVAL_STATEMENT_EXPECTED[i]}, got ${statement.toString("utf8")}`,
@@ -16391,12 +16397,12 @@ const APPROVE_SIGNED_PUBLIC_KEYS: Record<
 > = Object.fromEntries(
   APPROVE_SIGNED_SIGNERS.map((id, i) => [
     id,
-    APPROVE_SIGNED_KEYS[i].publicKey,
+    APPROVE_SIGNED_KEYS[i]!.publicKey,
   ]),
 );
 const APPROVE_SIGNED_SIGNATURES: readonly Buffer[] =
   APPROVE_SIGNED_SIGNERS.map((id, i) =>
-    sign(null, approvalStatement(id), APPROVE_SIGNED_KEYS[i].privateKey),
+    sign(null, approvalStatement(id), APPROVE_SIGNED_KEYS[i]!.privateKey),
   );
 if (
   APPROVE_SIGNED_SIGNERS.length !== APPROVE_SIGNED_THRESHOLD ||
@@ -16424,8 +16430,8 @@ function runSignedQuorumToThreshold(): Quorum {
   });
   for (let i = 0; i < APPROVE_SIGNED_THRESHOLD; i++) {
     quorum.approveSigned(
-      APPROVE_SIGNED_SIGNERS[i],
-      APPROVE_SIGNED_SIGNATURES[i],
+      APPROVE_SIGNED_SIGNERS[i]!,
+      APPROVE_SIGNED_SIGNATURES[i]!,
     );
     quorum.hasQuorum();
   }
@@ -16480,12 +16486,12 @@ function checkApproveSignedWrongKeySignature(): void {
   });
   const wrongKeySignature = sign(
     null,
-    approvalStatement(APPROVE_SIGNED_SIGNERS[0]),
-    APPROVE_SIGNED_KEYS[1].privateKey,
+    approvalStatement(APPROVE_SIGNED_SIGNERS[0]!),
+    APPROVE_SIGNED_KEYS[1]!.privateKey,
   );
   let threw: unknown = null;
   try {
-    probe.approveSigned(APPROVE_SIGNED_SIGNERS[0], wrongKeySignature);
+    probe.approveSigned(APPROVE_SIGNED_SIGNERS[0]!, wrongKeySignature);
   } catch (error) {
     threw = error;
   }
@@ -16864,7 +16870,7 @@ function buildStrictSubmittedEscrow(id: string): Escrow {
 }
 
 function checkVerifyEvidencePass(escrow: Escrow, where: string): void {
-  const last = escrow.history[escrow.history.length - 1];
+  const last = escrow.history[escrow.history.length - 1]!;
   if (
     escrow.state !== "VERIFIED" ||
     escrow.history.length !== 3 ||
@@ -16937,7 +16943,7 @@ function runVerifyEvidencePass(): Escrow {
   const state = plain.dispatch("VERIFY_PASS", undefined, undefined, {
     at: new Date(BASE_MS + 2000).toISOString(),
   });
-  const last = plain.history[plain.history.length - 1];
+  const last = plain.history[plain.history.length - 1]!;
   if (
     state !== "VERIFIED" ||
     plain.history.length !== 3 ||
@@ -17033,7 +17039,8 @@ function runCappedFunding(): Escrow {
 }
 
 function checkCappedFunding(escrow: Escrow, where: string): void {
-  const [first, second] = escrow.history;
+  const first = escrow.history[0]!;
+  const second = escrow.history[1]!;
   if (
     escrow.state !== "FUNDED" ||
     escrow.history.length !== 2 ||
@@ -17087,7 +17094,7 @@ function checkCappedFunding(escrow: Escrow, where: string): void {
   const state = capped.dispatch("FUND", undefined, undefined, {
     at: new Date(BASE_MS + 2000).toISOString(),
   });
-  const last = capped.history[capped.history.length - 1];
+  const last = capped.history[capped.history.length - 1]!;
   let capError = "";
   try {
     capped.dispatch("FUND", undefined, 0.01, {
@@ -17121,8 +17128,8 @@ function checkCappedFunding(escrow: Escrow, where: string): void {
   if (
     uncapped.state !== "FUNDED" ||
     uncapped.history.length !== 2 ||
-    uncapped.history[0].amount !== 100_000_000 ||
-    uncapped.history[1].amount !== 999_999_999
+    uncapped.history[0]!.amount !== 100_000_000 ||
+    uncapped.history[1]!.amount !== 999_999_999
   ) {
     throw new Error(
       "benchmark fixture failed: maxDeposit uncapped behavior mismatch",
@@ -17215,7 +17222,9 @@ function runVisitBudgetRound(): Escrow {
 }
 
 function checkVisitBudgetRound(escrow: Escrow, where: string): void {
-  const [first, second, third] = escrow.history;
+  const first = escrow.history[0]!;
+  const second = escrow.history[1]!;
+  const third = escrow.history[2]!;
   if (
     escrow.state !== "FUNDED" ||
     escrow.visitCount("FUNDED") !== MAX_VISITS_BUDGET ||
@@ -17673,7 +17682,7 @@ function buildExpectedSeqEscrow(id: string): Escrow {
 }
 
 function checkExpectedSeqAdvance(escrow: Escrow, where: string): void {
-  const last = escrow.history[escrow.history.length - 1];
+  const last = escrow.history[escrow.history.length - 1]!;
   if (
     escrow.state !== "VERIFIED" ||
     escrow.history.length !== 3 ||
@@ -17736,7 +17745,7 @@ function runExpectedSeqDispatch(): Escrow {
     at: new Date(BASE_MS).toISOString(),
     expectedSeq: 0,
   });
-  const only = empty.history[0];
+  const only = empty.history[0]!;
   if (
     state !== "FUNDED" ||
     empty.history.length !== 1 ||
@@ -17877,7 +17886,7 @@ function checkIdempotencyKeyDispatch(
   run: IdempotencyKeyRun,
   where: string,
 ): void {
-  const last = run.escrow.history[run.escrow.history.length - 1];
+  const last = run.escrow.history[run.escrow.history.length - 1]!;
   if (
     run.firstState !== "FUNDED" ||
     run.dupState !== run.firstState ||
@@ -18055,7 +18064,7 @@ function runRolePolicyDispatch(): RolePolicyRun {
 }
 
 function checkRolePolicyDispatch(run: RolePolicyRun, where: string): void {
-  const last = run.escrow.history[run.escrow.history.length - 1];
+  const last = run.escrow.history[run.escrow.history.length - 1]!;
   if (
     run.historyLengthAfterRejection !== 2 ||
     run.arbitratedState !== "RELEASED" ||
@@ -18111,7 +18120,7 @@ checkRolePolicyDispatch(runRolePolicyDispatch(), "rolePolicy fixture");
     anonymousError !== ROLE_POLICY_MISSING_ACTOR_ERROR ||
     anonymous.history.length !== 3 ||
     anonymousState !== "RELEASED" ||
-    anonymous.history[2].actor !== "moderator"
+    anonymous.history[2]!.actor !== "moderator"
   ) {
     throw new Error(
       "benchmark fixture failed: rolePolicy missing-actor mismatch",
@@ -18226,7 +18235,7 @@ function checkArbitrationRolePolicy(
   run: ArbitrationRolePolicyRun,
   where: string,
 ): void {
-  const last = run.escrow.history[run.escrow.history.length - 1];
+  const last = run.escrow.history[run.escrow.history.length - 1]!;
   if (
     run.historyLengthAfterRejection !== 2 ||
     run.arbitratedState !== "RELEASED" ||
@@ -18269,7 +18278,7 @@ checkArbitrationRolePolicy(
     now: () => BASE_MS,
   });
   for (let i = 0; i < QUORUM_THRESHOLD - 1; i++) {
-    shortQuorum.approve(QUORUM_SIGNERS[i]);
+    shortQuorum.approve(QUORUM_SIGNERS[i]!);
   }
   let shortError = "";
   try {

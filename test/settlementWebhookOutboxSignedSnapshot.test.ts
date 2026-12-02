@@ -160,7 +160,7 @@ test("envelope carries no secret", () => {
 test("tampered attempts count is rejected and no outbox is produced", () => {
   const { outbox } = seededOutbox();
   const envelope = outbox.exportSignedSnapshot(SECRET);
-  envelope.snapshot.entries[0].attempts = 1;
+  envelope.snapshot.entries[0]!.attempts = 1;
   assert.throws(
     () =>
       SettlementWebhookOutbox.restoreSignedSnapshot(envelope, SECRET, {
@@ -185,7 +185,7 @@ test("tampered attempts count is rejected and no outbox is produced", () => {
 test("tampered dead-letter attempts count is rejected", () => {
   const { outbox } = seededOutbox();
   const envelope = outbox.exportSignedSnapshot(SECRET);
-  envelope.snapshot.entries[1].attempts = 2;
+  envelope.snapshot.entries[1]!.attempts = 2;
   assert.throws(
     () =>
       SettlementWebhookOutbox.restoreSignedSnapshot(envelope, SECRET, {
@@ -199,7 +199,7 @@ test("tampered dead-letter attempts count is rejected", () => {
 test("tampered lastError is rejected", () => {
   const { outbox } = seededOutbox();
   const envelope = outbox.exportSignedSnapshot(SECRET);
-  envelope.snapshot.entries[0].lastError = "forged reason";
+  envelope.snapshot.entries[0]!.lastError = "forged reason";
   assert.throws(
     () =>
       SettlementWebhookOutbox.restoreSignedSnapshot(envelope, SECRET, {
@@ -212,7 +212,7 @@ test("tampered lastError is rejected", () => {
 test("tampered lastAt is rejected", () => {
   const { outbox } = seededOutbox();
   const envelope = outbox.exportSignedSnapshot(SECRET);
-  envelope.snapshot.entries[0].lastAt = 1_000_001;
+  envelope.snapshot.entries[0]!.lastAt = 1_000_001;
   assert.throws(
     () =>
       SettlementWebhookOutbox.restoreSignedSnapshot(envelope, SECRET, {
@@ -225,7 +225,7 @@ test("tampered lastAt is rejected", () => {
 test("tampered endpoint is rejected", () => {
   const { outbox } = seededOutbox();
   const envelope = outbox.exportSignedSnapshot(SECRET);
-  envelope.snapshot.entries[0].endpoint = "https://evil.example/hooks";
+  envelope.snapshot.entries[0]!.endpoint = "https://evil.example/hooks";
   assert.throws(
     () =>
       SettlementWebhookOutbox.restoreSignedSnapshot(envelope, SECRET, {
@@ -238,7 +238,7 @@ test("tampered endpoint is rejected", () => {
 test("tampered eventId is rejected", () => {
   const { outbox } = seededOutbox();
   const envelope = outbox.exportSignedSnapshot(SECRET);
-  envelope.snapshot.entries[0].eventId = "evt-forged";
+  envelope.snapshot.entries[0]!.eventId = "evt-forged";
   assert.throws(
     () =>
       SettlementWebhookOutbox.restoreSignedSnapshot(envelope, SECRET, {

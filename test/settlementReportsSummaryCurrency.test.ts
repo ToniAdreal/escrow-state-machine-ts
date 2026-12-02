@@ -200,20 +200,20 @@ test("per-bucket figures reproduce the underlying reports' own figures", () => {
     inputsFor(released("c-repro-usd"), "USD"),
     inputsFor(refunded("c-repro-eur"), "EUR"),
   ]);
-  const usdReport = results[0].report!;
-  const eurReport = results[1].report!;
+  const usdReport = results[0]!.report!;
+  const eurReport = results[1]!.report!;
   const s = summarizeSettlementReports(results);
-  assert.equal(s.byCurrency.USD.totalDeposit, usdReport.deposit.deposit);
-  assert.equal(s.byCurrency.USD.totalInflow, usdReport.totalInflow);
-  assert.equal(s.byCurrency.USD.totalOutflow, usdReport.totalOutflow);
-  assert.equal(s.byCurrency.EUR.totalDeposit, eurReport.deposit.deposit);
-  assert.equal(s.byCurrency.EUR.totalInflow, eurReport.totalInflow);
-  assert.equal(s.byCurrency.EUR.totalOutflow, eurReport.totalOutflow);
+  assert.equal(s.byCurrency.USD!.totalDeposit, usdReport.deposit.deposit);
+  assert.equal(s.byCurrency.USD!.totalInflow, usdReport.totalInflow);
+  assert.equal(s.byCurrency.USD!.totalOutflow, usdReport.totalOutflow);
+  assert.equal(s.byCurrency.EUR!.totalDeposit, eurReport.deposit.deposit);
+  assert.equal(s.byCurrency.EUR!.totalInflow, eurReport.totalInflow);
+  assert.equal(s.byCurrency.EUR!.totalOutflow, eurReport.totalOutflow);
   // A released report's bucket still carries its own fee split; a
   // refunded report's bucket is the sponsor's full return.
-  assert.equal(usdReport.parties[1].inflow, 10098.5);
-  assert.equal(usdReport.parties[2].inflow, 531.5);
-  assert.equal(eurReport.parties[0].inflow, 10630);
+  assert.equal(usdReport.parties[1]!.inflow, 10098.5);
+  assert.equal(usdReport.parties[2]!.inflow, 531.5);
+  assert.equal(eurReport.parties[0]!.inflow, 10630);
 });
 
 function fakeRefunded(id: string, amount: number, currency?: string): SettlementReportResult {
@@ -250,9 +250,9 @@ test("cent precision per bucket: 0.1 + 0.2 aggregates to exactly 0.3 in USD only
     fakeRefunded("c-cent-2", 0.2, "USD"),
     fakeRefunded("c-cent-3", 0.1, "EUR"),
   ]);
-  assert.equal(s.byCurrency.USD.totalDeposit, 0.3);
-  assert.equal(s.byCurrency.USD.totalInflow, 0.3);
-  assert.equal(s.byCurrency.EUR.totalDeposit, 0.1);
+  assert.equal(s.byCurrency.USD!.totalDeposit, 0.3);
+  assert.equal(s.byCurrency.USD!.totalInflow, 0.3);
+  assert.equal(s.byCurrency.EUR!.totalDeposit, 0.1);
   // Top-level still sums raw figures across currencies (0.4), by design.
   assert.equal(s.totalDeposit, 0.4);
 });

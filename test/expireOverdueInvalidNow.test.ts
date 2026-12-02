@@ -110,9 +110,9 @@ describe("expireOverdueEscrows invalid now", () => {
     const escrow = fundedWithDeadline("valid-now-still-works");
     const results = expireOverdueEscrows([escrow], NOW);
     assert.equal(results.length, 1);
-    assert.equal(results[0].expired, true);
-    assert.equal(results[0].error, undefined);
+    assert.equal(results[0]!.expired, true);
+    assert.equal(results[0]!.error, undefined);
     assert.equal(escrow.state, "EXPIRED");
-    assert.equal(results[0].entry?.at, NOW.toISOString());
+    assert.equal(results[0]!.entry?.at, NOW.toISOString());
   });
 });

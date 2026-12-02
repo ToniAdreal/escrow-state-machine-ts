@@ -80,8 +80,8 @@ test("distinct escrowIds still batch normally", () => {
   const exp = expired("dup-ok-2");
   const results = buildSettlementReports([inputsFor(rel), inputsFor(exp)]);
   assert.equal(results.length, 2);
-  assert.equal(results[0].report?.outcome, "released");
-  assert.equal(results[1].report?.outcome, "expired");
+  assert.equal(results[0]!.report?.outcome, "released");
+  assert.equal(results[1]!.report?.outcome, "expired");
 });
 
 test("single-escrow buildSettlementReport is unaffected by the batch rule", () => {

@@ -167,7 +167,7 @@ describe("diffQuorumSnapshots", () => {
     const diff = diffQuorumSnapshots(before, after);
     assert.equal(diff.approvalsChanged, true);
     assert.equal(diff.approvalsAdded?.length, 1);
-    assert.equal(diff.approvalsAdded?.[0].signerId, "dao-1");
+    assert.equal(diff.approvalsAdded?.[0]!.signerId, "dao-1");
     assert.equal(diff.approvalsRemoved, undefined);
     assert.equal(diff.approvalsModified, undefined);
   });
@@ -178,18 +178,18 @@ describe("diffQuorumSnapshots", () => {
       signerPublicKeys: { "dao-1": pair.publicKey },
     });
     const before = q.snapshot();
-    assert.equal(before.approvals[0].verified, undefined);
+    assert.equal(before.approvals[0]!.verified, undefined);
     q.approveSigned(
       "dao-1",
       sign(null, approvalStatement("dao-1"), pair.privateKey),
     );
     const after = q.snapshot();
     assert.equal(after.approvals.length, 1);
-    assert.equal(after.approvals[0].verified, true);
+    assert.equal(after.approvals[0]!.verified, true);
     const diff = diffQuorumSnapshots(before, after);
     assert.equal(diff.approvalsChanged, true);
     assert.deepEqual(diff.approvalsModified, [
-      { signerId: "dao-1", at: before.approvals[0].at, verified: true },
+      { signerId: "dao-1", at: before.approvals[0]!.at, verified: true },
     ]);
     assert.equal(diff.approvalsAdded, undefined);
     assert.equal(diff.approvalsRemoved, undefined);
@@ -204,7 +204,7 @@ describe("diffQuorumSnapshots", () => {
     assert.deepEqual(diffQuorumSnapshots(after, restored.snapshot()), {
       approvalsChanged: true,
       approvalsModified: [
-        { signerId: "dao-1", at: after.approvals[0].at },
+        { signerId: "dao-1", at: after.approvals[0]!.at },
       ],
     });
   });
@@ -223,7 +223,7 @@ describe("diffQuorumSnapshots", () => {
       ["bad expiry window", { ...good, maxApprovalAgeMs: 0 }],
       ["unknown signer in approvals", {
         ...good,
-        approvals: [{ signerId: "mallory", at: good.approvals[0].at }],
+        approvals: [{ signerId: "mallory", at: good.approvals[0]!.at }],
       }],
       ["non-canonical timestamp", {
         ...good,
@@ -287,7 +287,7 @@ describe("diffQuorumSnapshots", () => {
     (diff.approvalsAdded![0] as { signerId: string }).signerId =
       "rewritten by the caller";
     assert.deepEqual(diffQuorumSnapshots(before, after).approvalsAdded, [
-      { signerId: "dao-2", at: after.approvals[1].at },
+      { signerId: "dao-2", at: after.approvals[1]!.at },
     ]);
     assert.equal(JSON.stringify(before), beforeJson);
     assert.equal(JSON.stringify(after), afterJson);

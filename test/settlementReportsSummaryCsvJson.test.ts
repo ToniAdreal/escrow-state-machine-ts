@@ -237,10 +237,10 @@ test("rendering never mutates the summary; parsing returns independent copies", 
   const csv = renderSettlementReportsSummaryCsv(s);
   const first = parseSettlementReportsSummaryCsv(csv);
   const second = parseSettlementReportsSummaryCsv(csv);
-  first.parties[0].inflow = -1;
-  first.byCurrency.USD.totalDeposit = -1;
-  assert.equal(second.parties[0].inflow, 17008);
-  assert.equal(second.byCurrency.USD.totalDeposit, 21260);
+  first.parties[0]!.inflow = -1;
+  first.byCurrency.USD!.totalDeposit = -1;
+  assert.equal(second.parties[0]!.inflow, 17008);
+  assert.equal(second.byCurrency.USD!.totalDeposit, 21260);
   const json = renderSettlementReportsSummaryJson(s);
   const firstJson = parseSettlementReportsSummaryJson(json);
   const secondJson = parseSettlementReportsSummaryJson(json);
@@ -304,14 +304,14 @@ test("UNSPECIFIED bucket: currency-less reports sort among real codes", () => {
   // The raw summary keeps first-seen bucket order (USD, then the
   // currency-less report, then EUR); the renderers sort alphabetically.
   assert.deepEqual(Object.keys(s.byCurrency), ["USD", "UNSPECIFIED", "EUR"]);
-  assert.equal(s.byCurrency[UNSPECIFIED_SETTLEMENT_CURRENCY].reports, 1);
+  assert.equal(s.byCurrency[UNSPECIFIED_SETTLEMENT_CURRENCY]!.reports, 1);
   const csv = renderSettlementReportsSummaryCsv(s);
   const currencyRows = csv.split("\n").filter((line) => line.startsWith("currency,"));
   assert.deepEqual(
     currencyRows.map((line) => line.split(",")[1]),
     ["EUR", "UNSPECIFIED", "USD"],
   );
-  assert.ok(currencyRows[1].startsWith(`currency,${UNSPECIFIED_SETTLEMENT_CURRENCY},1,`));
+  assert.ok(currencyRows[1]!.startsWith(`currency,${UNSPECIFIED_SETTLEMENT_CURRENCY},1,`));
   assert.deepEqual(parseSettlementReportsSummaryCsv(csv), s);
   const parsedJson = parseSettlementReportsSummaryJson(
     renderSettlementReportsSummaryJson(s),
@@ -549,7 +549,7 @@ test("JSON rejects malformed documents", () => {
       "parties with a duplicate role",
       mutate((o) => {
         const parties = o.parties as Record<string, unknown>[];
-        parties[1].party = "sponsor";
+        parties[1]!.party = "sponsor";
       }),
     ],
     [
@@ -570,7 +570,7 @@ test("JSON rejects malformed documents", () => {
       "bucket money sum disagrees with the top level",
       mutate((o) => {
         const byCurrency = o.byCurrency as Record<string, { totalRemaining: number }>;
-        byCurrency.USD.totalRemaining = 6377;
+        byCurrency.USD!.totalRemaining = 6377;
       }),
     ],
     [
@@ -587,7 +587,7 @@ test("JSON rejects malformed documents", () => {
       "party net disagrees with inflow minus outflow",
       mutate((o) => {
         const parties = o.parties as Record<string, unknown>[];
-        parties[0].net = -14881;
+        parties[0]!.net = -14881;
       }),
     ],
     ["Infinity money", '{"total":1,"reports":1,"errors":0,"outcomes":{"released":1,"refunded":0,"expired":0,"partially-released":0},"totalDeposit":1e999,"totalInflow":0,"totalOutflow":0,"totalRemaining":0,"parties":[{"party":"sponsor","label":"Sponsor (depositor)","inflow":0,"outflow":0,"net":0},{"party":"creator","label":"Creator (payee)","inflow":0,"outflow":0,"net":0},{"party":"platform","label":"Platform (pro fee)","inflow":0,"outflow":0,"net":0},{"party":"referrer","label":"Referrer (referral credits)","inflow":0,"outflow":0,"net":0}],"byCurrency":{},"balanced":true}'],
@@ -609,11 +609,11 @@ test("JSON rejects a balanced:true claim over disagreeing totals", () => {
   const doc = JSON.parse(GOLDEN_JSON) as Record<string, unknown>;
   doc.totalOutflow = 31891;
   const parties = doc.parties as Record<string, unknown>[];
-  parties[0].outflow = 31891;
-  parties[0].net = -14883;
+  parties[0]!.outflow = 31891;
+  parties[0]!.net = -14883;
   const byCurrency = doc.byCurrency as Record<string, Record<string, unknown>>;
-  byCurrency.USD.totalOutflow = 21261;
-  byCurrency.EUR.totalOutflow = 10630;
+  byCurrency.USD!.totalOutflow = 21261;
+  byCurrency.EUR!.totalOutflow = 10630;
   assert.throws(
     () => parseSettlementReportsSummaryJson(JSON.stringify(doc)),
     /balanced is true but totalInflow 31890 does not equal totalOutflow 31891/,

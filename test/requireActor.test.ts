@@ -71,14 +71,14 @@ test("enabled: dispatch with an actor passes and records it", () => {
   const e = new Escrow("ra-2", { requireActor: true });
   e.dispatch("FUND", "deposit", 100, { actor: "sponsor" });
   assert.equal(e.state, "FUNDED");
-  assert.equal(e.history[0].actor, "sponsor");
+  assert.equal(e.history[0]!.actor, "sponsor");
 });
 
 test("disabled by default: anonymous dispatch stays legal", () => {
   const e = new Escrow("ra-3");
   e.dispatch("FUND", "deposit", 100);
   assert.equal(e.state, "FUNDED");
-  assert.equal(e.history[0].actor, undefined);
+  assert.equal(e.history[0]!.actor, undefined);
 });
 
 test("explicit false: anonymous dispatch stays legal", () => {
@@ -144,7 +144,7 @@ test("rejected dispatch consumes no idempotency key and leaves no seq gap", () =
   });
   assert.equal(e.state, "FUNDED");
   assert.equal(e.history.length, before + 1);
-  assert.equal(e.history[e.history.length - 1].seq, before + 1);
+  assert.equal(e.history[e.history.length - 1]!.seq, before + 1);
 });
 
 test("the switch is written into the toJSON() snapshot when on, absent when off (backlog #1078)", () => {

@@ -102,7 +102,7 @@ test("ordering: bad version is reported before a broken hash chain", () => {
     history: Array<Record<string, unknown>>;
   };
   // Tamper with an entry so the hash chain no longer verifies...
-  s.history[0].note = "rewritten after the fact";
+  s.history[0]!.note = "rewritten after the fact";
   // ...and stamp an unsupported version on top. The version gate runs
   // first, so the error must name the version, not the chain.
   s.v = 2;
@@ -113,7 +113,7 @@ test("ordering: with v: 1 intact, the same tampering still reports the hash chai
   const s = serializedGolden() as {
     history: Array<Record<string, unknown>>;
   };
-  s.history[0].note = "rewritten after the fact";
+  s.history[0]!.note = "rewritten after the fact";
   assert.throws(() => Escrow.fromJSON(s), /hash chain is broken/);
 });
 

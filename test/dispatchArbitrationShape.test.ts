@@ -23,7 +23,7 @@ function disputedEscrow(): Escrow {
 /** Quorum with the first `n` signers approved (5/9 rule). */
 function quorumWith(n: number) {
   const quorum = createQuorum({ threshold: 5, signers: SIGNERS });
-  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]);
+  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]!);
   return quorum;
 }
 
@@ -181,7 +181,7 @@ describe("dispatchArbitration shape guards", () => {
     );
     assert.equal(releaseState, "RELEASED");
     assert.equal(
-      releaseEscrow.history[releaseEscrow.history.length - 1].event,
+      releaseEscrow.history[releaseEscrow.history.length - 1]!.event,
       "ARBITRATE_RELEASE"
     );
 
@@ -193,7 +193,7 @@ describe("dispatchArbitration shape guards", () => {
     );
     assert.equal(refundState, "REFUNDED");
     assert.equal(
-      refundEscrow.history[refundEscrow.history.length - 1].event,
+      refundEscrow.history[refundEscrow.history.length - 1]!.event,
       "ARBITRATE_REFUND"
     );
   });

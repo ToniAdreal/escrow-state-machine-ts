@@ -98,10 +98,10 @@ test("batch with a topped-up escrow: report deposit is the FUND sum and the summ
     results.map((r) => r.escrowId),
     ["bt-topup", "bt-control"],
   );
-  assert.equal(results[0].error, undefined);
-  assert.equal(results[1].error, undefined);
-  const topupReport = results[0].report;
-  const controlReport = results[1].report;
+  assert.equal(results[0]!.error, undefined);
+  assert.equal(results[1]!.error, undefined);
+  const topupReport = results[0]!.report;
+  const controlReport = results[1]!.report;
   assert.ok(topupReport);
   assert.ok(controlReport);
 
@@ -156,7 +156,7 @@ test("batch top-up report matches the single-escrow function entry for entry", (
   const topup = toppedUpReleased("bt-eq-topup");
   const inputs = inputsFor(topup, deposit10630());
   const [result] = buildSettlementReports([inputs]);
-  assert.deepEqual(result.report, buildSettlementReport(inputs));
+  assert.deepEqual(result!.report, buildSettlementReport(inputs));
 });
 
 test("a topped-up escrow with a mismatched deposit is a per-item error, not a batch abort", () => {
@@ -168,8 +168,8 @@ test("a topped-up escrow with a mismatched deposit is a per-item error, not a ba
     inputsFor(control, deposit5000()),
   ]);
   // Note: deposit5000() is 5000, which disagrees with the FUND total 10630.
-  assert.equal(results[0].report, undefined);
-  assert.match(results[0].error ?? "", /does not match the FUND total 10630/);
-  assert.equal(results[1].report?.outcome, "released");
-  assert.equal(results[1].report?.deposit.deposit, 5000);
+  assert.equal(results[0]!.report, undefined);
+  assert.match(results[0]!.error ?? "", /does not match the FUND total 10630/);
+  assert.equal(results[1]!.report?.outcome, "released");
+  assert.equal(results[1]!.report?.deposit.deposit, 5000);
 });

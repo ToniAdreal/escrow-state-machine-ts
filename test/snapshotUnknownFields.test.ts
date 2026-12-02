@@ -71,8 +71,8 @@ test("top level: unknown field is rejected even on an empty-history snapshot", (
 
 test("entry level: typo `amout` on a FUND entry is rejected with its index", () => {
   const s = serializedGolden();
-  s.history[0].amout = s.history[0].amount;
-  delete s.history[0].amount;
+  s.history[0]!.amout = s.history[0]!.amount;
+  delete s.history[0]!.amount;
   assert.throws(
     () => Escrow.fromJSON(s),
     /invalid snapshot: history\[0\]: unknown field "amout"/
@@ -81,7 +81,7 @@ test("entry level: typo `amout` on a FUND entry is rejected with its index", () 
 
 test("entry level: extra field on a later entry reports that entry's index", () => {
   const s = serializedGolden();
-  s.history[2].memo = "not a real field";
+  s.history[2]!.memo = "not a real field";
   assert.throws(
     () => Escrow.fromJSON(s),
     /invalid snapshot: history\[2\]: unknown field "memo"/
@@ -93,7 +93,7 @@ test("entry level: unknown field is reported, not silently dropped past the hash
   // The canonical hash serialization ignores unknown keys, so before
   // this fix the extra field survived parsing without breaking the
   // chain and was silently dropped. It must now be the reported error.
-  s.history[1].note2 = "shadow note";
+  s.history[1]!.note2 = "shadow note";
   assert.throws(
     () => Escrow.fromJSON(s),
     /invalid snapshot: history\[1\]: unknown field "note2"/
@@ -109,7 +109,7 @@ test("error shape distinguishes top-level from entry-level unknowns", () => {
     return true;
   });
   const entry = serializedGolden();
-  entry.history[0].memo = "x";
+  entry.history[0]!.memo = "x";
   assert.throws(() => Escrow.fromJSON(entry), (err: unknown) => {
     assert.ok(err instanceof Error);
     assert.match(
@@ -180,5 +180,5 @@ test("legacy hashless snapshot using only whitelisted fields still passes", () =
     ],
   });
   assert.equal(restored.state, "FUNDED");
-  assert.equal(restored.history[0].amount, 500);
+  assert.equal(restored.history[0]!.amount, 500);
 });

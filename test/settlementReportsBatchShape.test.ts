@@ -172,10 +172,10 @@ test("legal three-report batch builds and summarizes exactly as before", () => {
     results.map((r) => r.escrowId),
     ["s-rel", "s-ref", "s-exp"],
   );
-  assert.equal(results[0].report?.outcome, "released");
-  assert.equal(results[1].report?.outcome, "refunded");
-  assert.equal(results[2].report?.outcome, "expired");
-  assert.equal(results[0].error, undefined);
+  assert.equal(results[0]!.report?.outcome, "released");
+  assert.equal(results[1]!.report?.outcome, "refunded");
+  assert.equal(results[2]!.report?.outcome, "expired");
+  assert.equal(results[0]!.error, undefined);
 
   const s = summarizeSettlementReports(results);
   assert.equal(s.total, 3);
@@ -210,8 +210,8 @@ test("non-terminal escrow still yields a per-entry error, never a throw", () => 
   const open = new Escrow("s-open");
   open.dispatch("FUND");
   const results = buildSettlementReports([inputsFor(open)]);
-  assert.equal(results[0].report, undefined);
-  assert.match(results[0].error ?? "", /no settlement has happened yet/);
+  assert.equal(results[0]!.report, undefined);
+  assert.match(results[0]!.error ?? "", /no settlement has happened yet/);
   const s = summarizeSettlementReports(results);
   assert.equal(s.total, 1);
   assert.equal(s.reports, 0);

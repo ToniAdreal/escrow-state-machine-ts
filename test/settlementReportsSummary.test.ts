@@ -140,7 +140,7 @@ test("conservation: party nets sum to zero when every report is balanced", () =>
 
 test("single released report: summary reproduces that report's own figures", () => {
   const results = buildSettlementReports([inputsFor(released("s-single"))]);
-  const report = results[0].report!;
+  const report = results[0]!.report!;
   const s = summarizeSettlementReports(results);
   assert.equal(s.totalDeposit, report.deposit.deposit);
   assert.equal(s.totalInflow, report.totalInflow);
@@ -181,7 +181,7 @@ test("cent precision: 0.1 + 0.2 aggregates to exactly 0.3, not float dust", () =
   assert.equal(s.totalDeposit, 0.3);
   assert.equal(s.totalInflow, 0.3);
   assert.equal(s.totalOutflow, 0.3);
-  assert.equal(s.parties[0].inflow, 0.3);
+  assert.equal(s.parties[0]!.inflow, 0.3);
 });
 
 test("an unbalanced report makes the summary unbalanced; input is not mutated", () => {

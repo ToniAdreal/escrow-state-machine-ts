@@ -208,10 +208,10 @@ test("batch wrapper forwards the guard error per entry and does not block later 
       settlement: { proFeeBps: 500 },
     },
   ]);
-  assert.match(results[0].error ?? "", /contains a release event/);
-  assert.equal(results[0].report, undefined);
-  assert.equal(results[1].report?.outcome, "partially-released");
-  assert.equal(results[2].report?.outcome, "released");
+  assert.match(results[0]!.error ?? "", /contains a release event/);
+  assert.equal(results[0]!.report, undefined);
+  assert.equal(results[1]!.report?.outcome, "partially-released");
+  assert.equal(results[2]!.report?.outcome, "released");
 
   const summary = summarizeSettlementReports(results);
   assert.equal(summary.reports, 2);

@@ -85,7 +85,7 @@ function dispatchRandomLegalEvent(
   const allowed = allowedEvents(escrow.state);
   const start = Math.floor(rand() * allowed.length);
   for (let i = 0; i < allowed.length; i++) {
-    const event = allowed[(start + i) % allowed.length];
+    const event = allowed[(start + i) % allowed.length]!;
     if (event === "PARTIAL_RELEASE") {
       const locked = lockedBalance(escrow);
       if (locked <= 0) continue;

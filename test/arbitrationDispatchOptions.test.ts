@@ -24,7 +24,7 @@ function disputedEscrow(): Escrow {
 /** Quorum with the first `n` signers approved (5/9 rule). */
 function quorumWith(n: number) {
   const quorum = createQuorum({ threshold: 5, signers: SIGNERS });
-  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]);
+  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]!);
   return quorum;
 }
 
@@ -46,7 +46,7 @@ describe("dispatchArbitration retry-safety opts (idempotencyKey / expectedSeq)",
     assert.equal(second, "RELEASED");
     assert.equal(escrow.history.length, historyLength);
     assert.deepEqual(escrow.history[escrow.history.length - 1], lastBefore);
-    assert.equal(escrow.history[escrow.history.length - 1].event, "ARBITRATE_RELEASE");
+    assert.equal(escrow.history[escrow.history.length - 1]!.event, "ARBITRATE_RELEASE");
   });
 
   it("quorum-gated rejection does not consume the idempotencyKey", () => {
@@ -63,11 +63,11 @@ describe("dispatchArbitration retry-safety opts (idempotencyKey / expectedSeq)",
 
     // Caller gathers the missing approval, retries with the SAME key —
     // the key was never "used up", so the retry executes.
-    quorum.approve(SIGNERS[4]);
+    quorum.approve(SIGNERS[4]!);
     const state = dispatchArbitration(escrow, quorum, "release", undefined, opts);
     assert.equal(state, "RELEASED");
     assert.equal(escrow.history.length, 3);
-    assert.equal(escrow.history[2].event, "ARBITRATE_RELEASE");
+    assert.equal(escrow.history[2]!.event, "ARBITRATE_RELEASE");
   });
 
   it("refund outcome also no-ops on a repeated idempotencyKey", () => {
@@ -214,10 +214,10 @@ describe("dispatchArbitration retry-safety opts (idempotencyKey / expectedSeq)",
     assert.equal(state, "REFUNDED");
 
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "ARBITRATE_REFUND");
-    assert.equal(last.actor, "dao-1");
-    assert.equal(last.at, "2026-03-07T13:30:00.000Z");
-    assert.equal(last.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
+    assert.equal(last!.event, "ARBITRATE_REFUND");
+    assert.equal(last!.actor, "dao-1");
+    assert.equal(last!.at, "2026-03-07T13:30:00.000Z");
+    assert.equal(last!.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
   });
 
   it("opts omitted keeps the exact historical behavior", () => {
@@ -227,8 +227,8 @@ describe("dispatchArbitration retry-safety opts (idempotencyKey / expectedSeq)",
     const state = dispatchArbitration(escrow, quorum, "release");
     assert.equal(state, "RELEASED");
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "ARBITRATE_RELEASE");
-    assert.equal(last.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
-    assert.equal(last.actor, undefined);
+    assert.equal(last!.event, "ARBITRATE_RELEASE");
+    assert.equal(last!.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
+    assert.equal(last!.actor, undefined);
   });
 });

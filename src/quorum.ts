@@ -1013,8 +1013,11 @@ function buildQuorum(
           entry.signatureSha256 !== undefined
         )
           revokedSignatures.add(entry.signatureSha256);
-      for (let i = log.length - 1; i >= 0; i--)
-        if (log[i].signerId === signerId) log.splice(i, 1);
+      for (let i = log.length - 1; i >= 0; i--) {
+        const entry = log[i];
+        if (entry !== undefined && entry.signerId === signerId)
+          log.splice(i, 1);
+      }
     },
     hasQuorum(): boolean {
       return countedApprovals().length >= threshold;

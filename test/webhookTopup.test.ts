@@ -69,9 +69,9 @@ test("two FUNDs sum into the webhook payload deposit, matching the report", () =
   const byParty = Object.fromEntries(
     signed.payload.parties.map((p) => [p.party, p]),
   );
-  assert.equal(byParty.sponsor.outflow, 10630);
-  assert.equal(byParty.creator.net, 10098.5);
-  assert.equal(byParty.platform.net, 531.5);
+  assert.equal(byParty.sponsor!.outflow, 10630);
+  assert.equal(byParty.creator!.net, 10098.5);
+  assert.equal(byParty.platform!.net, 531.5);
   assert.ok(
     verifySettlementWebhook(signed.payload, signed.signature, SECRET),
   );

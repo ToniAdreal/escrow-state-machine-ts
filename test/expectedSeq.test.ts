@@ -31,7 +31,7 @@ test("matching expectedSeq advances normally, step by step", () => {
   assert.equal(e.dispatch("SUBMIT_MILESTONE", undefined, undefined, { expectedSeq: 1 }), "MILESTONE_SUBMITTED");
   assert.equal(e.dispatch("VERIFY_PASS", undefined, undefined, { expectedSeq: 2 }), "VERIFIED");
   assert.equal(e.history.length, 3);
-  assert.equal(e.history[2].seq, 3);
+  assert.equal(e.history[2]!.seq, 3);
 });
 
 test("expectedSeq 0 is the guard for an empty history", () => {

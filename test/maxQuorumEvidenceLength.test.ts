@@ -84,8 +84,8 @@ test("approveSigned() accepts at-limit evidence and marks the entry verified", (
   const signature = sign(null, approvalStatement("dao-1"), pair.privateKey);
   quorum.approveSigned("dao-1", signature, atLimitEvidence());
   const [entry] = quorum.approvalLog();
-  assert.equal(entry.evidence, atLimitEvidence());
-  assert.equal(entry.verified, true);
+  assert.equal(entry!.evidence, atLimitEvidence());
+  assert.equal(entry!.verified, true);
 });
 
 test("restoreQuorum() rejects a snapshot carrying over-long evidence", () => {
@@ -113,7 +113,7 @@ test("at-limit evidence passes approve() and survives a snapshot round-trip verb
     JSON.parse(JSON.stringify(quorum.snapshot()))
   );
   const [entry] = restored.approvalLog();
-  assert.equal(entry.evidence, atLimitEvidence());
+  assert.equal(entry!.evidence, atLimitEvidence());
   assert.equal(restored.approvalCount(), 1);
   assert.equal(restored.hasQuorum(), true);
 });
@@ -122,8 +122,8 @@ test("short evidence is recorded verbatim and unchanged", () => {
   const quorum = createQuorum({ threshold: 1, signers: SIGNERS });
   quorum.approve("dao-1", "proposal-42");
   const [entry] = quorum.approvalLog();
-  assert.equal(entry.evidence, "proposal-42");
-  assert.equal(entry.signerId, "dao-1");
+  assert.equal(entry!.evidence, "proposal-42");
+  assert.equal(entry!.signerId, "dao-1");
 });
 
 test("empty evidence is still rejected with the original message", () => {
@@ -143,7 +143,7 @@ test("re-approving with over-long evidence leaves the original entry untouched",
     /quorum approval evidence must be at most 32768 characters/
   );
   const [entry] = quorum.approvalLog();
-  assert.equal(entry.evidence, "v1");
+  assert.equal(entry!.evidence, "v1");
   assert.equal(quorum.approvalCount(), 1);
 });
 
@@ -183,10 +183,10 @@ test("re-approval after expiry still enforces the evidence cap", () => {
   );
   // Zero residue: the log still holds only the original entry.
   assert.equal(quorum.approvalLog().length, 1);
-  assert.equal(quorum.approvalLog()[0].evidence, "first-vote");
+  assert.equal(quorum.approvalLog()[0]!.evidence, "first-vote");
   // A short re-approval still works and appends a fresh entry.
   quorum.approve("dao-1", "second-vote");
   assert.equal(quorum.approvalLog().length, 2);
-  assert.equal(quorum.approvalLog()[1].evidence, "second-vote");
+  assert.equal(quorum.approvalLog()[1]!.evidence, "second-vote");
   assert.equal(quorum.approvalCount(), 1);
 });

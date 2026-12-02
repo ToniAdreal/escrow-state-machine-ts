@@ -193,9 +193,9 @@ test("referral credits: replayed report carries the same referrer split", () => 
   const byParty = Object.fromEntries(
     replayedReport.parties.map((p) => [p.party, p]),
   );
-  assert.equal(byParty.referrer.net, 200);
-  assert.equal(byParty.creator.net, 9898.5);
-  assert.equal(byParty.platform.net, 531.5);
+  assert.equal(byParty.referrer!.net, 200);
+  assert.equal(byParty.creator!.net, 9898.5);
+  assert.equal(byParty.platform!.net, 531.5);
   assert.ok(replayedReport.balanced);
 });
 
@@ -299,7 +299,7 @@ test("tampered history: a rewritten FUND amount fails at fromHistory, no report 
   const tampered = JSON.parse(
     JSON.stringify(live.history),
   ) as EscrowHistoryEntry[];
-  tampered[0].amount = 1; // rewrite the deposit, keep the old hashes
+  tampered[0]!.amount = 1; // rewrite the deposit, keep the old hashes
 
   // The throw happens in the rebuild itself: buildSettlementReport is
   // never reached, so no report — clean-looking or otherwise — can be

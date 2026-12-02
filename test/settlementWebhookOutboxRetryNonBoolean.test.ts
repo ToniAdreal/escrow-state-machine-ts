@@ -69,10 +69,10 @@ test("a non-boolean deliverOne result is recorded as a failed attempt and the ru
   });
   const pending = outbox.pending();
   assert.equal(pending.length, 1);
-  assert.equal(pending[0].eventId, EVT_1);
-  assert.equal(pending[0].attempts, 2);
+  assert.equal(pending[0]!.eventId, EVT_1);
+  assert.equal(pending[0]!.attempts, 2);
   assert.equal(
-    pending[0].lastError,
+    pending[0]!.lastError,
     "retrySettlementWebhookOutbox: deliverOne must resolve to a boolean, got undefined",
   );
 });
@@ -142,9 +142,9 @@ test("a non-boolean failure counts toward the dead letter like any other failure
     aborted: false,
   });
   assert.equal(outbox.deadLetter().length, 1);
-  assert.equal(outbox.deadLetter()[0].eventId, EVT_1);
+  assert.equal(outbox.deadLetter()[0]!.eventId, EVT_1);
   assert.equal(
-    outbox.deadLetter()[0].lastError,
+    outbox.deadLetter()[0]!.lastError,
     "retrySettlementWebhookOutbox: deliverOne must resolve to a boolean, got undefined",
   );
 });
@@ -216,7 +216,7 @@ test("mixed outcomes in one round: non-boolean, throw, false and true are all re
   const summary = await retrySettlementWebhookOutbox(
     outbox,
     async (endpoint, eventId) =>
-      behaviours[eventId + endpoint]() as unknown as boolean,
+      behaviours[eventId + endpoint]!() as unknown as boolean,
     {},
   );
   assert.deepEqual(summary, {
@@ -260,9 +260,9 @@ test("boolean true/false behaviour is unchanged (control)", async () => {
   });
   const pending = outbox.pending();
   assert.equal(pending.length, 1);
-  assert.equal(pending[0].eventId, EVT_1);
-  assert.equal(pending[0].attempts, 2);
-  assert.equal(pending[0].lastError, undefined);
+  assert.equal(pending[0]!.eventId, EVT_1);
+  assert.equal(pending[0]!.attempts, 2);
+  assert.equal(pending[0]!.lastError, undefined);
 });
 
 test("a throwing deliverOne is still recorded as a failed attempt and the run continues (control)", async () => {
@@ -287,7 +287,7 @@ test("a throwing deliverOne is still recorded as a failed attempt and the run co
   });
   const pending = outbox.pending();
   assert.equal(pending.length, 1);
-  assert.equal(pending[0].eventId, EVT_1);
-  assert.equal(pending[0].attempts, 2);
-  assert.equal(pending[0].lastError, "boom: connection reset");
+  assert.equal(pending[0]!.eventId, EVT_1);
+  assert.equal(pending[0]!.attempts, 2);
+  assert.equal(pending[0]!.lastError, "boom: connection reset");
 });

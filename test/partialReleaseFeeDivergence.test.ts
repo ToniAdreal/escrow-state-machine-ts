@@ -138,9 +138,9 @@ test("seeded pseudo-random splits stay within floor(n / 2) cents of the one-shot
     // tranche's amount: the batch cannot drift from the single path.
     for (let i = 0; i < n; i++) {
       assert.equal(
-        batch.releases[i].proFeeCents,
+        batch.releases[i]!.proFeeCents,
         settleReleaseCents({
-          grossCents: releasesCents[i],
+          grossCents: releasesCents[i]!,
           proFeeBps,
         }).proFeeCents,
       );
@@ -198,11 +198,11 @@ test("net conservation holds across seeded splits, with credits on the first tra
     releasesCents.push(remaining);
     // Credits must fit inside the first tranche's net.
     const firstFee = settleReleaseCents({
-      grossCents: releasesCents[0],
+      grossCents: releasesCents[0]!,
       proFeeBps,
     }).proFeeCents;
     const referralCreditsCents = Math.floor(
-      rng() * (releasesCents[0] - firstFee + 1),
+      rng() * (releasesCents[0]! - firstFee + 1),
     );
     const batch = settlePartialReleasesCents({
       grossCents,
@@ -222,11 +222,11 @@ test("net conservation holds across seeded splits, with credits on the first tra
     );
     // Credits land on the first tranche only.
     assert.equal(
-      batch.releases[0].referralCreditsCents,
+      batch.releases[0]!.referralCreditsCents,
       referralCreditsCents,
     );
     for (let i = 1; i < n; i++) {
-      assert.equal(batch.releases[i].referralCreditsCents, 0);
+      assert.equal(batch.releases[i]!.referralCreditsCents, 0);
     }
   }
 });
@@ -254,6 +254,6 @@ test("half-up rounding is pinned: a 1-cent tranche at 5000 bps charges 1 cent, n
     releasesCents: [1],
     proFeeBps: 5000,
   });
-  assert.equal(batch.releases[0].proFeeCents, 1);
-  assert.equal(batch.releases[0].netCents, 0);
+  assert.equal(batch.releases[0]!.proFeeCents, 1);
+  assert.equal(batch.releases[0]!.netCents, 0);
 });

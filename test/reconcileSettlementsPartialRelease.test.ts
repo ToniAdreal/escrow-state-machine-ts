@@ -86,11 +86,11 @@ test("ledger carrying the full deposit mismatches, reportAmount is the released 
   ]);
   assert.deepEqual(result.matched, []);
   assert.equal(result.amountMismatch.length, 1);
-  assert.equal(result.amountMismatch[0].report.escrowId, "esc-partial-full");
-  assert.equal(result.amountMismatch[0].reportAmount, 4252);
-  assert.equal(result.amountMismatch[0].ledgerAmount, 10630);
+  assert.equal(result.amountMismatch[0]!.report.escrowId, "esc-partial-full");
+  assert.equal(result.amountMismatch[0]!.reportAmount, 4252);
+  assert.equal(result.amountMismatch[0]!.ledgerAmount, 10630);
   assert.match(
-    result.amountMismatch[0].reason ?? "",
+    result.amountMismatch[0]!.reason ?? "",
     /partial release: compared against partialSettlement\.released/,
   );
 });
@@ -101,10 +101,10 @@ test("ledger carrying the still-locked remainder mismatches on the released slic
     { escrowId: "esc-partial-remaining", amount: 6378 },
   ]);
   assert.equal(result.amountMismatch.length, 1);
-  assert.equal(result.amountMismatch[0].reportAmount, 4252);
-  assert.equal(result.amountMismatch[0].ledgerAmount, 6378);
+  assert.equal(result.amountMismatch[0]!.reportAmount, 4252);
+  assert.equal(result.amountMismatch[0]!.ledgerAmount, 6378);
   assert.match(
-    result.amountMismatch[0].reason ?? "",
+    result.amountMismatch[0]!.reason ?? "",
     /partialSettlement\.released/,
   );
 });
@@ -125,9 +125,9 @@ test("full-release reports keep totalOutflow and carry no reason", () => {
     { escrowId: "esc-full-still", amount: 10000 },
   ]);
   assert.equal(result.amountMismatch.length, 1);
-  assert.equal(result.amountMismatch[0].reportAmount, 10630);
-  assert.equal(result.amountMismatch[0].ledgerAmount, 10000);
-  assert.equal(result.amountMismatch[0].reason, undefined);
+  assert.equal(result.amountMismatch[0]!.reportAmount, 10630);
+  assert.equal(result.amountMismatch[0]!.ledgerAmount, 10000);
+  assert.equal(result.amountMismatch[0]!.reason, undefined);
 });
 
 test("currency mismatch still wins over amount mismatch for a partial report", () => {
@@ -136,8 +136,8 @@ test("currency mismatch still wins over amount mismatch for a partial report", (
     { escrowId: "esc-partial-fx", amount: 9999, currency: "EUR" },
   ]);
   assert.equal(result.currencyMismatch.length, 1);
-  assert.equal(result.currencyMismatch[0].reportCurrency, "USD");
-  assert.equal(result.currencyMismatch[0].ledgerCurrency, "EUR");
+  assert.equal(result.currencyMismatch[0]!.reportCurrency, "USD");
+  assert.equal(result.currencyMismatch[0]!.ledgerCurrency, "EUR");
   assert.deepEqual(result.amountMismatch, []);
   assert.deepEqual(result.matched, []);
 });
@@ -157,8 +157,8 @@ test("cent precision applies to the released slice, not the deposit", () => {
   ]);
   assert.equal(short.matched.length, 0);
   assert.equal(short.amountMismatch.length, 1);
-  assert.equal(short.amountMismatch[0].reportAmount, 4252);
-  assert.equal(short.amountMismatch[0].ledgerAmount, 4251.99);
+  assert.equal(short.amountMismatch[0]!.reportAmount, 4252);
+  assert.equal(short.amountMismatch[0]!.ledgerAmount, 4251.99);
 });
 
 test("hand-built partial report without partialSettlement falls back to totalOutflow", () => {
@@ -176,8 +176,8 @@ test("hand-built partial report without partialSettlement falls back to totalOut
     { escrowId: "esc-hand-partial", amount: 4252 },
   ]);
   assert.equal(slice.amountMismatch.length, 1);
-  assert.equal(slice.amountMismatch[0].reportAmount, 10630);
-  assert.equal(slice.amountMismatch[0].reason, undefined);
+  assert.equal(slice.amountMismatch[0]!.reportAmount, 10630);
+  assert.equal(slice.amountMismatch[0]!.reason, undefined);
 });
 
 test("mixed batch: partial and full-release reports pair on their own figures", () => {
@@ -211,8 +211,8 @@ test("mixed batch: partial and full-release reports pair on their own figures", 
       ["esc-mix-full", 10630],
     ],
   );
-  assert.equal(mismatched.amountMismatch[0].reason !== undefined, true);
-  assert.equal(mismatched.amountMismatch[1].reason, undefined);
+  assert.equal(mismatched.amountMismatch[0]!.reason !== undefined, true);
+  assert.equal(mismatched.amountMismatch[1]!.reason, undefined);
 });
 
 test("agreeing currency does not disturb a partial slice match", () => {

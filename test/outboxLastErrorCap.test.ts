@@ -39,13 +39,13 @@ test("overlong error is truncated to the cap with a marker", () => {
   const long = "x".repeat(MAX_OUTBOX_ERROR_LENGTH + 500);
   outbox.recordAttempt({ endpoint: ENDPOINT, eventId: EVENT, ok: false, error: long });
   const [entry] = outbox.pending();
-  assert.equal(entry.lastError?.length, MAX_OUTBOX_ERROR_LENGTH);
+  assert.equal(entry!.lastError?.length, MAX_OUTBOX_ERROR_LENGTH);
   assert.equal(
-    entry.lastError,
+    entry!.lastError,
     "x".repeat(MAX_OUTBOX_ERROR_LENGTH - MARKER.length) + MARKER,
   );
-  assert.ok(entry.lastError?.endsWith(MARKER));
-  assert.equal(entry.attempts, 1);
+  assert.ok(entry!.lastError?.endsWith(MARKER));
+  assert.equal(entry!.attempts, 1);
 });
 
 test("error one character over the cap is truncated, at the cap is not", () => {
@@ -53,14 +53,14 @@ test("error one character over the cap is truncated, at the cap is not", () => {
   const over = "y".repeat(MAX_OUTBOX_ERROR_LENGTH + 1);
   outbox.recordAttempt({ endpoint: ENDPOINT, eventId: EVENT, ok: false, error: over });
   const [entry] = outbox.pending();
-  assert.equal(entry.lastError?.length, MAX_OUTBOX_ERROR_LENGTH);
-  assert.ok(entry.lastError?.endsWith(MARKER));
+  assert.equal(entry!.lastError?.length, MAX_OUTBOX_ERROR_LENGTH);
+  assert.ok(entry!.lastError?.endsWith(MARKER));
 
   const atCap = "z".repeat(MAX_OUTBOX_ERROR_LENGTH);
   outbox.recordAttempt({ endpoint: ENDPOINT, eventId: EVENT, ok: false, error: atCap });
   const [refreshed] = outbox.pending();
-  assert.equal(refreshed.lastError, atCap);
-  assert.ok(!refreshed.lastError?.endsWith(MARKER));
+  assert.equal(refreshed!.lastError, atCap);
+  assert.ok(!refreshed!.lastError?.endsWith(MARKER));
 });
 
 test("short error is stored verbatim", () => {
@@ -72,7 +72,7 @@ test("short error is stored verbatim", () => {
     error: "server responded with status 500",
   });
   const [entry] = outbox.pending();
-  assert.equal(entry.lastError, "server responded with status 500");
+  assert.equal(entry!.lastError, "server responded with status 500");
 });
 
 test("truncateOutboxError is the identity at or under the cap", () => {
@@ -95,9 +95,9 @@ test("truncated lastError survives an unsigned snapshot round-trip", () => {
     { maxAttempts: 3, now: () => 0 },
   );
   const [entry] = restored.pending();
-  assert.equal(entry.lastError, expected);
-  assert.equal(entry.lastError?.length, MAX_OUTBOX_ERROR_LENGTH);
-  assert.equal(entry.attempts, 1);
+  assert.equal(entry!.lastError, expected);
+  assert.equal(entry!.lastError?.length, MAX_OUTBOX_ERROR_LENGTH);
+  assert.equal(entry!.attempts, 1);
 });
 
 test("truncated lastError survives a signed snapshot round-trip", () => {
@@ -112,7 +112,7 @@ test("truncated lastError survives a signed snapshot round-trip", () => {
     { maxAttempts: 3, now: () => 0 },
   );
   const [entry] = restored.pending();
-  assert.equal(entry.lastError, expected);
+  assert.equal(entry!.lastError, expected);
 });
 
 test("truncation does not affect attempts counting or the dead-letter boundary", () => {
@@ -127,18 +127,18 @@ test("truncation does not affect attempts counting or the dead-letter boundary",
   }
   assert.equal(outbox.pending().length, 0);
   const [dead] = outbox.deadLetter();
-  assert.equal(dead.attempts, 3);
-  assert.equal(dead.lastError?.length, MAX_OUTBOX_ERROR_LENGTH);
-  assert.ok(dead.lastError?.endsWith(MARKER));
-  assert.ok(dead.lastError?.startsWith("attempt 2: "));
+  assert.equal(dead!.attempts, 3);
+  assert.equal(dead!.lastError?.length, MAX_OUTBOX_ERROR_LENGTH);
+  assert.ok(dead!.lastError?.endsWith(MARKER));
+  assert.ok(dead!.lastError?.startsWith("attempt 2: "));
 });
 
 test("a later short failure refreshes lastError without marker residue", () => {
   const outbox = failedOutbox();
   outbox.recordAttempt({ endpoint: ENDPOINT, eventId: EVENT, ok: false, error: "h".repeat(2000) });
-  assert.ok(outbox.pending()[0].lastError?.endsWith(MARKER));
+  assert.ok(outbox.pending()[0]!.lastError?.endsWith(MARKER));
   outbox.recordAttempt({ endpoint: ENDPOINT, eventId: EVENT, ok: false, error: "now a short one" });
   const [entry] = outbox.pending();
-  assert.equal(entry.lastError, "now a short one");
-  assert.equal(entry.attempts, 2);
+  assert.equal(entry!.lastError, "now a short one");
+  assert.equal(entry!.attempts, 2);
 });

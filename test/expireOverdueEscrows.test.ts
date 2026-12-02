@@ -98,10 +98,10 @@ describe("expireOverdueEscrows", () => {
     const before = disputed.history.length;
     const results = expireOverdueEscrows([disputed], NOW);
     assert.equal(results.length, 1);
-    assert.equal(results[0].expired, false);
-    assert.equal(results[0].unexpirable, true);
-    assert.equal("error" in results[0], false);
-    assert.equal("entry" in results[0], false);
+    assert.equal(results[0]!.expired, false);
+    assert.equal(results[0]!.unexpirable, true);
+    assert.equal("error" in results[0]!, false);
+    assert.equal("entry" in results[0]!, false);
     assert.equal(disputed.state, "DISPUTED");
     assert.equal(disputed.history.length, before);
   });
@@ -115,16 +115,16 @@ describe("expireOverdueEscrows", () => {
     const before = escrow.history.length;
     const results = expireOverdueEscrows([escrow], NOW);
     assert.equal(results.length, 1);
-    assert.equal(results[0].expired, true);
+    assert.equal(results[0]!.expired, true);
     assert.equal(escrow.state, "EXPIRED");
     assert.equal(escrow.history.length, before + 1);
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "EXPIRE");
-    assert.equal(last.from, "FUNDED");
-    assert.equal(last.to, "EXPIRED");
+    assert.equal(last!.event, "EXPIRE");
+    assert.equal(last!.from, "FUNDED");
+    assert.equal(last!.to, "EXPIRED");
     // The EXPIRE entry's `at` is pinned to the screening `now`, not the
     // wall clock — byte-identical across escrows and replays.
-    assert.equal(last.at, NOW.toISOString());
+    assert.equal(last!.at, NOW.toISOString());
   });
 
   it("the injectable now controls which escrows count as overdue", () => {
@@ -142,14 +142,14 @@ describe("expireOverdueEscrows", () => {
       mid.map((r) => r.escrow.id),
       ["a"]
     );
-    assert.equal(mid[0].expired, true);
+    assert.equal(mid[0]!.expired, true);
   });
 
   it("a second run on the same batch is a no-op: already-expired escrows are skipped", () => {
     const escrow = fundedWithDeadline("once", PAST);
     const firstRun = expireOverdueEscrows([escrow], NOW);
     assert.equal(firstRun.length, 1);
-    assert.equal(firstRun[0].expired, true);
+    assert.equal(firstRun[0]!.expired, true);
     const historyLen = escrow.history.length;
 
     const secondRun = expireOverdueEscrows([escrow], NOW);
@@ -185,6 +185,6 @@ describe("expireOverdueEscrows", () => {
   it("result entries reference the exact input escrow instances", () => {
     const escrow = fundedWithDeadline("identity", PAST);
     const results = expireOverdueEscrows([escrow], NOW);
-    assert.equal(results[0].escrow, escrow);
+    assert.equal(results[0]!.escrow, escrow);
   });
 });

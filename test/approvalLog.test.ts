@@ -13,7 +13,7 @@ const FIVE_OF_NINE = {
 /** Deterministic clock: each call returns the next value from `ticks`. */
 function scriptedClock(ticks: number[]): () => number {
   let i = 0;
-  return () => ticks[Math.min(i++, ticks.length - 1)];
+  return () => ticks[Math.min(i++, ticks.length - 1)]!;
 }
 
 test("injected clock: timestamps are recorded exactly", () => {
@@ -72,8 +72,8 @@ test("default clock uses wall time", () => {
   q.approve("dao-7");
   const after = Date.now();
   const [entry] = q.approvalLog();
-  assert.strictEqual(entry.signerId, "dao-7");
-  const ms = Date.parse(entry.at);
+  assert.strictEqual(entry!.signerId, "dao-7");
+  const ms = Date.parse(entry!.at);
   assert.ok(Number.isFinite(ms), "at must parse as a date");
   assert.ok(before <= ms && ms <= after, "at must fall between before/after");
 });
@@ -83,7 +83,7 @@ test("approvalLog returns a detached copy", () => {
   q.approve("dao-1");
   const seen = q.approvalLog() as unknown as Array<{ signerId: string; at: string }>;
   seen.push({ signerId: "dao-9", at: "x" });
-  seen[0].at = "tampered";
+  seen[0]!.at = "tampered";
   assert.strictEqual(q.approvalCount(), 1);
   assert.deepStrictEqual(q.approvalLog(), [
     { signerId: "dao-1", at: new Date(1_000).toISOString() },

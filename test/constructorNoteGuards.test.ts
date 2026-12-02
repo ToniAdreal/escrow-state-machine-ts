@@ -80,15 +80,15 @@ test("note validation fires before idempotency dedup records nothing", () => {
   );
   e.dispatch("FUND", "good note", 100, { idempotencyKey: key });
   assert.equal(e.history.length, 1);
-  assert.equal(e.history[0].note, "good note");
+  assert.equal(e.history[0]!.note, "good note");
 });
 
 test("empty string note and omitted note stay legal", () => {
   const e = fresh();
   e.dispatch("FUND", "", 100);
-  assert.equal(e.history[0].note, "");
+  assert.equal(e.history[0]!.note, "");
   e.dispatch("SUBMIT_MILESTONE"); // no note at all
-  assert.equal(e.history[1].note, undefined);
+  assert.equal(e.history[1]!.note, undefined);
 });
 
 // --- toJSON/fromJSON round-trip unaffected ---
@@ -105,5 +105,5 @@ test("legal paths and snapshots are unaffected", () => {
   assert.deepEqual(rebuilt.history, e.history);
   // ...and the rebuilt escrow keeps dispatching without seq gaps.
   rebuilt.dispatch("VERIFY_PASS", "oracle ok");
-  assert.equal(rebuilt.history[rebuilt.history.length - 1].seq, 3);
+  assert.equal(rebuilt.history[rebuilt.history.length - 1]!.seq, 3);
 });

@@ -135,8 +135,8 @@ test("signed snapshot round-trip restores config and continues dispatch", () => 
   });
   assert.equal(restored.state, "RELEASED");
   assert.equal(restored.history.length, 4);
-  assert.equal(restored.history[3].seq, 4);
-  assert.equal(restored.history[3].prevHash, restored.history[2].hash);
+  assert.equal(restored.history[3]!.seq, 4);
+  assert.equal(restored.history[3]!.prevHash, restored.history[2]!.hash);
   assert.equal(verifyHistoryChain(restored.history), true);
   // A replayed consumed key stays a no-op after the restore (the
   // dedupe returns the current state and appends nothing). The key
@@ -232,7 +232,7 @@ test("tampered snapshot-level fields are rejected", () => {
     {
       name: "history entry amount",
       mutate: (s) => {
-        s.history[0].amount = 1;
+        s.history[0]!.amount = 1;
       },
     },
   ];
@@ -532,14 +532,14 @@ test("note-less dispatch entries carry no explicit note key", () => {
   });
   escrow.dispatch("SUBMIT_MILESTONE");
   const [fund, milestone] = escrow.history;
-  assert.equal("note" in fund, false);
-  assert.equal("note" in milestone, false);
-  assert.equal(fund.note, undefined);
-  assert.equal(milestone.note, undefined);
+  assert.equal("note" in fund!, false);
+  assert.equal("note" in milestone!, false);
+  assert.equal(fund!.note, undefined);
+  assert.equal(milestone!.note, undefined);
   // A noted dispatch still records its note, and the hash chain is
   // unchanged by the omission (the hash canonical form already
   // omitted an absent note).
   escrow.dispatch("VERIFY_PASS", "oracle ok");
-  assert.equal(escrow.history[2].note, "oracle ok");
+  assert.equal(escrow.history[2]!.note, "oracle ok");
   assert.equal(verifyHistoryChain(escrow.history), true);
 });

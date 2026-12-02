@@ -10,7 +10,7 @@ const README = readFileSync(new URL("../../README.md", import.meta.url), "utf8")
 function mermaidEdges(md: string): string[] {
   const block = md.match(/```mermaid\n([\s\S]*?)```/);
   assert.ok(block, "README must contain a mermaid diagram block");
-  return block[1]
+  return block[1]!
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.includes("-->"));

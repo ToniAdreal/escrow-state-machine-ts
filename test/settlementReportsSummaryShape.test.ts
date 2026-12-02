@@ -136,8 +136,8 @@ test("unknown outcome throws and yields no summary", () => {
 test("unknown party role throws (the backlog's escrow-agent case)", () => {
   const bad = malformed((r) => {
     const parties = r.parties as Record<string, unknown>[];
-    parties[0].party = "escrow-agent";
-    parties[0].inflow = 100;
+    parties[0]!.party = "escrow-agent";
+    parties[0]!.inflow = 100;
   });
   assertShapeError(
     () => summarizeSettlementReports([bad]),

@@ -104,7 +104,7 @@ test("dispatch accepts evidence of exactly MAX_EVIDENCE_LENGTH characters", () =
     "VERIFIED"
   );
   assert.equal(
-    e.history[e.history.length - 1].evidence?.length,
+    e.history[e.history.length - 1]!.evidence?.length,
     MAX_EVIDENCE_LENGTH
   );
 });
@@ -209,8 +209,8 @@ test("a max-length note and max-length evidence pass together on VERIFY_PASS", (
     "VERIFIED"
   );
   const entry = e.history[e.history.length - 1];
-  assert.equal(entry.note?.length, MAX_NOTE_LENGTH);
-  assert.equal(entry.evidence?.length, MAX_EVIDENCE_LENGTH);
+  assert.equal(entry!.note?.length, MAX_NOTE_LENGTH);
+  assert.equal(entry!.evidence?.length, MAX_EVIDENCE_LENGTH);
 });
 
 test("an overlong note still reports the note error when the evidence fits", () => {
@@ -234,7 +234,7 @@ test("fromJSON rejects a snapshot whose VERIFY_PASS evidence is overlong", () =>
   });
   const snapshot = e.toJSON() as unknown as Record<string, unknown>;
   const history = snapshot.history as Record<string, unknown>[];
-  history[2].evidence = overlongEvidence();
+  history[2]!.evidence = overlongEvidence();
   assert.throws(
     () => Escrow.fromJSON(snapshot),
     /invalid snapshot: history\[2\]: evidence must be at most 32768 characters, got 32769/
@@ -277,7 +277,7 @@ test("a history at exactly the limit parses on every restore path", () => {
   const rebuilt = Escrow.fromHistory("evidence-limit-test", atLimit);
   assert.equal(rebuilt.state, "VERIFIED");
   assert.equal(
-    rebuilt.history[rebuilt.history.length - 1].evidence?.length,
+    rebuilt.history[rebuilt.history.length - 1]!.evidence?.length,
     MAX_EVIDENCE_LENGTH
   );
 });

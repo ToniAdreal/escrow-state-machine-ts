@@ -176,9 +176,9 @@ test("batch still rejects a factory that repeats an eventId", () => {
     now: FIXED_NOW,
     eventIdFactory: () => "evt-batch-dup",
   });
-  assert.equal(batch[0].webhook?.payload.eventId, "evt-batch-dup");
-  assert.match(batch[1].error ?? "", /duplicate eventId "evt-batch-dup" in batch/);
-  assert.equal(batch[1].webhook, undefined);
+  assert.equal(batch[0]!.webhook?.payload.eventId, "evt-batch-dup");
+  assert.match(batch[1]!.error ?? "", /duplicate eventId "evt-batch-dup" in batch/);
+  assert.equal(batch[1]!.webhook, undefined);
 });
 
 test("report without an anchor keeps the UUID default and two builds differ", () => {
@@ -224,8 +224,8 @@ test("buildSettlementReport stamps the anchor from the keyed chain tip", () => {
     auditKey: KEY,
   });
   const tip = e.history[e.history.length - 1];
-  assert.equal(report.terminalSeq, tip.seq);
-  assert.equal(report.terminalHash, tip.hash);
+  assert.equal(report.terminalSeq, tip!.seq);
+  assert.equal(report.terminalHash, tip!.hash);
   // The anchor survives the JSON round-trip, so a rehydrated report
   // rebuilds to the same eventId.
   const parsed = parseSettlementReportJson(renderReportJson(report));

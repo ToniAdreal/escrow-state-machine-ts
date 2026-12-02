@@ -50,7 +50,7 @@ describe("Escrow.fromJSON(snapshot, opts)", () => {
       }),
       "VERIFIED"
     );
-    assert.equal(restored.history[restored.history.length - 1].evidence, ref);
+    assert.equal(restored.history[restored.history.length - 1]!.evidence, ref);
   });
 
   it("re-enables maxDeposit: top-up past the cap throws with no residue", () => {

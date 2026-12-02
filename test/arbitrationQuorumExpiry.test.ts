@@ -60,7 +60,7 @@ describe("dispatchArbitration with expiring quorum approvals", () => {
     const clock = fakeClock();
     const escrow = disputedEscrow();
     const quorum = expiringQuorum(clock);
-    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]);
+    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]!);
     assert.equal(quorum.hasQuorum(), true);
 
     clock.advance(WINDOW + 1); // every approval is now WINDOW + 1 old
@@ -75,7 +75,7 @@ describe("dispatchArbitration with expiring quorum approvals", () => {
     assert.equal(escrow.state, "DISPUTED");
     assert.equal(escrow.history.length, historyBefore);
     assert.equal(
-      escrow.history[escrow.history.length - 1].event,
+      escrow.history[escrow.history.length - 1]!.event,
       "DISPUTE"
     );
   });
@@ -86,7 +86,7 @@ describe("dispatchArbitration with expiring quorum approvals", () => {
     const quorum = expiringQuorum(clock);
     quorum.approve("dao-1");
     clock.advance(30_000);
-    for (let i = 1; i < 5; i++) quorum.approve(SIGNERS[i]);
+    for (let i = 1; i < 5; i++) quorum.approve(SIGNERS[i]!);
     assert.equal(quorum.hasQuorum(), true);
 
     clock.advance(30_001); // dao-1 is 60_001 old; the rest are 30_001
@@ -108,7 +108,7 @@ describe("dispatchArbitration with expiring quorum approvals", () => {
     const clock = fakeClock();
     const escrow = disputedEscrow();
     const quorum = expiringQuorum(clock);
-    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]);
+    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]!);
     clock.advance(WINDOW + 1);
     assert.throws(
       () => dispatchArbitration(escrow, quorum, "release"),
@@ -117,28 +117,28 @@ describe("dispatchArbitration with expiring quorum approvals", () => {
 
     quorum.approve("dao-1"); // fresh approval, still inside the window
     clock.advance(1_000);
-    for (let i = 1; i < 5; i++) quorum.approve(SIGNERS[i]);
+    for (let i = 1; i < 5; i++) quorum.approve(SIGNERS[i]!);
     assert.equal(quorum.hasQuorum(), true);
 
     const state = dispatchArbitration(escrow, quorum, "release");
     assert.equal(state, "RELEASED");
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "ARBITRATE_RELEASE");
-    assert.equal(last.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
+    assert.equal(last!.event, "ARBITRATE_RELEASE");
+    assert.equal(last!.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
   });
 
   it("still allows arbitration at the inclusive expiry boundary", () => {
     const clock = fakeClock();
     const escrow = disputedEscrow();
     const quorum = expiringQuorum(clock);
-    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]);
+    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]!);
     clock.advance(WINDOW); // age exactly maxApprovalAgeMs still counts
     assert.equal(quorum.hasQuorum(), true);
 
     const state = dispatchArbitration(escrow, quorum, "refund");
     assert.equal(state, "REFUNDED");
     assert.equal(
-      escrow.history[escrow.history.length - 1].event,
+      escrow.history[escrow.history.length - 1]!.event,
       "ARBITRATE_REFUND"
     );
   });
@@ -147,7 +147,7 @@ describe("dispatchArbitration with expiring quorum approvals", () => {
     const clock = fakeClock();
     const escrow = disputedEscrow();
     const quorum = expiringQuorum(clock);
-    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]);
+    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]!);
     clock.advance(WINDOW + 1);
 
     // The quorum gate runs before the escrow is ever touched, so the
@@ -160,7 +160,7 @@ describe("dispatchArbitration with expiring quorum approvals", () => {
       /arbitration requires quorum: 0\/5 approvals/
     );
 
-    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]);
+    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]!);
     const state = dispatchArbitration(escrow, quorum, "release", undefined, {
       idempotencyKey: "arb-1",
     });
@@ -179,7 +179,7 @@ describe("dispatchArbitration with expiring quorum approvals", () => {
       signers: SIGNERS,
       now: clock.now,
     });
-    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]);
+    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]!);
     clock.advance(10 * WINDOW); // far past any window — none configured
     assert.equal(quorum.hasQuorum(), true);
 

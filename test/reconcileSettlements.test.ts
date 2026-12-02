@@ -100,9 +100,9 @@ test("four groups in one batch: matched, reportOnly, ledgerOnly, amountMismatch"
     ["esc-ledger-only"],
   );
   assert.equal(result.amountMismatch.length, 1);
-  assert.equal(result.amountMismatch[0].report.escrowId, "esc-mismatch");
-  assert.equal(result.amountMismatch[0].reportAmount, 10630);
-  assert.equal(result.amountMismatch[0].ledgerAmount, 10000);
+  assert.equal(result.amountMismatch[0]!.report.escrowId, "esc-mismatch");
+  assert.equal(result.amountMismatch[0]!.reportAmount, 10630);
+  assert.equal(result.amountMismatch[0]!.ledgerAmount, 10000);
 });
 
 test("all three outcomes pair on totalOutflow", () => {
@@ -154,7 +154,7 @@ test("amounts compare at cent precision, not float-exact", () => {
   ]);
   assert.equal(short.matched.length, 0);
   assert.equal(short.amountMismatch.length, 1);
-  assert.equal(short.amountMismatch[0].ledgerAmount, 10629.99);
+  assert.equal(short.amountMismatch[0]!.ledgerAmount, 10629.99);
 });
 
 test("duplicate ledger escrowId fails fast", () => {

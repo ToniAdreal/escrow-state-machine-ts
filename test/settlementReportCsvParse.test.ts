@@ -274,7 +274,7 @@ test("two parses of the same text yield independent copies", () => {
   const csv = renderReportCsv(releasedReport());
   const first = parseSettlementReportCsv(csv);
   const second = parseSettlementReportCsv(csv);
-  first.parties[0].inflow = 999;
-  assert.equal(second.parties[0].inflow, 0);
+  first.parties[0]!.inflow = 999;
+  assert.equal(second.parties[0]!.inflow, 0);
   assert.notEqual(first.parties, second.parties);
 });

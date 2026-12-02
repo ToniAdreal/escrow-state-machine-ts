@@ -59,7 +59,7 @@ test("rewriting an entry field does not affect the escrow internals", () => {
     // @ts-expect-error deliberately rewriting a frozen entry
     entry.note = "tampered";
   }, TypeError);
-  assert.strictEqual(escrow.history[0].note, "initial deposit");
+  assert.strictEqual(escrow.history[0]!.note, "initial deposit");
 });
 
 test("getter returns detached snapshots: two calls are independent copies", () => {
@@ -79,8 +79,8 @@ test("dispatch still appends after snapshot reads", () => {
   escrow.dispatch("SUBMIT_MILESTONE");
   const history = escrow.history;
   assert.strictEqual(history.length, before + 1);
-  assert.strictEqual(history[history.length - 1].seq, before + 1);
-  assert.strictEqual(history[history.length - 1].from, "FUNDED");
+  assert.strictEqual(history[history.length - 1]!.seq, before + 1);
+  assert.strictEqual(history[history.length - 1]!.from, "FUNDED");
   assert.strictEqual(escrow.state, "MILESTONE_SUBMITTED");
 });
 
@@ -107,5 +107,5 @@ test("frozen snapshot feeds pure history consumers", () => {
   const history = escrow.history;
   const funds = history.filter((entry) => entry.event === "FUND");
   assert.strictEqual(funds.length, 1);
-  assert.strictEqual(funds[0].amount, 100);
+  assert.strictEqual(funds[0]!.amount, 100);
 });

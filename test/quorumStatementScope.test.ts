@@ -197,7 +197,7 @@ test("dispatchArbitration refuses a quorum scoped to another escrow", () => {
   );
   assert.equal(escrow.state, "DISPUTED");
   assert.equal(escrow.history.length, historyBefore);
-  assert.equal(escrow.history[escrow.history.length - 1].event, "DISPUTE");
+  assert.equal(escrow.history[escrow.history.length - 1]!.event, "DISPUTE");
 });
 
 test("dispatchArbitration refuses a quorum scoped to the other outcome", () => {
@@ -235,8 +235,8 @@ test("dispatchArbitration with a matching scope dispatches", () => {
   const state = dispatchArbitration(escrow, quorum, "release");
   assert.equal(state, "RELEASED");
   const last = escrow.history[escrow.history.length - 1];
-  assert.equal(last.event, "ARBITRATE_RELEASE");
-  assert.equal(last.note, "quorum 1/1 [dao-1]");
+  assert.equal(last!.event, "ARBITRATE_RELEASE");
+  assert.equal(last!.note, "quorum 1/1 [dao-1]");
 });
 
 test("dispatchArbitration with an unpinned-outcome scope dispatches either direction", () => {
@@ -304,7 +304,7 @@ test("revoke then the same signer re-approves with a fresh nonce", () => {
   quorum.approveSigned("dao-1", second, undefined, "n-2");
   assert.equal(quorum.approvalCount(), 1);
   assert.equal(quorum.hasQuorum(), true);
-  assert.equal(quorum.approvalLog()[0].verified, true);
+  assert.equal(quorum.approvalLog()[0]!.verified, true);
 });
 
 test("nonce reuse is rejected while the approval still counts", () => {
@@ -419,7 +419,7 @@ test("restored quorum verifies under the restoring config's scope", () => {
   // The plain approval upgrades to verified under the same scope.
   restored.approveSigned("dao-1", signature);
   assert.equal(restored.approvalCount(), 1);
-  assert.equal(restored.approvalLog()[0].verified, true);
+  assert.equal(restored.approvalLog()[0]!.verified, true);
 
   // Restoring the same snapshot under a different scope rejects the
   // scope-A signature: the binding follows the config.
@@ -431,5 +431,5 @@ test("restored quorum verifies under the restoring config's scope", () => {
     () => restoredOther.approveSigned("dao-1", signature),
     VERIFY_FAILED,
   );
-  assert.equal(restoredOther.approvalLog()[0].verified, undefined);
+  assert.equal(restoredOther.approvalLog()[0]!.verified, undefined);
 });

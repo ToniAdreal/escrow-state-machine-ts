@@ -257,9 +257,9 @@ test("batch reports pass currency through per escrow and isolate a bad code", ()
     },
   ]);
   assert.equal(results.length, 2);
-  assert.equal(results[0].report?.currency, "USD");
-  assert.match(results[1].error ?? "", /invalid settlement currency/);
-  assert.equal(results[1].report, undefined);
+  assert.equal(results[0]!.report?.currency, "USD");
+  assert.match(results[1]!.error ?? "", /invalid settlement currency/);
+  assert.equal(results[1]!.report, undefined);
 });
 
 test("batch webhooks carry each report's currency and keep legacy shape without one", () => {
@@ -288,8 +288,8 @@ test("batch webhooks carry each report's currency and keep legacy shape without 
     now: FIXED_NOW,
     eventIdFactory: () => `evt-currency-batch-${(n += 1)}`,
   });
-  assert.equal(webhooks[0].webhook?.payload.currency, "USD");
-  assert.equal("currency" in (webhooks[1].webhook?.payload ?? {}), false);
+  assert.equal(webhooks[0]!.webhook?.payload.currency, "USD");
+  assert.equal("currency" in (webhooks[1]!.webhook?.payload ?? {}), false);
   assert.ok(
     webhooks.every(
       (w) =>

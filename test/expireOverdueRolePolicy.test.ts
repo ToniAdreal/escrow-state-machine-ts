@@ -108,7 +108,7 @@ describe("expireOverdueEscrows x rolePolicy", () => {
     // The failed escrow is untouched: still FUNDED, no new history.
     assert.equal(blocked.escrow.state, "FUNDED");
     assert.equal(blocked.escrow.history.length, 1);
-    assert.equal(blocked.escrow.history[0].event, "FUND");
+    assert.equal(blocked.escrow.history[0]!.event, "FUND");
   });
 
   it("a policy-blocked escrow first in the batch does not block later escrows", () => {
@@ -130,7 +130,7 @@ describe("expireOverdueEscrows x rolePolicy", () => {
     const gated = fundedOverdue("gated-retry", { EXPIRE: ["ops-lead"] });
 
     const results = expireOverdueEscrows([gated], NOW);
-    assert.equal(results[0].expired, false);
+    assert.equal(results[0]!.expired, false);
     assert.equal(gated.history.length, 1);
 
     // The batch failure consumed nothing: the same screening `now`
@@ -146,9 +146,9 @@ describe("expireOverdueEscrows x rolePolicy", () => {
     assert.equal(gated.state, "EXPIRED");
     assert.equal(gated.history.length, 2);
     const last = gated.history[gated.history.length - 1];
-    assert.equal(last.seq, 2);
-    assert.equal(last.event, "EXPIRE");
-    assert.equal(last.at, NOW.toISOString());
+    assert.equal(last!.seq, 2);
+    assert.equal(last!.event, "EXPIRE");
+    assert.equal(last!.at, NOW.toISOString());
   });
 
   it("a multi-role EXPIRE policy still blocks the executor when neither role is system, and either listed role can expire manually", () => {
@@ -158,9 +158,9 @@ describe("expireOverdueEscrows x rolePolicy", () => {
 
     const results = expireOverdueEscrows([gated], NOW);
     assert.equal(results.length, 1);
-    assert.equal(results[0].expired, false);
+    assert.equal(results[0]!.expired, false);
     assert.equal(
-      results[0].error,
+      results[0]!.error,
       'actor not authorized for EXPIRE: "system" is not in [ops-lead, watchdog]'
     );
     assert.equal(gated.state, "FUNDED");
@@ -184,12 +184,12 @@ describe("expireOverdueEscrows x rolePolicy", () => {
     });
 
     const [result] = expireOverdueEscrows([gated], NOW);
-    assert.equal(result.expired, true);
-    assert.equal(result.error, undefined);
+    assert.equal(result!.expired, true);
+    assert.equal(result!.error, undefined);
     assert.equal(gated.state, "EXPIRED");
-    assert.equal(result.entry?.event, "EXPIRE");
-    assert.equal(result.entry?.actor, "system");
-    assert.equal(gated.history[gated.history.length - 1].actor, "system");
+    assert.equal(result!.entry?.event, "EXPIRE");
+    assert.equal(result!.entry?.actor, "system");
+    assert.equal(gated.history[gated.history.length - 1]!.actor, "system");
   });
 
   it("a policy-listed escrow that is not overdue is never attempted, so the policy never surfaces", () => {
@@ -212,13 +212,13 @@ describe("expireOverdueEscrows x rolePolicy", () => {
 
     const results = expireOverdueEscrows([disputed], NOW);
     assert.equal(results.length, 1);
-    assert.equal(results[0].expired, false);
+    assert.equal(results[0]!.expired, false);
     // The missing edge is evaluated first: the outcome is the
     // unexpirable classification, not the authorization error a
     // policy-first check would have produced, and not the old
     // transition error either — no error is reported at all.
-    assert.equal(results[0].unexpirable, true);
-    assert.equal("error" in results[0], false);
+    assert.equal(results[0]!.unexpirable, true);
+    assert.equal("error" in results[0]!, false);
     assert.equal(disputed.state, "DISPUTED");
     assert.equal(disputed.history.length, 2);
   });

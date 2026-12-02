@@ -36,28 +36,28 @@ describe("actOnStaleEscrows entry", () => {
       BUDGET,
       NOW
     );
-    assert.equal(result.acted, true);
-    assert.equal(result.error, undefined);
+    assert.equal(result!.acted, true);
+    assert.equal(result!.error, undefined);
     const last = escrow.history[escrow.history.length - 1];
-    assert.deepEqual(result.entry, last);
-    assert.equal(result.entry?.event, "EXPIRE");
-    assert.equal(result.entry?.from, "FUNDED");
-    assert.equal(result.entry?.to, "EXPIRED");
-    assert.ok(Object.isFrozen(result.entry));
+    assert.deepEqual(result!.entry, last);
+    assert.equal(result!.entry?.event, "EXPIRE");
+    assert.equal(result!.entry?.from, "FUNDED");
+    assert.equal(result!.entry?.to, "EXPIRED");
+    assert.ok(Object.isFrozen(result!.entry));
   });
 
   it("entry describes the action itself, not the pre-action last entry", () => {
     const escrow = fundedAt("stale", daysAgo(30));
     const before = escrow.history[escrow.history.length - 1];
-    assert.equal(before.event, "FUND");
+    assert.equal(before!.event, "FUND");
     const [result] = actOnStaleEscrows(
       [escrow],
       (e) => e.dispatch("SUBMIT_MILESTONE"),
       BUDGET,
       NOW
     );
-    assert.equal(result.entry?.event, "SUBMIT_MILESTONE");
-    assert.equal(result.entry?.seq, before.seq + 1);
+    assert.equal(result!.entry?.event, "SUBMIT_MILESTONE");
+    assert.equal(result!.entry?.seq, before!.seq + 1);
   });
 
   it("custom dispatch action also carries its entry", () => {
@@ -68,9 +68,9 @@ describe("actOnStaleEscrows entry", () => {
       BUDGET,
       NOW
     );
-    assert.equal(result.acted, true);
-    assert.deepEqual(result.entry, escrow.history[escrow.history.length - 1]);
-    assert.equal(result.entry?.note, "milestone filed");
+    assert.equal(result!.acted, true);
+    assert.deepEqual(result!.entry, escrow.history[escrow.history.length - 1]);
+    assert.equal(result!.entry?.note, "milestone filed");
   });
 
   it("multi-dispatch action: entry is the last appended entry", () => {
@@ -85,9 +85,9 @@ describe("actOnStaleEscrows entry", () => {
       NOW
     );
     assert.equal(escrow.state, "VERIFIED");
-    assert.equal(result.entry?.event, "VERIFY_PASS");
-    assert.equal(result.entry?.to, "VERIFIED");
-    assert.deepEqual(result.entry, escrow.history[escrow.history.length - 1]);
+    assert.equal(result!.entry?.event, "VERIFY_PASS");
+    assert.equal(result!.entry?.to, "VERIFIED");
+    assert.deepEqual(result!.entry, escrow.history[escrow.history.length - 1]);
   });
 
   it("notify-only action success: no entry field", () => {
@@ -99,8 +99,8 @@ describe("actOnStaleEscrows entry", () => {
       BUDGET,
       NOW
     );
-    assert.equal(result.acted, true);
-    assert.equal("entry" in result, false);
+    assert.equal(result!.acted, true);
+    assert.equal("entry" in result!, false);
     assert.equal(escrow.history.length, 1);
     assert.deepEqual(seen, ["stale"]);
   });
@@ -115,9 +115,9 @@ describe("actOnStaleEscrows entry", () => {
       BUDGET,
       NOW
     );
-    assert.equal(result.acted, false);
-    assert.equal(result.error, "notify backend down");
-    assert.equal("entry" in result, false);
+    assert.equal(result!.acted, false);
+    assert.equal(result!.error, "notify backend down");
+    assert.equal("entry" in result!, false);
     assert.equal(escrow.history.length, 1);
   });
 
@@ -132,8 +132,8 @@ describe("actOnStaleEscrows entry", () => {
       BUDGET,
       NOW
     );
-    assert.equal(result.acted, false);
-    assert.equal("entry" in result, false);
+    assert.equal(result!.acted, false);
+    assert.equal("entry" in result!, false);
     // The dispatch itself is not rolled back; only the result omits it.
     assert.equal(escrow.history.length, 2);
     assert.equal(escrow.state, "EXPIRED");
@@ -148,11 +148,11 @@ describe("actOnStaleEscrows entry", () => {
       NOW
     );
     assert.throws(() => {
-      (result.entry as { event: string }).event = "FUND";
+      (result!.entry as { event: string }).event = "FUND";
     }, TypeError);
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "EXPIRE");
-    assert.notEqual(result.entry, last);
+    assert.equal(last!.event, "EXPIRE");
+    assert.notEqual(result!.entry, last);
   });
 
   it("empty batch is unchanged", () => {
@@ -177,8 +177,8 @@ describe("actOnStaleEscrows entry", () => {
       results.map((r) => r.escrow.id),
       ["good", "bad", "notify"]
     );
-    assert.equal(results[0].entry?.event, "EXPIRE");
-    assert.equal("entry" in results[1], false);
-    assert.equal("entry" in results[2], false);
+    assert.equal(results[0]!.entry?.event, "EXPIRE");
+    assert.equal("entry" in results[1]!, false);
+    assert.equal("entry" in results[2]!, false);
   });
 });

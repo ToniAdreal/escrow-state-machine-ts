@@ -148,7 +148,7 @@ describe("snapshot persistence of maxDeposit / requireVerifyEvidence (#918)", ()
       }),
       "VERIFIED"
     );
-    assert.equal(restored.history[restored.history.length - 1].evidence, ref);
+    assert.equal(restored.history[restored.history.length - 1]!.evidence, ref);
   });
 
   it("an explicit opts.maxDeposit overrides the snapshot cap", () => {

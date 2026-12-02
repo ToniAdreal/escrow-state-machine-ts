@@ -210,7 +210,7 @@ describe("quorum snapshot: corrupt snapshots are rejected", () => {
 
   it("rejects an exact duplicate approval entry", () => {
     const snap = validSnapshot();
-    snap.approvals.push({ ...snap.approvals[1] });
+    snap.approvals.push({ ...snap.approvals[1]! });
     // Inserted at the end with an earlier timestamp: duplicate fires
     // before the ordering check only if equal position — duplicate is
     // detected regardless of position.

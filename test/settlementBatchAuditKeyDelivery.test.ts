@@ -146,12 +146,12 @@ function buildChain(): BuiltChain {
     inputsFor(wrong, WRONG_KEY),
     inputsFor(plain),
   ]);
-  assertGoldenSplit(reports[0].report!);
-  assert.equal(reports[0].error, undefined);
-  assert.equal(reports[1].report, undefined);
-  assert.match(reports[1].error ?? "", /hash chain/);
-  assertGoldenSplit(reports[2].report!);
-  assert.equal(reports[2].error, undefined);
+  assertGoldenSplit(reports[0]!.report!);
+  assert.equal(reports[0]!.error, undefined);
+  assert.equal(reports[1]!.report, undefined);
+  assert.match(reports[1]!.error ?? "", /hash chain/);
+  assertGoldenSplit(reports[2]!.report!);
+  assert.equal(reports[2]!.error, undefined);
 
   const eventIds: string[] = [];
   let counter = 0;
@@ -218,20 +218,20 @@ test("build stage: wrong-key error forwarded verbatim and consumes no eventId", 
   const { webhooks, eventIds } = buildChain();
   // The wrong-key entry produced no webhook and forwarded the
   // report error verbatim; the entry after it still built.
-  assert.equal(webhooks[1].webhook, undefined);
-  assert.match(webhooks[1].error ?? "", /hash chain/);
-  assert.ok(webhooks[0].webhook);
-  assert.ok(webhooks[2].webhook);
+  assert.equal(webhooks[1]!.webhook, undefined);
+  assert.match(webhooks[1]!.error ?? "", /hash chain/);
+  assert.ok(webhooks[0]!.webhook);
+  assert.ok(webhooks[2]!.webhook);
   // Exactly two eventIds issued, in batch order, with the second
   // good entry drawing evt-key-2 — the failed entry consumed none.
   assert.deepEqual(eventIds, ["evt-key-1", "evt-key-2"]);
-  assert.equal(webhooks[0].webhook?.payload.eventId, "evt-key-1");
-  assert.equal(webhooks[2].webhook?.payload.eventId, "evt-key-2");
+  assert.equal(webhooks[0]!.webhook?.payload.eventId, "evt-key-1");
+  assert.equal(webhooks[2]!.webhook?.payload.eventId, "evt-key-2");
   for (const entry of [webhooks[0], webhooks[2]]) {
     assert.ok(
       verifySettlementWebhook(
-        entry.webhook!.payload,
-        entry.webhook!.signature,
+        entry!.webhook!.payload,
+        entry!.webhook!.signature,
         BATCH_SECRET,
       ),
     );
@@ -244,9 +244,9 @@ test("first delivery: good settlements fan out, verify per endpoint, read as fir
   const stub = installStubFetch();
   try {
     for (const i of [0, 2]) {
-      const out = await deliverSettlementWebhookToMany(reports[i].report!, eps, {
+      const out = await deliverSettlementWebhookToMany(reports[i]!.report!, eps, {
         now: FIXED_NOW,
-        eventId: webhooks[i].webhook!.payload.eventId,
+        eventId: webhooks[i]!.webhook!.payload.eventId,
         backoffMs: 1,
       });
       assert.equal(out.delivered, 3);
@@ -271,37 +271,37 @@ test("first delivery: good settlements fan out, verify per endpoint, read as fir
   // the receiver sees each event for the first time.
   const dedupes = eps.map(() => new SettlementEventDedupe());
   for (let e = 0; e < eps.length; e++) {
-    const mine = stub.calls.filter((c) => c.url === eps[e].url);
+    const mine = stub.calls.filter((c) => c.url === eps[e]!.url);
     assert.equal(mine.length, 2);
     for (const [slot, i] of [[0, 0], [1, 2]] as const) {
-      const built = webhooks[i].webhook;
+      const built = webhooks[i]!.webhook;
       assert.ok(built, `webhook ${i} must exist`);
-      assert.equal(mine[slot].body, JSON.stringify(built.payload));
-      assert.equal(mine[slot].eventIdHeader, eventIds[slot]);
-      assert.equal(mine[slot].idempotencyHeader, eventIds[slot]);
+      assert.equal(mine[slot]!.body, JSON.stringify(built.payload));
+      assert.equal(mine[slot]!.eventIdHeader, eventIds[slot]);
+      assert.equal(mine[slot]!.idempotencyHeader, eventIds[slot]);
       assert.equal(
-        verifySettlementWebhook(mine[slot].body, mine[slot].signature, ENDPOINT_SECRETS[e]),
+        verifySettlementWebhook(mine[slot]!.body, mine[slot]!.signature, ENDPOINT_SECRETS[e]!),
         true,
       );
       for (let other = 0; other < ENDPOINT_SECRETS.length; other++) {
         if (other !== e) {
           assert.equal(
-            verifySettlementWebhook(mine[slot].body, mine[slot].signature, ENDPOINT_SECRETS[other]),
+            verifySettlementWebhook(mine[slot]!.body, mine[slot]!.signature, ENDPOINT_SECRETS[other]!),
             false,
           );
         }
       }
       // Receiver flow: verify first, then dedupe — first sighting.
-      assert.equal(dedupes[e].checkAndRecord(eventIds[slot]), false);
+      assert.equal(dedupes[e]!.checkAndRecord(eventIds[slot]!), false);
     }
     // After both, every good eventId is now recorded at this endpoint.
     for (const id of eventIds) {
-      assert.equal(dedupes[e].checkAndRecord(id), true);
+      assert.equal(dedupes[e]!.checkAndRecord(id), true);
     }
     // And the dedupe holds exactly the two good ids — nothing for
     // the wrong-key entry, which never had an eventId to record.
     assert.deepEqual(
-      dedupes[e].exportSnapshot().entries.map(([id]) => id).sort(),
+      dedupes[e]!.exportSnapshot().entries.map(([id]) => id).sort(),
       [...eventIds].sort(),
     );
   }
@@ -315,9 +315,9 @@ test("re-delivering the keyed batch: delivery succeeds, receivers flag duplicate
   try {
     const deliverBatch = async () => {
       for (const i of [0, 2]) {
-        const out = await deliverSettlementWebhookToMany(reports[i].report!, eps, {
+        const out = await deliverSettlementWebhookToMany(reports[i]!.report!, eps, {
           now: FIXED_NOW,
-          eventId: webhooks[i].webhook!.payload.eventId,
+          eventId: webhooks[i]!.webhook!.payload.eventId,
           backoffMs: 1,
         });
         assert.equal(out.delivered, 3);
@@ -329,12 +329,12 @@ test("re-delivering the keyed batch: delivery succeeds, receivers flag duplicate
     assert.equal(firstRound.length, 6);
     // Receiver flow on round one: verify, then first sighting.
     for (let e = 0; e < eps.length; e++) {
-      for (const call of firstRound.filter((c) => c.url === eps[e].url)) {
+      for (const call of firstRound.filter((c) => c.url === eps[e]!.url)) {
         assert.equal(
-          verifySettlementWebhook(call.body, call.signature, ENDPOINT_SECRETS[e]),
+          verifySettlementWebhook(call.body, call.signature, ENDPOINT_SECRETS[e]!),
           true,
         );
-        assert.equal(dedupes[e].checkAndRecord(JSON.parse(call.body).eventId), false);
+        assert.equal(dedupes[e]!.checkAndRecord(JSON.parse(call.body).eventId), false);
       }
     }
 
@@ -344,12 +344,12 @@ test("re-delivering the keyed batch: delivery succeeds, receivers flag duplicate
     // Delivery still reports success (the wire succeeded), but the
     // receivers must now treat every copy as a duplicate replay.
     for (let e = 0; e < eps.length; e++) {
-      for (const call of secondRound.filter((c) => c.url === eps[e].url)) {
+      for (const call of secondRound.filter((c) => c.url === eps[e]!.url)) {
         assert.equal(
-          verifySettlementWebhook(call.body, call.signature, ENDPOINT_SECRETS[e]),
+          verifySettlementWebhook(call.body, call.signature, ENDPOINT_SECRETS[e]!),
           true,
         );
-        assert.equal(dedupes[e].checkAndRecord(JSON.parse(call.body).eventId), true);
+        assert.equal(dedupes[e]!.checkAndRecord(JSON.parse(call.body).eventId), true);
       }
     }
     // Second-round bodies are byte-identical to the first round's:

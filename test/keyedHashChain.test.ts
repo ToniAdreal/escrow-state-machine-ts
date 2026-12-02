@@ -40,7 +40,7 @@ test("keyed chain verifies with the correct key", () => {
     assert.equal(typeof entry.prevHash, "string");
   }
   for (let i = 1; i < e.history.length; i++) {
-    assert.equal(e.history[i].prevHash, e.history[i - 1].hash);
+    assert.equal(e.history[i]!.prevHash, e.history[i - 1]!.hash);
   }
 });
 
@@ -64,8 +64,8 @@ test("keyed and unkeyed chains over identical content produce different hashes",
   const at = "2026-10-09T00:00:00.000Z";
   plain.dispatch("FUND", "deposit", 500, { at });
   keyed.dispatch("FUND", "deposit", 500, { at });
-  assert.notEqual(keyed.history[0].hash, plain.history[0].hash);
-  assert.equal(keyed.history[0].prevHash, plain.history[0].prevHash);
+  assert.notEqual(keyed.history[0]!.hash, plain.history[0]!.hash);
+  assert.equal(keyed.history[0]!.prevHash, plain.history[0]!.prevHash);
 });
 
 test("string and Buffer forms of the same key produce identical chains", () => {
@@ -90,7 +90,7 @@ test("string and Buffer forms of the same key produce identical chains", () => {
 test("tampering with a keyed entry breaks verification even for the key holder", () => {
   const e = keyedEscrow();
   const tampered = clone(e.history) as EscrowHistoryEntry[];
-  tampered[0].amount = 99999; // rewrite the FUND amount on disk
+  tampered[0]!.amount = 99999; // rewrite the FUND amount on disk
   assert.equal(verifyHistoryChain(tampered, KEY), false);
 });
 

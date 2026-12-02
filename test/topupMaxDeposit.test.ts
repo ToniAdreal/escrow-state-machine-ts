@@ -36,8 +36,8 @@ describe("top-up x maxDeposit combination", () => {
     // same locked total read back from the audit trail.
     assert.equal(escrow.state, "FUNDED");
     assert.equal(escrow.history.length, 1);
-    assert.equal(escrow.history[0].seq, 1);
-    assert.equal(escrow.history[0].amount, 9000);
+    assert.equal(escrow.history[0]!.seq, 1);
+    assert.equal(escrow.history[0]!.amount, 9000);
     assert.equal(depositAmountFromHistory(escrow.history, escrow.id), 9000);
   });
 
@@ -56,10 +56,10 @@ describe("top-up x maxDeposit combination", () => {
       [1, 2],
     );
     const topUp = escrow.history[1];
-    assert.equal(topUp.event, "FUND");
-    assert.equal(topUp.from, "FUNDED");
-    assert.equal(topUp.to, "FUNDED");
-    assert.equal(topUp.amount, 1000);
+    assert.equal(topUp!.event, "FUND");
+    assert.equal(topUp!.from, "FUNDED");
+    assert.equal(topUp!.to, "FUNDED");
+    assert.equal(topUp!.amount, 1000);
     assert.equal(depositAmountFromHistory(escrow.history, escrow.id), 10000);
   });
 

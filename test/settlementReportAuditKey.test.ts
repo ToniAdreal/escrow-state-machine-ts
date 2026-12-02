@@ -107,7 +107,7 @@ test("keyed escrow with the wrong key is refused", () => {
 
 test("tampered entry with the correct key is still refused", () => {
   const history = cloneHistory(keyedReleasedEscrow().history);
-  history[0].amount = 1; // attacker shrinks the locked deposit
+  history[0]!.amount = 1; // attacker shrinks the locked deposit
   assert.throws(buildFor(history, "esc-audit-key", KEY), /hash chain/);
 });
 
@@ -194,9 +194,9 @@ test("batch wrapper inherits auditKey per escrow without its own path", () => {
     },
   ]);
   assert.equal(results.length, 3);
-  assert.equal(results[0].report?.outcome, "released");
-  assert.ok(results[0].report?.balanced);
-  assert.match(results[1].error ?? "", /hash chain/);
-  assert.equal(results[1].report, undefined);
-  assert.equal(results[2].report?.outcome, "released");
+  assert.equal(results[0]!.report?.outcome, "released");
+  assert.ok(results[0]!.report?.balanced);
+  assert.match(results[1]!.error ?? "", /hash chain/);
+  assert.equal(results[1]!.report, undefined);
+  assert.equal(results[2]!.report?.outcome, "released");
 });

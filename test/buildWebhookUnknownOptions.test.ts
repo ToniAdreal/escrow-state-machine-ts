@@ -261,8 +261,8 @@ test("batch: three legal keys build with deterministic factory eventIds", () => 
     },
   );
   assert.equal(results.length, 2);
-  assert.equal(results[0].webhook?.payload.eventId, "evt-batch-1");
-  assert.equal(results[1].webhook?.payload.eventId, "evt-batch-2");
+  assert.equal(results[0]!.webhook?.payload.eventId, "evt-batch-1");
+  assert.equal(results[1]!.webhook?.payload.eventId, "evt-batch-2");
   for (const entry of results) {
     assert.equal(entry.error, undefined);
     assert.equal(

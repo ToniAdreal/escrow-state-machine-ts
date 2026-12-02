@@ -8,16 +8,16 @@ describe("quorum: 5/9 threshold example", () => {
   it("reaches quorum exactly at the 5th distinct approval", () => {
     const q = createQuorum({ threshold: 5, signers: NINE });
     for (let i = 0; i < 4; i++) {
-      q.approve(NINE[i]);
+      q.approve(NINE[i]!);
       assert.equal(q.hasQuorum(), false, `should not have quorum at ${i + 1}/9`);
     }
-    q.approve(NINE[4]);
+    q.approve(NINE[4]!);
     assert.equal(q.hasQuorum(), true);
   });
 
   it("stays quorate after further approvals", () => {
     const q = createQuorum({ threshold: 5, signers: NINE });
-    for (let i = 0; i < 9; i++) q.approve(NINE[i]);
+    for (let i = 0; i < 9; i++) q.approve(NINE[i]!);
     assert.equal(q.hasQuorum(), true);
     assert.equal(q.approvalCount(), 9);
   });

@@ -228,8 +228,8 @@ test("cents: batch partial releases with credits on the first tranche only", () 
     proFeeBps: 500,
     referralCreditsCents: 100,
   });
-  assert.equal(r.releases[0].netCents, 5600);
-  assert.equal(r.releases[1].netCents, 3800);
+  assert.equal(r.releases[0]!.netCents, 5600);
+  assert.equal(r.releases[1]!.netCents, 3800);
   assert.equal(r.totalReleasedCents, 10000);
   assert.equal(r.totalProFeeCents, 500);
   assert.equal(r.totalReferralCreditsCents, 100);

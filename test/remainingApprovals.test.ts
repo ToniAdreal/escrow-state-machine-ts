@@ -114,7 +114,7 @@ describe("quorum remainingApprovals", () => {
     assert.equal(q.hasQuorum(), false);
     // Expiry never deletes: the trail still shows the vote.
     assert.equal(q.approvalLog().length, 1);
-    assert.equal(q.approvalLog()[0].signerId, "dao-1");
+    assert.equal(q.approvalLog()[0]!.signerId, "dao-1");
   });
 
   it("re-approving after expiry lowers the remaining again", () => {
@@ -247,6 +247,6 @@ describe("quorum remainingApprovals", () => {
       sign(null, approvalStatement("dao-1"), pair.privateKey),
     );
     assert.equal(q.remainingApprovals(), 1);
-    assert.equal(q.approvalLog()[0].verified, true);
+    assert.equal(q.approvalLog()[0]!.verified, true);
   });
 });

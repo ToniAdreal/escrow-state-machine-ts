@@ -198,29 +198,29 @@ test("same eventId built twice: byte-identical Idempotency-Key, first processed 
       // The header is byte-identical across both deliveries and
       // equals the body eventId on each wire copy (X-Event-Id rides
       // alongside with the same value).
-      assert.equal(callA.headers["idempotency-key"], "evt-771-idem-1");
-      assert.equal(callB.headers["idempotency-key"], "evt-771-idem-1");
+      assert.equal(callA!.headers["idempotency-key"], "evt-771-idem-1");
+      assert.equal(callB!.headers["idempotency-key"], "evt-771-idem-1");
       assert.equal(
-        callA.headers["idempotency-key"],
-        callB.headers["idempotency-key"],
+        callA!.headers["idempotency-key"],
+        callB!.headers["idempotency-key"],
       );
       assert.equal(
-        callA.headers["idempotency-key"],
-        (JSON.parse(callA.body) as { eventId: string }).eventId,
+        callA!.headers["idempotency-key"],
+        (JSON.parse(callA!.body) as { eventId: string }).eventId,
       );
       assert.equal(
-        callB.headers["idempotency-key"],
-        (JSON.parse(callB.body) as { eventId: string }).eventId,
+        callB!.headers["idempotency-key"],
+        (JSON.parse(callB!.body) as { eventId: string }).eventId,
       );
-      assert.equal(callA.headers["x-event-id"], "evt-771-idem-1");
-      assert.equal(callB.headers["x-event-id"], "evt-771-idem-1");
+      assert.equal(callA!.headers["x-event-id"], "evt-771-idem-1");
+      assert.equal(callB!.headers["x-event-id"], "evt-771-idem-1");
 
       assert.equal(
-        receive(dedupe, callA.body, first.signature),
+        receive(dedupe, callA!.body, first.signature),
         "processed",
       );
       assert.equal(
-        receive(dedupe, callB.body, second.signature),
+        receive(dedupe, callB!.body, second.signature),
         "duplicate",
       );
     },
@@ -247,18 +247,18 @@ test("different eventIds carry different Idempotency-Keys and are both first sig
         allowInsecureHttp: true,
       });
       assert.equal(received.length, 2);
-      assert.equal(received[0].headers["idempotency-key"], "evt-771-idem-a");
-      assert.equal(received[1].headers["idempotency-key"], "evt-771-idem-b");
+      assert.equal(received[0]!.headers["idempotency-key"], "evt-771-idem-a");
+      assert.equal(received[1]!.headers["idempotency-key"], "evt-771-idem-b");
       assert.notEqual(
-        received[0].headers["idempotency-key"],
-        received[1].headers["idempotency-key"],
+        received[0]!.headers["idempotency-key"],
+        received[1]!.headers["idempotency-key"],
       );
       assert.equal(
-        receive(dedupe, received[0].body, first.signature),
+        receive(dedupe, received[0]!.body, first.signature),
         "processed",
       );
       assert.equal(
-        receive(dedupe, received[1].body, second.signature),
+        receive(dedupe, received[1]!.body, second.signature),
         "processed",
       );
     },
@@ -351,9 +351,9 @@ test("retries carry the same Idempotency-Key, so a retried delivery is a redeliv
       }
       // Every retry is the same signed bytes: the receiver processes
       // the first attempt and reports the rest as duplicates.
-      assert.equal(receive(dedupe, received[0].body, signed.signature), "processed");
-      assert.equal(receive(dedupe, received[1].body, signed.signature), "duplicate");
-      assert.equal(receive(dedupe, received[2].body, signed.signature), "duplicate");
+      assert.equal(receive(dedupe, received[0]!.body, signed.signature), "processed");
+      assert.equal(receive(dedupe, received[1]!.body, signed.signature), "duplicate");
+      assert.equal(receive(dedupe, received[2]!.body, signed.signature), "duplicate");
     },
   );
   assert.deepEqual(dedupe.stats(), {

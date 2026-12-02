@@ -37,7 +37,7 @@ test("keyed chain verifies with the correct key, string and Buffer forms", () =>
 
 test("tampered keyed entry fails verification", () => {
   const tampered = cloneHistory(keyedEscrow().history);
-  tampered[1].note = "rewritten after the fact";
+  tampered[1]!.note = "rewritten after the fact";
   assert.equal(verifyHistoryChain(tampered, KEY), false);
 });
 
@@ -50,7 +50,7 @@ test("forged digest of the wrong length fails without throwing", () => {
   ];
   for (const { name, hash } of cases) {
     const forged = cloneHistory(keyedEscrow().history);
-    forged[0].hash = hash;
+    forged[0]!.hash = hash;
     // The next entry's prevHash no longer matches either, but the forged
     // entry itself must fail on its own digest shape, not throw.
     assert.equal(
@@ -63,16 +63,16 @@ test("forged digest of the wrong length fails without throwing", () => {
 
 test("forged non-hex digest fails without throwing", () => {
   const forged = cloneHistory(keyedEscrow().history);
-  forged[0].hash = "zz".repeat(32);
+  forged[0]!.hash = "zz".repeat(32);
   assert.equal(verifyHistoryChain(forged, KEY), false);
   const garbage = cloneHistory(keyedEscrow().history);
-  garbage[1].hash = "not-a-digest-at-all";
+  garbage[1]!.hash = "not-a-digest-at-all";
   assert.equal(verifyHistoryChain(garbage, KEY), false);
 });
 
 test("deleted digest fails without throwing", () => {
   const stripped = cloneHistory(keyedEscrow().history);
-  delete stripped[0].hash;
+  delete stripped[0]!.hash;
   assert.equal(verifyHistoryChain(stripped, KEY), false);
 });
 
@@ -89,7 +89,7 @@ test("unkeyed chain is unchanged: verifies, and tampering still fails", () => {
   assert.equal(verifyHistoryChain(e.history), true);
   assert.equal(verifyHistoryChain(e.history, KEY), false);
   const tampered = cloneHistory(e.history);
-  tampered[0].amount = 10631;
+  tampered[0]!.amount = 10631;
   assert.equal(verifyHistoryChain(tampered), false);
 });
 

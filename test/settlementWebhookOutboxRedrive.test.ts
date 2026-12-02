@@ -157,14 +157,14 @@ test("a failure after redrive counts from 1 again, and the pair can dead-letter 
       eventId: EVT_1,
       attempts: 1,
       lastError: "boom",
-      lastAt: outbox.pending()[0].lastAt,
+      lastAt: outbox.pending()[0]!.lastAt,
     },
   ]);
 
   fail(outbox, A, EVT_1, 2, "boom");
   assert.equal(outbox.pending().length, 0);
   assert.equal(outbox.deadLetter().length, 1);
-  assert.equal(outbox.deadLetter()[0].attempts, 3);
+  assert.equal(outbox.deadLetter()[0]!.attempts, 3);
 
   outbox.redrive(A, EVT_1);
   assert.deepEqual(outbox.pending(), [
@@ -172,7 +172,7 @@ test("a failure after redrive counts from 1 again, and the pair can dead-letter 
       endpoint: A,
       eventId: EVT_1,
       attempts: 0,
-      lastAt: outbox.pending()[0].lastAt,
+      lastAt: outbox.pending()[0]!.lastAt,
     },
   ]);
   assert.deepEqual(outbox.deadLetter(), []);
@@ -189,24 +189,24 @@ test("a second redrive throws while the pair is pending", () => {
     /SettlementWebhookOutbox: cannot redrive a pending pair/,
   );
   assert.equal(outbox.pending().length, 1);
-  assert.equal(outbox.pending()[0].attempts, 0);
+  assert.equal(outbox.pending()[0]!.attempts, 0);
 });
 
 test("opts.now stamps lastAt; the default is the outbox clock", () => {
   const clock = fakeClock(2_000_000);
   const outbox = new SettlementWebhookOutbox({ now: clock.now });
   deadLettered(outbox, A, EVT_1);
-  assert.equal(outbox.deadLetter()[0].lastAt, 2_000_000);
+  assert.equal(outbox.deadLetter()[0]!.lastAt, 2_000_000);
 
   outbox.redrive(A, EVT_1, { now: 2_500_000 });
-  assert.equal(outbox.pending()[0].lastAt, 2_500_000);
+  assert.equal(outbox.pending()[0]!.lastAt, 2_500_000);
 
   // Fail back to the dead letter (recorded against the clock at
   // 2_000_000) and redrive without opts: the clock stamps it.
   fail(outbox, A, EVT_1, 3);
-  assert.equal(outbox.deadLetter()[0].lastAt, 2_000_000);
+  assert.equal(outbox.deadLetter()[0]!.lastAt, 2_000_000);
   outbox.redrive(A, EVT_1);
-  assert.equal(outbox.pending()[0].lastAt, 2_000_000);
+  assert.equal(outbox.pending()[0]!.lastAt, 2_000_000);
 });
 
 test("invalid redrive arguments throw before anything changes", () => {
@@ -279,7 +279,7 @@ test("redrive is per-pair: the same eventId on another endpoint is untouched", (
       endpoint: A,
       eventId: EVT_1,
       attempts: 0,
-      lastAt: outbox.pending()[0].lastAt,
+      lastAt: outbox.pending()[0]!.lastAt,
     },
   ]);
   assert.deepEqual(outbox.deadLetter(), [
@@ -288,7 +288,7 @@ test("redrive is per-pair: the same eventId on another endpoint is untouched", (
       eventId: EVT_1,
       attempts: 3,
       lastError: "ledger gateway down",
-      lastAt: outbox.deadLetter()[0].lastAt,
+      lastAt: outbox.deadLetter()[0]!.lastAt,
     },
   ]);
 });
@@ -303,7 +303,7 @@ test("a restored dead letter redrives the same way; the original outbox is untou
 
   restored.redrive(A, EVT_1);
   assert.equal(restored.pending().length, 1);
-  assert.equal(restored.pending()[0].attempts, 0);
+  assert.equal(restored.pending()[0]!.attempts, 0);
   assert.deepEqual(restored.deadLetter(), []);
   assert.deepEqual(restored.stats(), {
     size: 1,
@@ -365,5 +365,5 @@ test("restore under a looser cap leaves the pair pending, so redrive throws; und
   assert.equal(stricter.deadLetter().length, 1);
   stricter.redrive(A, EVT_1);
   assert.equal(stricter.pending().length, 1);
-  assert.equal(stricter.pending()[0].attempts, 0);
+  assert.equal(stricter.pending()[0]!.attempts, 0);
 });

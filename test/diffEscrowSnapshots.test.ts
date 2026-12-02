@@ -66,9 +66,9 @@ describe("diffEscrowSnapshots", () => {
     const entry = diff.historyAppended?.entries[0];
     assert.notEqual(entry, after.history[1]);
     entry!.note = "rewritten by the caller";
-    assert.equal(after.history[1].note, "milestone note");
+    assert.equal(after.history[1]!.note, "milestone note");
     assert.equal(diffEscrowSnapshots(before, after).historyAppended
-      ?.entries[0].note, "milestone note");
+      ?.entries[0]!.note, "milestone note");
   });
 
   it("reports a deadline set with no history append", () => {
@@ -140,7 +140,7 @@ describe("diffEscrowSnapshots", () => {
     const escrow = fundedEscrow("ESC-DIFF-08");
     const before = escrow.toJSON();
     const tampered = escrow.toJSON();
-    tampered.history[0] = { ...tampered.history[0], note: "forged" };
+    tampered.history[0] = { ...tampered.history[0]!, note: "forged" };
     assert.throws(
       () => diffEscrowSnapshots(before, tampered),
       /snapshot diff failed: history of escrow "ESC-DIFF-08" diverged at entry 1/,

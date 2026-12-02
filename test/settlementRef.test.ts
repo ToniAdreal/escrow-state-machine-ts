@@ -49,11 +49,11 @@ const AT = [
 /** Full lifecycle CREATED -> FUNDED -> ... -> RELEASED, pinned timestamps. */
 function releasedEscrow(id: string, settlementRef?: string): Escrow {
   const e = new Escrow(id);
-  e.dispatch("FUND", undefined, 1000, { at: AT[0] });
-  e.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: AT[1] });
-  e.dispatch("VERIFY_PASS", undefined, undefined, { at: AT[2] });
+  e.dispatch("FUND", undefined, 1000, { at: AT[0]! });
+  e.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: AT[1]! });
+  e.dispatch("VERIFY_PASS", undefined, undefined, { at: AT[2]! });
   e.dispatch("RELEASE", undefined, undefined, {
-    at: AT[3],
+    at: AT[3]!,
     ...(settlementRef !== undefined ? { settlementRef } : {}),
   });
   return e;
@@ -62,9 +62,9 @@ function releasedEscrow(id: string, settlementRef?: string): Escrow {
 /** An escrow driven to VERIFIED (one RELEASE away). */
 function verifiedEscrow(id: string): Escrow {
   const e = new Escrow(id);
-  e.dispatch("FUND", undefined, 1000, { at: AT[0] });
-  e.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: AT[1] });
-  e.dispatch("VERIFY_PASS", undefined, undefined, { at: AT[2] });
+  e.dispatch("FUND", undefined, 1000, { at: AT[0]! });
+  e.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: AT[1]! });
+  e.dispatch("VERIFY_PASS", undefined, undefined, { at: AT[2]! });
   return e;
 }
 
@@ -73,8 +73,8 @@ test("RELEASE records the settlementRef verbatim on the audit entry", () => {
   assert.equal(e.state, "RELEASED");
   assert.equal(e.history.length, 4);
   const release = e.history[3];
-  assert.equal(release.event, "RELEASE");
-  assert.equal(release.settlementRef, "0xabc123");
+  assert.equal(release!.event, "RELEASE");
+  assert.equal(release!.settlementRef, "0xabc123");
   // No earlier entry carries a ref.
   for (const entry of e.history.slice(0, 3)) {
     assert.equal("settlementRef" in entry, false);
@@ -85,7 +85,7 @@ test("RELEASE records the settlementRef verbatim on the audit entry", () => {
 test("RELEASE without a ref stays legal and carries no settlementRef key", () => {
   const e = releasedEscrow("ref-2");
   assert.equal(e.state, "RELEASED");
-  assert.equal("settlementRef" in e.history[3], false);
+  assert.equal("settlementRef" in e.history[3]!, false);
 });
 
 test("a ref on any non-RELEASE event throws and leaves no trace", () => {
@@ -158,24 +158,24 @@ test("an oversized ref is rejected, an at-cap ref is accepted", () => {
     e.dispatch("RELEASE", undefined, undefined, { settlementRef: atCap }),
     "RELEASED",
   );
-  assert.equal(e.history[3].settlementRef, atCap);
+  assert.equal(e.history[3]!.settlementRef, atCap);
 });
 
 test("snapshot round-trip preserves the ref verbatim", () => {
   const e = releasedEscrow("ref-snap-1", "tx-0xdeadbeef");
   const restored = Escrow.fromJSON(e.toJSON());
   assert.equal(restored.state, "RELEASED");
-  assert.equal(restored.history[3].settlementRef, "tx-0xdeadbeef");
+  assert.equal(restored.history[3]!.settlementRef, "tx-0xdeadbeef");
   assert.equal(verifyHistoryChain(restored.history), true);
   // A ref-free release round-trips ref-free.
   const plain = Escrow.fromJSON(releasedEscrow("ref-snap-2").toJSON());
-  assert.equal("settlementRef" in plain.history[3], false);
+  assert.equal("settlementRef" in plain.history[3]!, false);
 });
 
 test("fromHistory round-trip preserves the ref", () => {
   const e = releasedEscrow("ref-hist-1", "bank-2026-031");
   const restored = Escrow.fromHistory("ref-hist-1", e.toJSON().history);
-  assert.equal(restored.history[3].settlementRef, "bank-2026-031");
+  assert.equal(restored.history[3]!.settlementRef, "bank-2026-031");
   assert.equal(verifyHistoryChain(restored.history), true);
 });
 
@@ -183,9 +183,9 @@ test("NDJSON round-trip preserves the ref", () => {
   const e = releasedEscrow("ref-ndjson-1", "batch-77");
   const text = historyToNdjson(e.history);
   const entries = historyFromNdjson(text);
-  assert.equal(entries[3].settlementRef, "batch-77");
+  assert.equal(entries[3]!.settlementRef, "batch-77");
   const restored = Escrow.fromHistory("ref-ndjson-1", entries);
-  assert.equal(restored.history[3].settlementRef, "batch-77");
+  assert.equal(restored.history[3]!.settlementRef, "batch-77");
   assert.equal(verifyHistoryChain(restored.history), true);
 });
 
@@ -311,15 +311,15 @@ test("escrowsByFilters settlementRef axis composes with state and actor", () => 
   const c = releasedEscrow("ref-filt-c", "0xbatch-2");
   // Give b an actor on its RELEASE entry for the actor-axis combination.
   const d = new Escrow("ref-filt-d");
-  d.dispatch("FUND", undefined, 1000, { actor: "ops", at: AT[0] });
+  d.dispatch("FUND", undefined, 1000, { actor: "ops", at: AT[0]! });
   d.dispatch("SUBMIT_MILESTONE", undefined, undefined, {
     actor: "ops",
-    at: AT[1],
+    at: AT[1]!,
   });
-  d.dispatch("VERIFY_PASS", undefined, undefined, { actor: "ops", at: AT[2] });
+  d.dispatch("VERIFY_PASS", undefined, undefined, { actor: "ops", at: AT[2]! });
   d.dispatch("RELEASE", undefined, undefined, {
     actor: "ops",
-    at: AT[3],
+    at: AT[3]!,
     settlementRef: "0xbatch-1",
   });
   const batch = [a, b, c, d];

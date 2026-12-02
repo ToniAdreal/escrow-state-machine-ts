@@ -40,19 +40,19 @@ test("FUND accepts a valid amount and records it on the history entry", () => {
   const e = new Escrow("cmp-input-001");
   e.dispatch("FUND", "wire received", 10630);
   assert.equal(e.state, "FUNDED");
-  assert.equal(e.history[0].amount, 10630);
-  assert.equal(e.history[0].note, "wire received");
+  assert.equal(e.history[0]!.amount, 10630);
+  assert.equal(e.history[0]!.note, "wire received");
   // zero is a valid deposit (e.g. fee-free campaign)
   const e2 = new Escrow("cmp-input-002");
   e2.dispatch("FUND", undefined, 0);
-  assert.equal(e2.history[0].amount, 0);
+  assert.equal(e2.history[0]!.amount, 0);
 });
 
 test("FUND without an amount keeps backward-compatible behavior", () => {
   const e = new Escrow("cmp-input-003");
   e.dispatch("FUND");
   assert.equal(e.state, "FUNDED");
-  assert.equal(e.history[0].amount, undefined);
+  assert.equal(e.history[0]!.amount, undefined);
 });
 
 test("FUND rejects negative / NaN / infinite amounts without state change", () => {

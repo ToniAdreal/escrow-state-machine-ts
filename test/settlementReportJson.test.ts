@@ -79,8 +79,8 @@ test("amounts stay JSON numbers, never two-decimal strings", () => {
   const json = renderReportJson(releasedReport());
   const parsed = JSON.parse(json) as SettlementReport;
   assert.equal(typeof parsed.deposit.deposit, "number");
-  assert.equal(typeof parsed.parties[1].inflow, "number");
-  assert.equal(typeof parsed.parties[2].inflow, "number");
+  assert.equal(typeof parsed.parties[1]!.inflow, "number");
+  assert.equal(typeof parsed.parties[2]!.inflow, "number");
   // Raw text carries the number, not the CSV-style quoted string.
   assert.ok(json.includes('"inflow":10098.5'));
   assert.ok(!json.includes('"inflow":"10098.50"'));
@@ -125,8 +125,8 @@ test("expired escrow renders the same full-refund shape with outcome expired", (
   });
   const parsed = JSON.parse(renderReportJson(report)) as SettlementReport;
   assert.equal(parsed.outcome, "expired");
-  assert.equal(parsed.parties[0].inflow, 10630);
-  assert.equal(parsed.parties[0].outflow, 10630);
+  assert.equal(parsed.parties[0]!.inflow, 10630);
+  assert.equal(parsed.parties[0]!.outflow, 10630);
 });
 
 test("referral credits land on the referrer in JSON, creator net shrinks", () => {
@@ -140,8 +140,8 @@ test("referral credits land on the referrer in JSON, creator net shrinks", () =>
   });
   const parsed = JSON.parse(renderReportJson(report)) as SettlementReport;
   // Creator net = 10630 − 531.50 − 200 = 9898.50.
-  assert.equal(parsed.parties[1].net, 9898.5);
-  assert.equal(parsed.parties[3].inflow, 200);
+  assert.equal(parsed.parties[1]!.net, 9898.5);
+  assert.equal(parsed.parties[3]!.inflow, 200);
   assert.equal(parsed.settlement?.referralCredits, 200);
 });
 

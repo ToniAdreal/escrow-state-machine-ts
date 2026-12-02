@@ -7,7 +7,7 @@ const NINE = ["dao-1", "dao-2", "dao-3", "dao-4", "dao-5", "dao-6", "dao-7", "da
 describe("quorum: revoke", () => {
   it("5/9 reaching quorum, then revoking one vote drops below threshold", () => {
     const q = createQuorum({ threshold: 5, signers: NINE });
-    for (let i = 0; i < 5; i++) q.approve(NINE[i]);
+    for (let i = 0; i < 5; i++) q.approve(NINE[i]!);
     assert.equal(q.hasQuorum(), true);
     q.revoke("dao-3");
     assert.equal(q.hasQuorum(), false);

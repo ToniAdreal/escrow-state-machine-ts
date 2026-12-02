@@ -78,9 +78,9 @@ test("mixed batch matches single builds field-for-field under the same now/facto
       now: FIXED_NOW,
       eventId: singleFactory(),
     });
-    assert.equal(batch[i].escrowId, entry.escrowId);
-    assert.equal(batch[i].error, undefined);
-    assert.deepEqual(batch[i].webhook, single);
+    assert.equal(batch[i]!.escrowId, entry.escrowId);
+    assert.equal(batch[i]!.error, undefined);
+    assert.deepEqual(batch[i]!.webhook, single);
   }
 });
 
@@ -92,7 +92,7 @@ test("an error entry from buildSettlementReports is forwarded and does not block
     inputsFor(open),
     inputsFor(refunded("bw-last")),
   ]);
-  assert.match(results[1].error ?? "", /no settlement has happened yet/);
+  assert.match(results[1]!.error ?? "", /no settlement has happened yet/);
 
   const batch = buildSettlementWebhooks(results, {
     secret: SECRET,
@@ -104,13 +104,13 @@ test("an error entry from buildSettlementReports is forwarded and does not block
     batch.map((b) => b.escrowId),
     ["bw-first", "bw-open", "bw-last"],
   );
-  assert.ok(batch[0].webhook);
-  assert.equal(batch[1].webhook, undefined);
-  assert.equal(batch[1].error, results[1].error);
+  assert.ok(batch[0]!.webhook);
+  assert.equal(batch[1]!.webhook, undefined);
+  assert.equal(batch[1]!.error, results[1]!.error);
   // The entry after the failure still built — and the failed entry did
   // not consume an eventId (factory runs per attempted report only).
-  assert.ok(batch[2].webhook);
-  assert.equal(batch[2].webhook?.payload.eventId, "evt-2");
+  assert.ok(batch[2]!.webhook);
+  assert.equal(batch[2]!.webhook?.payload.eventId, "evt-2");
 });
 
 test("a structurally broken report fails per-item and does not pollute its neighbours", () => {
@@ -125,15 +125,15 @@ test("a structurally broken report fails per-item and does not pollute its neigh
     { secret: SECRET, now: FIXED_NOW, eventIdFactory: counterFactory() },
   );
 
-  assert.ok(batch[0].webhook);
-  assert.equal(batch[1].webhook, undefined);
-  assert.ok(typeof batch[1].error === "string" && batch[1].error.length > 0);
-  assert.ok(batch[2].webhook);
+  assert.ok(batch[0]!.webhook);
+  assert.equal(batch[1]!.webhook, undefined);
+  assert.ok(typeof batch[1]!.error === "string" && batch[1]!.error.length > 0);
+  assert.ok(batch[2]!.webhook);
   assert.ok(
-    verifySettlementWebhook(batch[0].webhook!.payload, batch[0].webhook!.signature, SECRET),
+    verifySettlementWebhook(batch[0]!.webhook!.payload, batch[0]!.webhook!.signature, SECRET),
   );
   assert.ok(
-    verifySettlementWebhook(batch[2].webhook!.payload, batch[2].webhook!.signature, SECRET),
+    verifySettlementWebhook(batch[2]!.webhook!.payload, batch[2]!.webhook!.signature, SECRET),
   );
 });
 
@@ -206,10 +206,10 @@ test("a factory returning an empty eventId fails only that item", () => {
     now: FIXED_NOW,
     eventIdFactory: () => (++n === 2 ? "" : `evt-${n}`),
   });
-  assert.ok(batch[0].webhook);
-  assert.equal(batch[1].webhook, undefined);
-  assert.match(batch[1].error ?? "", /'eventId' must be a non-empty string/);
-  assert.ok(batch[2].webhook);
+  assert.ok(batch[0]!.webhook);
+  assert.equal(batch[1]!.webhook, undefined);
+  assert.match(batch[1]!.error ?? "", /'eventId' must be a non-empty string/);
+  assert.ok(batch[2]!.webhook);
 });
 
 test("a factory returning a duplicate eventId fails only the later item, unsigned", () => {
@@ -223,13 +223,13 @@ test("a factory returning a duplicate eventId fails only the later item, unsigne
     eventIdFactory: () => "evt-dup",
   });
 
-  assert.ok(batch[0].webhook);
-  assert.equal(batch[0].webhook?.payload.eventId, "evt-dup");
+  assert.ok(batch[0]!.webhook);
+  assert.equal(batch[0]!.webhook?.payload.eventId, "evt-dup");
   assert.ok(
-    verifySettlementWebhook(batch[0].webhook!.payload, batch[0].webhook!.signature, SECRET),
+    verifySettlementWebhook(batch[0]!.webhook!.payload, batch[0]!.webhook!.signature, SECRET),
   );
-  assert.equal(batch[1].webhook, undefined);
-  assert.match(batch[1].error ?? "", /duplicate eventId "evt-dup" in batch/);
+  assert.equal(batch[1]!.webhook, undefined);
+  assert.match(batch[1]!.error ?? "", /duplicate eventId "evt-dup" in batch/);
 });
 
 test("a duplicate in the middle does not block the report after it", () => {
@@ -243,17 +243,17 @@ test("a duplicate in the middle does not block the report after it", () => {
   const batch = buildSettlementWebhooks(results, {
     secret: SECRET,
     now: FIXED_NOW,
-    eventIdFactory: () => ids[n++],
+    eventIdFactory: () => ids[n++]!,
   });
 
-  assert.ok(batch[0].webhook);
-  assert.equal(batch[0].webhook?.payload.eventId, "evt-a");
-  assert.equal(batch[1].webhook, undefined);
-  assert.match(batch[1].error ?? "", /duplicate eventId "evt-a" in batch/);
-  assert.ok(batch[2].webhook);
-  assert.equal(batch[2].webhook?.payload.eventId, "evt-b");
+  assert.ok(batch[0]!.webhook);
+  assert.equal(batch[0]!.webhook?.payload.eventId, "evt-a");
+  assert.equal(batch[1]!.webhook, undefined);
+  assert.match(batch[1]!.error ?? "", /duplicate eventId "evt-a" in batch/);
+  assert.ok(batch[2]!.webhook);
+  assert.equal(batch[2]!.webhook?.payload.eventId, "evt-b");
   assert.ok(
-    verifySettlementWebhook(batch[2].webhook!.payload, batch[2].webhook!.signature, SECRET),
+    verifySettlementWebhook(batch[2]!.webhook!.payload, batch[2]!.webhook!.signature, SECRET),
   );
 });
 
@@ -265,7 +265,7 @@ test("a duplicate is still caught across a forwarded error entry (which consumes
     inputsFor(open),
     inputsFor(refunded("bw-x-2")),
   ]);
-  assert.ok(results[1].error);
+  assert.ok(results[1]!.error);
   // The forwarded error entry never calls the factory, so the second
   // attempted report draws the same "evt-x" as the first — a duplicate.
   const batch = buildSettlementWebhooks(results, {
@@ -274,11 +274,11 @@ test("a duplicate is still caught across a forwarded error entry (which consumes
     eventIdFactory: () => "evt-x",
   });
 
-  assert.ok(batch[0].webhook);
-  assert.equal(batch[1].webhook, undefined);
-  assert.equal(batch[1].error, results[1].error);
-  assert.equal(batch[2].webhook, undefined);
-  assert.match(batch[2].error ?? "", /duplicate eventId "evt-x" in batch/);
+  assert.ok(batch[0]!.webhook);
+  assert.equal(batch[1]!.webhook, undefined);
+  assert.equal(batch[1]!.error, results[1]!.error);
+  assert.equal(batch[2]!.webhook, undefined);
+  assert.match(batch[2]!.error ?? "", /duplicate eventId "evt-x" in batch/);
 });
 
 test("a failed build does not claim its eventId: a later report may reuse it", () => {
@@ -292,13 +292,13 @@ test("a failed build does not claim its eventId: a later report may reuse it", (
     { secret: SECRET, now: FIXED_NOW, eventIdFactory: () => "evt-reuse" },
   );
 
-  assert.equal(batch[0].webhook, undefined);
-  assert.ok(typeof batch[0].error === "string" && batch[0].error.length > 0);
-  assert.ok(!/duplicate eventId/.test(batch[0].error ?? ""));
-  assert.ok(batch[1].webhook);
-  assert.equal(batch[1].webhook?.payload.eventId, "evt-reuse");
+  assert.equal(batch[0]!.webhook, undefined);
+  assert.ok(typeof batch[0]!.error === "string" && batch[0]!.error.length > 0);
+  assert.ok(!/duplicate eventId/.test(batch[0]!.error ?? ""));
+  assert.ok(batch[1]!.webhook);
+  assert.equal(batch[1]!.webhook?.payload.eventId, "evt-reuse");
   assert.ok(
-    verifySettlementWebhook(batch[1].webhook!.payload, batch[1].webhook!.signature, SECRET),
+    verifySettlementWebhook(batch[1]!.webhook!.payload, batch[1]!.webhook!.signature, SECRET),
   );
 });
 
@@ -313,15 +313,15 @@ test("an empty factory value does not claim its id, and a later valid duplicate 
   const batch = buildSettlementWebhooks(results, {
     secret: SECRET,
     now: FIXED_NOW,
-    eventIdFactory: () => ids[n++],
+    eventIdFactory: () => ids[n++]!,
   });
 
-  assert.equal(batch[0].webhook, undefined);
-  assert.match(batch[0].error ?? "", /'eventId' must be a non-empty string/);
-  assert.ok(batch[1].webhook);
-  assert.equal(batch[1].webhook?.payload.eventId, "evt-valid");
-  assert.equal(batch[2].webhook, undefined);
-  assert.match(batch[2].error ?? "", /duplicate eventId "evt-valid" in batch/);
+  assert.equal(batch[0]!.webhook, undefined);
+  assert.match(batch[0]!.error ?? "", /'eventId' must be a non-empty string/);
+  assert.ok(batch[1]!.webhook);
+  assert.equal(batch[1]!.webhook?.payload.eventId, "evt-valid");
+  assert.equal(batch[2]!.webhook, undefined);
+  assert.match(batch[2]!.error ?? "", /duplicate eventId "evt-valid" in batch/);
 });
 
 test("all-distinct factory ids keep the previous batch behaviour exactly", () => {
@@ -361,7 +361,7 @@ test("the duplicate error message is exact, including the offending id", () => {
   });
 
   assert.equal(
-    batch[1].error,
+    batch[1]!.error,
     'duplicate eventId "evt-exact" in batch: eventIds must be unique within a batch',
   );
 });

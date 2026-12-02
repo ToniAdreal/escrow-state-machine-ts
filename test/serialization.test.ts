@@ -28,7 +28,7 @@ test("fromJSON: full round-trip restores state, history, and FUND amount", () =>
   assert.equal(restored.id, escrow.id);
   assert.equal(restored.state, escrow.state);
   assert.deepEqual(restored.history, escrow.history);
-  assert.equal(restored.history[0].amount, 10630);
+  assert.equal(restored.history[0]!.amount, 10630);
   assert.equal(restored.isTerminal, false);
 });
 
@@ -39,7 +39,7 @@ test("fromJSON: restored escrow keeps dispatching with no seq gaps", () => {
   restored.dispatch("RELEASE", "pay out");
   assert.equal(restored.state, "RELEASED");
   const last = restored.history[restored.history.length - 1];
-  assert.equal(last.seq, 4);
+  assert.equal(last!.seq, 4);
   assert.deepEqual([1, 2, 3, 4], restored.history.map((h) => h.seq));
 });
 
@@ -59,7 +59,7 @@ test("toJSON: returns a detached copy, later mutation cannot leak in", () => {
   const escrow = goldenEscrow();
   const snapshot = escrow.toJSON();
   snapshot.id = "tampered";
-  snapshot.history[0].to = "RELEASED";
+  snapshot.history[0]!.to = "RELEASED";
   snapshot.history.push({
     seq: 99,
     event: "EXPIRE",
@@ -69,7 +69,7 @@ test("toJSON: returns a detached copy, later mutation cannot leak in", () => {
   });
   assert.equal(escrow.id, "escrow-serialization-1");
   assert.equal(escrow.history.length, 3);
-  assert.equal(escrow.history[0].to, "FUNDED");
+  assert.equal(escrow.history[0]!.to, "FUNDED");
 });
 
 test("JSON.stringify(escrow) goes through toJSON and restores cleanly", () => {

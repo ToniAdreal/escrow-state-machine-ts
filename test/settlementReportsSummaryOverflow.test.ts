@@ -156,8 +156,8 @@ test("large but finite batch still sums normally", () => {
   assert.equal(s.totalDeposit, 2e300);
   assert.equal(s.totalInflow, 2e300);
   assert.equal(s.totalOutflow, 2e300);
-  assert.equal(s.parties[0].inflow, 2e300);
-  assert.equal(s.byCurrency.UNSPECIFIED.totalDeposit, 2e300);
+  assert.equal(s.parties[0]!.inflow, 2e300);
+  assert.equal(s.byCurrency.UNSPECIFIED!.totalDeposit, 2e300);
 });
 
 test("normal batch figures are unchanged by the guard", () => {
@@ -181,8 +181,8 @@ test("normal batch figures are unchanged by the guard", () => {
       ["referrer", 0, 0, 0],
     ],
   );
-  assert.equal(s.byCurrency.UNSPECIFIED.totalDeposit, 350);
-  assert.equal(s.byCurrency.UNSPECIFIED.totalRemaining, 40);
+  assert.equal(s.byCurrency.UNSPECIFIED!.totalDeposit, 350);
+  assert.equal(s.byCurrency.UNSPECIFIED!.totalRemaining, 40);
 });
 
 test("empty and all-error batches are unchanged", () => {

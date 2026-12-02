@@ -99,7 +99,7 @@ test("expired escrow renders the same full-refund shape with outcome expired", (
 test("TOTAL row sums agree with the report totals and the party nets", () => {
   const report = releasedReport();
   const lines = renderReportCsv(report).split("\n");
-  const total = lines[lines.length - 1].split(",");
+  const total = lines[lines.length - 1]!.split(",");
   assert.equal(total[6], report.totalInflow.toFixed(2));
   assert.equal(total[7], report.totalOutflow.toFixed(2));
   const netSum = Math.round(

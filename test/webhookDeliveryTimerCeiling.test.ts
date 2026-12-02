@@ -356,7 +356,7 @@ test("overallDeadlineMs 3e9 still stops a hanging endpoint with the deadline err
     assert.equal(result.failed, 1);
     assert.equal(result.deadlineExceeded, true);
     assert.equal(
-      result.results[0].error,
+      result.results[0]!.error,
       "settlement webhook delivery timed out: overall deadline of 3000000000ms exceeded",
     );
   } finally {

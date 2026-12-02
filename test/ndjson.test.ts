@@ -19,12 +19,12 @@ const AT = [
 /** Full lifecycle CREATED -> FUNDED -> ... -> RELEASED, pinned timestamps. */
 function releasedEscrow(id = "escrow-ndjson-1"): Escrow {
   const e = new Escrow(id);
-  e.dispatch("FUND", "sponsor deposit", 10630, { at: AT[0] });
+  e.dispatch("FUND", "sponsor deposit", 10630, { at: AT[0]! });
   e.dispatch("SUBMIT_MILESTONE", "creator delivers KPI bundle", undefined, {
-    at: AT[1],
+    at: AT[1]!,
   });
-  e.dispatch("VERIFY_PASS", "oracle attestation ok", undefined, { at: AT[2] });
-  e.dispatch("RELEASE", "pay out", undefined, { at: AT[3] });
+  e.dispatch("VERIFY_PASS", "oracle attestation ok", undefined, { at: AT[2]! });
+  e.dispatch("RELEASE", "pay out", undefined, { at: AT[3]! });
   return e;
 }
 
@@ -48,7 +48,7 @@ test("ndjson: export accepts a live Escrow directly", () => {
 
 test("ndjson: tampering with a middle line's field breaks the hash chain", () => {
   const lines = historyToNdjson(releasedEscrow()).trimEnd().split("\n");
-  const entry = JSON.parse(lines[1]) as EscrowHistoryEntry;
+  const entry = JSON.parse(lines[1]!) as EscrowHistoryEntry;
   entry.note = "forged note";
   lines[1] = JSON.stringify(entry);
   assert.throws(
@@ -59,7 +59,7 @@ test("ndjson: tampering with a middle line's field breaks the hash chain", () =>
 
 test("ndjson: swapping two lines is rejected (chain/seq break)", () => {
   const lines = historyToNdjson(releasedEscrow()).trimEnd().split("\n");
-  [lines[1], lines[2]] = [lines[2], lines[1]];
+  [lines[1], lines[2]] = [lines[2]!, lines[1]!];
   assert.throws(
     () => historyFromNdjson(lines.join("\n") + "\n"),
     /invalid ndjson:/
@@ -106,7 +106,7 @@ test("ndjson: imported entries rebuild an escrow and feed buildSettlementReport"
   const imported = historyFromNdjson(historyToNdjson(escrow.history));
   const restored = Escrow.fromJSON({
     id: escrow.id,
-    state: imported[imported.length - 1].to,
+    state: imported[imported.length - 1]!.to,
     history: imported,
   });
   assert.equal(restored.state, "RELEASED");
@@ -134,13 +134,13 @@ test("ndjson: imported entries rebuild an escrow and feed buildSettlementReport"
 test("ndjson: exporting a tampered raw history throws instead of writing it", () => {
   const escrow = releasedEscrow();
   const tampered = escrow.history.map((e) => ({ ...e }));
-  tampered[0].amount = 1;
+  tampered[0]!.amount = 1;
   assert.throws(() => historyToNdjson(tampered), /hash chain is broken/);
 });
 
 test("ndjson: keyed (HMAC) chains need the audit key on both sides", () => {
   const escrow = new Escrow("escrow-ndjson-keyed", { auditKey: "k1" });
-  escrow.dispatch("FUND", "sponsor deposit", 500, { at: AT[0] });
+  escrow.dispatch("FUND", "sponsor deposit", 500, { at: AT[0]! });
   const text = historyToNdjson(escrow.history, "k1");
   assert.deepEqual(historyFromNdjson(text, "k1"), [...escrow.history]);
   assert.throws(() => historyFromNdjson(text), /hash chain is broken/);
@@ -173,7 +173,7 @@ test("ndjson: a scalar after a valid entry reports that entry's physical line", 
 
 test("ndjson: a scalar error is reported before a later broken-chain entry", () => {
   const lines = historyToNdjson(releasedEscrow()).trimEnd().split("\n");
-  const entry = JSON.parse(lines[1]) as EscrowHistoryEntry;
+  const entry = JSON.parse(lines[1]!) as EscrowHistoryEntry;
   entry.note = "forged note";
   lines[1] = JSON.stringify(entry);
   assert.throws(

@@ -94,9 +94,9 @@ function byId(results: ExpireOverdueResult[], id: string): ExpireOverdueResult {
 function liveError(build: () => Escrow, now: Date): string {
   const twin = build();
   const [result] = expireOverdueEscrows([twin], now);
-  assert.equal(result.expired, false);
-  assert.equal(typeof result.error, "string");
-  return result.error as string;
+  assert.equal(result!.expired, false);
+  assert.equal(typeof result!.error, "string");
+  return result!.error as string;
 }
 
 describe("expireOverdueEscrows dryRun", () => {
@@ -146,11 +146,11 @@ describe("expireOverdueEscrows dryRun", () => {
   it("expirable escrows report wouldExpire true, expired false, no entry, no error", () => {
     const escrow = fundedWithDeadline("expirable", PAST);
     const [result] = expireOverdueEscrows([escrow], NOW, { dryRun: true });
-    assert.equal(result.wouldExpire, true);
-    assert.equal(result.expired, false);
-    assert.equal(result.error, undefined);
-    assert.equal("entry" in result, false);
-    assert.equal("wouldExpire" in result, true);
+    assert.equal(result!.wouldExpire, true);
+    assert.equal(result!.expired, false);
+    assert.equal(result!.error, undefined);
+    assert.equal("entry" in result!, false);
+    assert.equal("wouldExpire" in result!, true);
     assert.equal(escrow.state, "FUNDED");
   });
 
@@ -158,31 +158,31 @@ describe("expireOverdueEscrows dryRun", () => {
     const [dry] = expireOverdueEscrows([verifiedWithDeadline("verified", PAST)], NOW, {
       dryRun: true,
     });
-    assert.equal(dry.wouldExpire, true);
-    assert.equal(dry.expired, false);
-    assert.equal("entry" in dry, false);
-    assert.equal(dry.error, undefined);
+    assert.equal(dry!.wouldExpire, true);
+    assert.equal(dry!.expired, false);
+    assert.equal("entry" in dry!, false);
+    assert.equal(dry!.error, undefined);
     const [live] = expireOverdueEscrows([verifiedWithDeadline("verified", PAST)], NOW);
-    assert.equal(live.expired, true);
-    assert.equal(live.error, undefined);
-    assert.equal(live.entry?.event, "EXPIRE");
-    assert.equal(live.entry?.from, "VERIFIED");
+    assert.equal(live!.expired, true);
+    assert.equal(live!.error, undefined);
+    assert.equal(live!.entry?.event, "EXPIRE");
+    assert.equal(live!.entry?.from, "VERIFIED");
   });
 
   it("DISPUTED overdue: wouldExpire false with the live run's exact classification (backlog #1434)", () => {
     const build = () => disputedWithDeadline("disputed", PAST);
     const [dry] = expireOverdueEscrows([build()], NOW, { dryRun: true });
-    assert.equal(dry.wouldExpire, false);
-    assert.equal(dry.unexpirable, true);
-    assert.equal("error" in dry, false);
+    assert.equal(dry!.wouldExpire, false);
+    assert.equal(dry!.unexpirable, true);
+    assert.equal("error" in dry!, false);
     // Twin check: the live run classifies the identical escrow the
     // same way — unexpirable, no error — so the rehearsal and the
     // real run agree about WHY it would not expire.
     const [live] = expireOverdueEscrows([build()], NOW);
-    assert.equal(live.expired, false);
-    assert.equal(live.unexpirable, true);
-    assert.equal("error" in live, false);
-    assert.equal(live.escrow.state, "DISPUTED");
+    assert.equal(live!.expired, false);
+    assert.equal(live!.unexpirable, true);
+    assert.equal("error" in live!, false);
+    assert.equal(live!.escrow.state, "DISPUTED");
   });
 
   it("backdated now: wouldExpire false with the live run's exact error wording", () => {
@@ -190,10 +190,10 @@ describe("expireOverdueEscrows dryRun", () => {
     const [dry] = expireOverdueEscrows([build()], BACKDATED_NOW, {
       dryRun: true,
     });
-    assert.equal(dry.wouldExpire, false);
-    assert.equal(dry.error, liveError(build, BACKDATED_NOW));
+    assert.equal(dry!.wouldExpire, false);
+    assert.equal(dry!.error, liveError(build, BACKDATED_NOW));
     assert.match(
-      dry.error ?? "",
+      dry!.error ?? "",
       /invalid dispatch options: at 2026-02-01T00:00:00\.000Z is earlier than the previous entry's at 2026-05-01T00:00:00\.000Z/
     );
   });
@@ -201,10 +201,10 @@ describe("expireOverdueEscrows dryRun", () => {
   it("rolePolicy: excluding system predicts refusal verbatim; including system predicts expiry", () => {
     const excluded = () => fundedWithDeadline("gated", PAST, { EXPIRE: ["ops"] });
     const [dry] = expireOverdueEscrows([excluded()], NOW, { dryRun: true });
-    assert.equal(dry.wouldExpire, false);
-    assert.equal(dry.error, liveError(excluded, NOW));
+    assert.equal(dry!.wouldExpire, false);
+    assert.equal(dry!.error, liveError(excluded, NOW));
     assert.match(
-      dry.error ?? "",
+      dry!.error ?? "",
       /actor not authorized for EXPIRE: "system" is not in \[ops\]/
     );
 
@@ -212,8 +212,8 @@ describe("expireOverdueEscrows dryRun", () => {
       EXPIRE: ["ops", "system"],
     });
     const [ok] = expireOverdueEscrows([admitted], NOW, { dryRun: true });
-    assert.equal(ok.wouldExpire, true);
-    assert.equal(ok.error, undefined);
+    assert.equal(ok!.wouldExpire, true);
+    assert.equal(ok!.error, undefined);
   });
 
   it("dry run notifies no subscriber; the live run right after notifies once per expiry", () => {
@@ -266,8 +266,8 @@ describe("expireOverdueEscrows dryRun", () => {
     assert.equal(a.history.length, (beforeLen.get("a") ?? 0) + 1);
     assert.equal(b.history.length, (beforeLen.get("b") ?? 0) + 1);
     assert.equal(stuck.history.length, beforeLen.get("stuck"));
-    assert.equal(a.history[a.history.length - 1].event, "EXPIRE");
-    assert.equal(a.history[a.history.length - 1].at, NOW.toISOString());
+    assert.equal(a.history[a.history.length - 1]!.event, "EXPIRE");
+    assert.equal(a.history[a.history.length - 1]!.at, NOW.toISOString());
   });
 
   it("illegal opts throw fail-fast with zero calls", () => {

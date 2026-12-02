@@ -36,8 +36,8 @@ test("ARBITRATE_REFUND records the refundRef verbatim on the entry", () => {
   const e = refundEscrow("esc-refund", "rfnd-2026-0315");
   assert.equal(e.state, "REFUNDED");
   const last = e.history[e.history.length - 1];
-  assert.equal(last.event, "ARBITRATE_REFUND");
-  assert.equal(last.refundRef, "rfnd-2026-0315");
+  assert.equal(last!.event, "ARBITRATE_REFUND");
+  assert.equal(last!.refundRef, "rfnd-2026-0315");
   // The ref is covered by the hash chain: the trail still verifies.
   assert.equal(verifyHistoryChain(e.history), true);
 });
@@ -45,8 +45,8 @@ test("ARBITRATE_REFUND records the refundRef verbatim on the entry", () => {
 test("ARBITRATE_REFUND without a ref stays legal and carries no key", () => {
   const e = refundEscrow("esc-noref");
   const last = e.history[e.history.length - 1];
-  assert.equal("refundRef" in last, false);
-  assert.equal(last.refundRef, undefined);
+  assert.equal("refundRef" in last!, false);
+  assert.equal(last!.refundRef, undefined);
 });
 
 test("refundRef on any other event throws and leaves no trace", () => {
@@ -112,7 +112,7 @@ test("empty, non-string, and overlong refundRef throw at dispatch", () => {
 test("a 256-character refundRef passes dispatch (cap is inclusive)", () => {
   const ref = "r".repeat(MAX_SETTLEMENT_REF_LENGTH);
   const e = refundEscrow("esc-cap", ref);
-  assert.equal(e.history[e.history.length - 1].refundRef, ref);
+  assert.equal(e.history[e.history.length - 1]!.refundRef, ref);
 });
 
 test("a rejected refundRef does not consume an idempotency key", () => {
@@ -134,7 +134,7 @@ test("a rejected refundRef does not consume an idempotency key", () => {
     idempotencyKey: "key-1",
   });
   assert.equal(e.state, "REFUNDED");
-  assert.equal(e.history[e.history.length - 1].refundRef, "rfnd-001");
+  assert.equal(e.history[e.history.length - 1]!.refundRef, "rfnd-001");
 });
 
 test("fromJSON / fromHistory / NDJSON round-trips carry the refundRef", () => {
@@ -142,14 +142,14 @@ test("fromJSON / fromHistory / NDJSON round-trips carry the refundRef", () => {
   const snapshot = e.toJSON();
   const restored = Escrow.fromJSON(snapshot);
   assert.equal(
-    restored.history[restored.history.length - 1].refundRef,
+    restored.history[restored.history.length - 1]!.refundRef,
     "rfnd-2026-0315",
   );
   assert.equal(JSON.stringify(restored.toJSON()), JSON.stringify(snapshot));
 
   const parsed = parseEscrowHistory(e.history);
   assert.equal(
-    parsed[parsed.length - 1].refundRef,
+    parsed[parsed.length - 1]!.refundRef,
     "rfnd-2026-0315",
   );
 
@@ -157,7 +157,7 @@ test("fromJSON / fromHistory / NDJSON round-trips carry the refundRef", () => {
   assert.match(ndjson, /"refundRef":"rfnd-2026-0315"/);
   const fromNdjson = historyFromNdjson(ndjson);
   assert.equal(
-    fromNdjson[fromNdjson.length - 1].refundRef,
+    fromNdjson[fromNdjson.length - 1]!.refundRef,
     "rfnd-2026-0315",
   );
 });

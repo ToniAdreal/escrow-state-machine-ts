@@ -55,7 +55,7 @@ function quickstartEntryPoint(block: string): string {
   // tsc emits the entry at dist/src/index.js; see #185.)
   const spec = /from\s+"(\.[^"]+)"/.exec(block);
   assert.ok(spec, "README drift: Quickstart import has no relative specifier");
-  const resolved = path.join(repoRoot, spec[1]);
+  const resolved = path.join(repoRoot, spec[1]!);
   assert.ok(
     existsSync(resolved),
     `README drift: Quickstart imports "${spec[1]}", which does not exist after build`,
@@ -66,7 +66,7 @@ function quickstartEntryPoint(block: string): string {
 test("README Quickstart code block executes with the documented outputs", () => {
   const block = extractQuickstartBlock();
   const entry = quickstartEntryPoint(block);
-  const spec = /from\s+"(\.[^"]+)"/.exec(block)![1];
+  const spec = /from\s+"(\.[^"]+)"/.exec(block)![1]!;
   const snippet = block.replaceAll(spec, pathToFileURL(entry).href);
 
   const snippetPath = path.join(repoRoot, "dist", "quickstart-snippet.mjs");
@@ -116,7 +116,7 @@ test("README Quickstart imports names the entry point really exports", () => {
   // drifted name in the failure message).
   const imported = /import\s*\{([^}]*)\}\s*from/.exec(block);
   assert.ok(imported, "README drift: Quickstart import has no named imports");
-  const names = imported[1].split(",").map((s) => s.trim()).filter(Boolean);
+  const names = imported[1]!.split(",").map((s) => s.trim()).filter(Boolean);
   assert.deepEqual(names, ["Escrow", "calculateDeposit", "settleRelease"]);
   for (const name of names) {
     assert.match(

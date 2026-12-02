@@ -69,7 +69,7 @@ const daysAgo = (n: number): string => iso(new Date(NOW.getTime() - n * DAY));
 
 function lastEntry(escrow: Escrow): EscrowHistoryEntry {
   const history = escrow.history;
-  return history[history.length - 1];
+  return history[history.length - 1]!;
 }
 
 /** FUNDED 30 days ago, deadline long past. */
@@ -140,16 +140,16 @@ describe("watchdog executors x requireActor", () => {
     });
 
     const [result] = expireOverdueEscrows([escrow], NOW);
-    assert.equal(result.expired, true);
-    assert.equal(result.error, undefined);
+    assert.equal(result!.expired, true);
+    assert.equal(result!.error, undefined);
     assert.equal(escrow.state, "EXPIRED");
-    assert.ok(result.entry, "expected entry on success");
+    assert.ok(result!.entry, "expected entry on success");
 
     // attribution is on both the live history entry and the report copy
     assert.equal(lastEntry(escrow).actor, "system");
     assert.equal(lastEntry(escrow).event, "EXPIRE");
-    assert.equal(result.entry.actor, "system");
-    assert.equal(result.entry.event, "EXPIRE");
+    assert.equal(result!.entry.actor, "system");
+    assert.equal(result!.entry.event, "EXPIRE");
 
     // the attributed entry is covered by the tamper-evident chain
     assert.equal(verifyHistoryChain(escrow.history), true);
@@ -166,15 +166,15 @@ describe("watchdog executors x requireActor", () => {
       STALE_BUDGET,
       NOW
     );
-    assert.equal(result.acted, true);
-    assert.equal(result.error, undefined);
+    assert.equal(result!.acted, true);
+    assert.equal(result!.error, undefined);
     assert.equal(escrow.state, "EXPIRED");
-    assert.ok(result.entry, "expected entry on success");
+    assert.ok(result!.entry, "expected entry on success");
 
     assert.equal(lastEntry(escrow).actor, "system");
     assert.equal(lastEntry(escrow).event, "EXPIRE");
-    assert.equal(result.entry.actor, "system");
-    assert.equal(result.entry.event, "EXPIRE");
+    assert.equal(result!.entry.actor, "system");
+    assert.equal(result!.entry.event, "EXPIRE");
 
     assert.equal(verifyHistoryChain(escrow.history), true);
   });
@@ -195,7 +195,7 @@ describe("watchdog executors x requireActor", () => {
 
     // ...and the watchdog, which always carries `system`, is unaffected
     const [result] = expireOverdueEscrows([escrow], NOW);
-    assert.equal(result.expired, true);
+    assert.equal(result!.expired, true);
     assert.equal(escrow.state, "EXPIRED");
     assert.equal(lastEntry(escrow).actor, "system");
   });
@@ -215,7 +215,7 @@ describe("watchdog executors x requireActor", () => {
     // deadline is config, not audit data — same as dataquest's SLA)
     gated.setDeadline(PAST);
     const [result] = expireOverdueEscrows([gated], NOW);
-    assert.equal(result.expired, true);
+    assert.equal(result!.expired, true);
     assert.equal(gated.state, "EXPIRED");
     assert.equal(lastEntry(gated).actor, "system");
 
@@ -237,7 +237,7 @@ describe("watchdog executors x requireActor", () => {
       STALE_BUDGET,
       NOW
     );
-    assert.equal(result.acted, true);
+    assert.equal(result!.acted, true);
     assert.equal(gated.state, "EXPIRED");
     assert.equal(lastEntry(gated).actor, "system");
     assert.equal(verifyHistoryChain(gated.history), true);
@@ -254,13 +254,13 @@ describe("watchdog executors x requireActor", () => {
 
     // the stuck escrow is classified unexpirable on the missing
     // EXPIRE edge, not the actor gate — and not failed, either
-    assert.equal(results[0].expired, false);
-    assert.equal(results[0].unexpirable, true);
-    assert.equal("error" in results[0], false);
+    assert.equal(results[0]!.expired, false);
+    assert.equal(results[0]!.unexpirable, true);
+    assert.equal("error" in results[0]!, false);
     assert.equal(stuck.state, "DISPUTED");
 
     // the requireActor sibling still expires in the same batch
-    assert.equal(results[1].expired, true);
+    assert.equal(results[1]!.expired, true);
     assert.equal(gated.state, "EXPIRED");
     assert.equal(lastEntry(gated).actor, "system");
   });
@@ -271,10 +271,10 @@ describe("watchdog executors x requireActor", () => {
     });
 
     const [result] = expireOverdueEscrows([escrow], NOW);
-    assert.equal(result.expired, true);
+    assert.equal(result!.expired, true);
     assert.equal(lastEntry(escrow).at, iso(NOW));
     assert.equal(lastEntry(escrow).actor, "system");
-    assert.equal(result.entry?.at, iso(NOW));
+    assert.equal(result!.entry?.at, iso(NOW));
     assert.equal(verifyHistoryChain(escrow.history), true);
   });
 });

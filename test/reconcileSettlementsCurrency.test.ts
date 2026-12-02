@@ -45,9 +45,9 @@ test("currency disagreement lands in currencyMismatch, not matched or amountMism
   assert.deepEqual(result.matched, []);
   assert.deepEqual(result.amountMismatch, []);
   assert.equal(result.currencyMismatch.length, 1);
-  assert.equal(result.currencyMismatch[0].report, report);
-  assert.equal(result.currencyMismatch[0].reportCurrency, "USD");
-  assert.equal(result.currencyMismatch[0].ledgerCurrency, "EUR");
+  assert.equal(result.currencyMismatch[0]!.report, report);
+  assert.equal(result.currencyMismatch[0]!.reportCurrency, "USD");
+  assert.equal(result.currencyMismatch[0]!.ledgerCurrency, "EUR");
 });
 
 test("same currency on both sides still matches", () => {
@@ -152,8 +152,8 @@ test("amount and currency both disagreeing reports only the currency group", () 
     { escrowId: "esc-cur-both", amount: 10000, currency: "EUR" },
   ]);
   assert.equal(result.currencyMismatch.length, 1);
-  assert.equal(result.currencyMismatch[0].reportCurrency, "USD");
-  assert.equal(result.currencyMismatch[0].ledgerCurrency, "EUR");
+  assert.equal(result.currencyMismatch[0]!.reportCurrency, "USD");
+  assert.equal(result.currencyMismatch[0]!.ledgerCurrency, "EUR");
   assert.deepEqual(result.amountMismatch, []);
   assert.deepEqual(result.matched, []);
 });
@@ -177,8 +177,8 @@ test("currencyMismatch holds the same objects and keeps input order", () => {
     result.currencyMismatch.map((m) => m.report.escrowId),
     ["esc-cur-order-2", "esc-cur-order-1"],
   );
-  assert.equal(result.currencyMismatch[0].report, second);
-  assert.equal(result.currencyMismatch[0].ledger, ledger[1]);
+  assert.equal(result.currencyMismatch[0]!.report, second);
+  assert.equal(result.currencyMismatch[0]!.ledger, ledger[1]);
   assert.equal(JSON.stringify([second, first]), reportsBefore);
   assert.equal(JSON.stringify(ledger), ledgerBefore);
 });

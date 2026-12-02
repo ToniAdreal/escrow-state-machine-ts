@@ -85,8 +85,8 @@ test("NaN clock fails before delivery on the throwing branch", async () => {
   assert.equal(calls, 0);
   // No attempt was recorded: the pair is exactly as seeded.
   assert.equal(outbox.pending().length, 1);
-  assert.equal(outbox.pending()[0].attempts, 1);
-  assert.equal(outbox.pending()[0].lastAt, 1000);
+  assert.equal(outbox.pending()[0]!.attempts, 1);
+  assert.equal(outbox.pending()[0]!.lastAt, 1000);
 });
 
 test("NaN clock fails before delivery on the false branch", async () => {
@@ -107,8 +107,8 @@ test("NaN clock fails before delivery on the false branch", async () => {
     },
   );
   assert.equal(calls, 0);
-  assert.equal(outbox.pending()[0].attempts, 1);
-  assert.equal(outbox.pending()[0].lastAt, 1000);
+  assert.equal(outbox.pending()[0]!.attempts, 1);
+  assert.equal(outbox.pending()[0]!.lastAt, 1000);
 });
 
 test("Infinity clock fails before delivery on the false branch", async () => {
@@ -129,7 +129,7 @@ test("Infinity clock fails before delivery on the false branch", async () => {
     },
   );
   assert.equal(calls, 0);
-  assert.equal(outbox.pending()[0].attempts, 1);
+  assert.equal(outbox.pending()[0]!.attempts, 1);
 });
 
 test("non-number clock reading fails before delivery", async () => {
@@ -152,7 +152,7 @@ test("non-number clock reading fails before delivery", async () => {
     },
   );
   assert.equal(calls, 0);
-  assert.equal(outbox.pending()[0].attempts, 1);
+  assert.equal(outbox.pending()[0]!.attempts, 1);
 });
 
 test("NaN clock delivers no pair at all in a multi-pair run", async () => {
@@ -208,8 +208,8 @@ test("clock going bad mid-run fails at the next round boundary", async () => {
   assert.equal(calls, 1);
   assert.equal(clockCalls, 2);
   assert.equal(outbox.pending().length, 1);
-  assert.equal(outbox.pending()[0].attempts, 2);
-  assert.equal(outbox.pending()[0].lastAt, 2000);
+  assert.equal(outbox.pending()[0]!.attempts, 2);
+  assert.equal(outbox.pending()[0]!.lastAt, 2000);
 });
 
 test("good clock records a failed delivery with the round-resolved at", async () => {
@@ -226,8 +226,8 @@ test("good clock records a failed delivery with the round-resolved at", async ()
     deadLettered: 0,
     aborted: false,
   });
-  assert.equal(outbox.pending()[0].attempts, 2);
-  assert.equal(outbox.pending()[0].lastAt, 2000);
+  assert.equal(outbox.pending()[0]!.attempts, 2);
+  assert.equal(outbox.pending()[0]!.lastAt, 2000);
 });
 
 test("good clock records a throwing delivery with the round-resolved at", async () => {
@@ -246,9 +246,9 @@ test("good clock records a throwing delivery with the round-resolved at", async 
     deadLettered: 0,
     aborted: false,
   });
-  assert.equal(outbox.pending()[0].attempts, 2);
-  assert.equal(outbox.pending()[0].lastAt, 2000);
-  assert.equal(outbox.pending()[0].lastError, "gateway down");
+  assert.equal(outbox.pending()[0]!.attempts, 2);
+  assert.equal(outbox.pending()[0]!.lastAt, 2000);
+  assert.equal(outbox.pending()[0]!.lastError, "gateway down");
 });
 
 test("NaN clock dry run reports wouldRetry and never reads the clock", async () => {
@@ -272,7 +272,7 @@ test("NaN clock dry run reports wouldRetry and never reads the clock", async () 
     wouldRetry: [{ endpoint: A, eventId: EVT_1, wouldRetry: true }],
   });
   assert.equal(clockCalls, 0);
-  assert.equal(outbox.pending()[0].attempts, 1);
+  assert.equal(outbox.pending()[0]!.attempts, 1);
 });
 
 test("empty pending list returns an empty summary without reading the clock", async () => {

@@ -28,10 +28,10 @@ test("FUND self-loop: FUNDED accepts a second FUND without leaving the state", (
   assert.equal(e.state, "FUNDED");
   assert.equal(e.history.length, 2);
   const second = e.history[1];
-  assert.equal(second.event, "FUND");
-  assert.equal(second.from, "FUNDED");
-  assert.equal(second.to, "FUNDED");
-  assert.equal(second.amount, 2000);
+  assert.equal(second!.event, "FUND");
+  assert.equal(second!.from, "FUNDED");
+  assert.equal(second!.to, "FUNDED");
+  assert.equal(second!.amount, 2000);
   assert.deepEqual(
     e.history.map((h) => h.seq),
     [1, 2],

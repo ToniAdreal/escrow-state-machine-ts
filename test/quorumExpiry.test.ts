@@ -97,8 +97,8 @@ describe("quorum approval expiry window", () => {
     const log = q.approvalLog();
     const dao1 = log.filter((e) => e.signerId === "dao-1");
     assert.equal(dao1.length, 2); // superseded entry kept in the audit trail
-    assert.equal(dao1[1].at, new Date(clock.now()).toISOString());
-    assert.notEqual(dao1[1].at, dao1[0].at);
+    assert.equal(dao1[1]!.at, new Date(clock.now()).toISOString());
+    assert.notEqual(dao1[1]!.at, dao1[0]!.at);
   });
 
   it("approvalLog() retains expired entries even though they no longer count", () => {
@@ -118,11 +118,11 @@ describe("quorum approval expiry window", () => {
     const clock = fakeClock();
     const q = expiringQuorum(clock);
     q.approve("dao-1");
-    const at = q.approvalLog()[0].at;
+    const at = q.approvalLog()[0]!.at;
     clock.advance(1_000);
     q.approve("dao-1");
     assert.equal(q.approvalLog().length, 1);
-    assert.equal(q.approvalLog()[0].at, at);
+    assert.equal(q.approvalLog()[0]!.at, at);
   });
 
   it("revoking an expired approval succeeds and removes its log entries", () => {

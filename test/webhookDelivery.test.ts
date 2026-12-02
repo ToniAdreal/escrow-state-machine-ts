@@ -100,14 +100,14 @@ test("200 success: POSTs JSON with X-Signature matching buildSettlementWebhook",
       assert.deepEqual(result, { status: 200, attempts: 1 });
       assert.equal(received.length, 1);
       const [req] = received;
-      assert.equal(req.method, "POST");
-      assert.equal(req.headers["content-type"], "application/json");
-      assert.equal(req.headers["x-signature"], signed.signature);
+      assert.equal(req!.method, "POST");
+      assert.equal(req!.headers["content-type"], "application/json");
+      assert.equal(req!.headers["x-signature"], signed.signature);
       // The wire body is byte-identical to what was signed: the receiver can
       // verify it over the raw bytes.
-      assert.equal(req.body, JSON.stringify(signed.payload));
+      assert.equal(req!.body, JSON.stringify(signed.payload));
       assert.ok(
-        verifySettlementWebhook(req.body, String(req.headers["x-signature"]), SECRET),
+        verifySettlementWebhook(req!.body, String(req!.headers["x-signature"]), SECRET),
       );
     },
   );

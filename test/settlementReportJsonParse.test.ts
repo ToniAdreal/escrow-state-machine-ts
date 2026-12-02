@@ -81,8 +81,8 @@ test("refunded report round-trips without releasePath or settlement keys", () =>
   assert.deepEqual(parsed, report);
   assert.equal(parsed.outcome, "refunded");
   assert.equal(parsed.settlement, undefined);
-  assert.equal(parsed.parties[0].inflow, 10630);
-  assert.equal(parsed.parties[0].outflow, 10630);
+  assert.equal(parsed.parties[0]!.inflow, 10630);
+  assert.equal(parsed.parties[0]!.outflow, 10630);
 });
 
 test("expired report round-trips with outcome expired", () => {
@@ -112,8 +112,8 @@ test("referral-credits report round-trips with referrer ledger intact", () => {
   const parsed = parseSettlementReportJson(renderReportJson(report));
   assert.deepEqual(parsed, report);
   // Creator net = 10630 − 531.50 − 200 = 9898.50.
-  assert.equal(parsed.parties[1].net, 9898.5);
-  assert.equal(parsed.parties[3].inflow, 200);
+  assert.equal(parsed.parties[1]!.net, 9898.5);
+  assert.equal(parsed.parties[3]!.inflow, 200);
 });
 
 test("a parsed report re-renders byte-identically", () => {
@@ -136,9 +136,9 @@ test("parsing twice yields independent copies, not shared objects", () => {
   const second = parseSettlementReportJson(json);
   assert.notEqual(first.parties[0], second.parties[0]);
   assert.notEqual(first.deposit, second.deposit);
-  first.parties[1].inflow = -1;
-  assert.equal(second.parties[1].inflow, 10098.5);
-  assert.equal(report.parties[1].inflow, 10098.5);
+  first.parties[1]!.inflow = -1;
+  assert.equal(second.parties[1]!.inflow, 10098.5);
+  assert.equal(report.parties[1]!.inflow, 10098.5);
 });
 
 test("unparseable text throws a parse error, never a SyntaxError leak", () => {

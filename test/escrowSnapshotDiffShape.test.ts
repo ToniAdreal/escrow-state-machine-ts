@@ -257,7 +257,7 @@ test("malformed history entries throw per-entry shape errors", () => {
   for (const { mutate, message } of cases) {
     const bad = clone(good);
     const history = bad.history as Array<Record<string, unknown>>;
-    mutate(history[0]);
+    mutate(history[0]!);
     assert.throws(
       () => diffEscrowSnapshots(bad as unknown as EscrowSnapshot, good),
       (err: unknown) => err instanceof Error && err.message === message,
@@ -273,7 +273,7 @@ test("amount on a non-FUND entry throws the placement shape error", () => {
   const good = escrow.toJSON();
   const bad = clone(good);
   const history = bad.history as Array<Record<string, unknown>>;
-  history[1].amount = 50;
+  history[1]!.amount = 50;
   assert.throws(
     () => diffEscrowSnapshots(bad as unknown as EscrowSnapshot, good),
     (err: unknown) =>
@@ -370,7 +370,7 @@ test("comparison, not validation: a shape-valid but hash-broken pair still diffs
   // Rewriting a note breaks the hash chain but leaves every field
   // shape-valid; the diff must report "no change" for the identical
   // pair, not cry tampering — chain verification is the parser's job.
-  history[0].note = "rewritten by an attacker";
+  history[0]!.note = "rewritten by an attacker";
   assert.deepEqual(
     diffEscrowSnapshots(
       tampered as unknown as EscrowSnapshot,

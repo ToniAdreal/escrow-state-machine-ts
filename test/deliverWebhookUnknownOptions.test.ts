@@ -295,14 +295,14 @@ test("fan-out: typo'd per-endpoint retry fails only that endpoint", async () => 
   });
   assert.equal(result.delivered, 1);
   assert.equal(result.failed, 1);
-  assert.equal(result.results[0].ok, false);
-  assert.equal(result.results[0].attempts, 0);
+  assert.equal(result.results[0]!.ok, false);
+  assert.equal(result.results[0]!.attempts, 0);
   assert.equal(
-    result.results[0].error,
+    result.results[0]!.error,
     'cannot deliver settlement webhook to many endpoints: endpoints[0]: unknown option "retry"',
   );
-  assert.equal(result.results[1].ok, true);
-  assert.equal(result.results[1].attempts, 1);
+  assert.equal(result.results[1]!.ok, true);
+  assert.equal(result.results[1]!.attempts, 1);
   assert.equal(stub.calls(), 1);
 });
 
@@ -317,11 +317,11 @@ test("fan-out: typo'd per-endpoint timeouMs fails only that endpoint", async () 
   });
   assert.equal(result.delivered, 1);
   assert.equal(result.failed, 1);
-  assert.equal(result.results[0].ok, true);
-  assert.equal(result.results[1].ok, false);
-  assert.equal(result.results[1].attempts, 0);
+  assert.equal(result.results[0]!.ok, true);
+  assert.equal(result.results[1]!.ok, false);
+  assert.equal(result.results[1]!.attempts, 0);
   assert.equal(
-    result.results[1].error,
+    result.results[1]!.error,
     'cannot deliver settlement webhook to many endpoints: endpoints[1]: unknown option "timeouMs"',
   );
   assert.equal(stub.calls(), 1);
@@ -331,18 +331,18 @@ test("fan-out: per-endpoint unknown key beats an empty secret", async () => {
   const stub = countingStub();
   const endpoints = twoEndpoints();
   (endpoints[0] as never as Record<string, unknown>)["retry"] = 0;
-  endpoints[0].secret = "";
+  endpoints[0]!.secret = "";
   const result = await deliverSettlementWebhookToMany(goldenReport(), endpoints, {
     now: FIXED_NOW,
     eventId: "evt-1275-endpoint-order",
     fetchImpl: stub.fetchImpl,
   });
-  assert.equal(result.results[0].ok, false);
-  assert.equal(result.results[0].attempts, 0);
+  assert.equal(result.results[0]!.ok, false);
+  assert.equal(result.results[0]!.attempts, 0);
   assert.equal(
-    result.results[0].error,
+    result.results[0]!.error,
     'cannot deliver settlement webhook to many endpoints: endpoints[0]: unknown option "retry"',
   );
-  assert.equal(result.results[1].ok, true);
+  assert.equal(result.results[1]!.ok, true);
   assert.equal(stub.calls(), 1);
 });

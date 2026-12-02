@@ -18,8 +18,8 @@ describe("dispatch idempotency keys", () => {
     assert.equal(escrow.dispatch("FUND", "initial deposit", 10630, opts), "FUNDED");
     assert.equal(escrow.dispatch("FUND", "initial deposit", 10630, opts), "FUNDED");
     assert.equal(escrow.history.length, 1);
-    assert.equal(escrow.history[0].seq, 1);
-    assert.equal(escrow.history[0].amount, 10630);
+    assert.equal(escrow.history[0]!.seq, 1);
+    assert.equal(escrow.history[0]!.amount, 10630);
   });
 
   it("different keys append normally", () => {
@@ -27,7 +27,7 @@ describe("dispatch idempotency keys", () => {
     escrow.dispatch("FUND", "first", 1000, { idempotencyKey: "k-1" });
     escrow.dispatch("FUND", "top-up", 630, { idempotencyKey: "k-2" });
     assert.equal(escrow.history.length, 2);
-    assert.equal(escrow.history[1].amount, 630);
+    assert.equal(escrow.history[1]!.amount, 630);
     assert.equal(escrow.state, "FUNDED");
   });
 
@@ -159,7 +159,7 @@ describe("dispatch idempotency keys", () => {
     );
     assert.equal(rebuilt.history.length, 1);
     assert.equal(
-      JSON.stringify(escrow.toJSON().history[0].amount),
+      JSON.stringify(escrow.toJSON().history[0]!.amount),
       "1000"
     );
   });

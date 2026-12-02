@@ -65,8 +65,8 @@ describe("actOnStaleEscrows dry run", () => {
       results.map((r) => [r.escrow.id, r.acted, r.wouldAct]),
       [["stale", false, true]]
     );
-    assert.equal(results[0].error, undefined);
-    assert.equal(results[0].entry, undefined);
+    assert.equal(results[0]!.error, undefined);
+    assert.equal(results[0]!.entry, undefined);
     assert.equal(stale.state, "FUNDED");
     assert.equal(stale.history.length, 1);
     assert.equal(fresh.state, "FUNDED");
@@ -111,8 +111,8 @@ describe("actOnStaleEscrows dry run", () => {
     assert.equal(stale.state, "FUNDED");
     const live = actOnStaleEscrows([stale], (e) => seen.push(e.id), BUDGET, NOW);
     assert.equal(live.length, 1);
-    assert.equal(live[0].acted, true);
-    assert.equal(live[0].wouldAct, undefined);
+    assert.equal(live[0]!.acted, true);
+    assert.equal(live[0]!.wouldAct, undefined);
     assert.deepEqual(seen, ["stale"]);
   });
 
@@ -196,9 +196,9 @@ describe("actOnStaleEscrows dry run", () => {
       { dryRun: true }
     );
     assert.equal(results.length, 1);
-    assert.equal(results[0].acted, false);
-    assert.equal(results[0].wouldAct, true);
-    assert.equal(results[0].error, undefined);
+    assert.equal(results[0]!.acted, false);
+    assert.equal(results[0]!.wouldAct, true);
+    assert.equal(results[0]!.error, undefined);
     assert.equal(stale.state, "FUNDED");
     assert.equal(stale.history.length, 1);
   });
@@ -238,7 +238,7 @@ describe("actOnStaleEscrows dry run", () => {
       { dryRun: true }
     );
     assert.equal(results.length, 1);
-    assert.equal(results[0].wouldAct, true);
+    assert.equal(results[0]!.wouldAct, true);
     assert.deepEqual(notifications, []);
     assert.equal(stale.state, "FUNDED");
   });
@@ -254,8 +254,8 @@ describe("actOnStaleEscrows dry run", () => {
       NOW,
       { dryRun: false }
     );
-    assert.equal(off[0].acted, true);
-    assert.equal(off[0].wouldAct, undefined);
+    assert.equal(off[0]!.acted, true);
+    assert.equal(off[0]!.wouldAct, undefined);
     const empty = actOnStaleEscrows(
       [staleB],
       (e) => seen.push(e.id),
@@ -263,8 +263,8 @@ describe("actOnStaleEscrows dry run", () => {
       NOW,
       {}
     );
-    assert.equal(empty[0].acted, true);
-    assert.equal(empty[0].wouldAct, undefined);
+    assert.equal(empty[0]!.acted, true);
+    assert.equal(empty[0]!.wouldAct, undefined);
     assert.deepEqual(seen, ["stale-a", "stale-b"]);
   });
 

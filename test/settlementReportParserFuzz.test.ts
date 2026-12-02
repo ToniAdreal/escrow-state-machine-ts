@@ -114,14 +114,14 @@ function assertTimingGuard(
   const median = sorted[Math.floor(sorted.length / 2)];
   const worst = sorted[sorted.length - 1];
   assert.ok(
-    median < MAX_MS,
-    `${label} median took ${median.toFixed(1)}ms (budget ${MAX_MS}ms)`,
+    median! < MAX_MS,
+    `${label} median took ${median!.toFixed(1)}ms (budget ${MAX_MS}ms)`,
   );
   assert.ok(
-    worst < CATASTROPHIC_MS,
-    `${label} worst case took ${worst.toFixed(1)}ms (catastrophic budget ${CATASTROPHIC_MS}ms)`,
+    worst! < CATASTROPHIC_MS,
+    `${label} worst case took ${worst!.toFixed(1)}ms (catastrophic budget ${CATASTROPHIC_MS}ms)`,
   );
-  return { median, worst };
+  return { median: median!, worst: worst! };
 }
 
 function goldenDeposit() {
@@ -232,7 +232,7 @@ type Rand = () => number;
 
 function makePicker(rand: Rand) {
   const int = (n: number): number => Math.floor(rand() * n);
-  const pick = <T>(arr: readonly T[]): T => arr[int(arr.length)];
+  const pick = <T>(arr: readonly T[]): T => arr[int(arr.length)]!;
   return { int, pick };
 }
 
@@ -278,14 +278,14 @@ function mutateCsvText(
     case 1: {
       // duplicate a line
       const i = int(lines.length);
-      lines.splice(i, 0, lines[i]);
+      lines.splice(i, 0, lines[i]!);
       break;
     }
     case 2: {
       // reorder: swap two lines
       const i = int(lines.length);
       const j = int(lines.length);
-      [lines[i], lines[j]] = [lines[j], lines[i]];
+      [lines[i], lines[j]] = [lines[j]!, lines[i]!];
       break;
     }
     case 3: {
@@ -295,7 +295,7 @@ function mutateCsvText(
     case 4: {
       // corrupt one cell of one data row
       const i = 1 + int(lines.length - 1);
-      const cells = lines[i].split(",");
+      const cells = lines[i]!.split(",");
       const j = int(cells.length);
       const money = pick([
         "0.00",
@@ -336,7 +336,7 @@ function mutateCsvText(
     }
     case 6: {
       // rename one header cell
-      const header = lines[0].split(",");
+      const header = lines[0]!.split(",");
       header[int(header.length)] = pick(["bogus", "amount", "escrowID", ""]);
       lines[0] = header.join(",");
       break;
@@ -415,7 +415,7 @@ function mutateReportJson(text: string, rand: Rand): string {
       } else if (where === "party") {
         const parties = obj.parties as Record<string, unknown>[];
         const p = parties[int(parties.length)];
-        p[pick(["inflow", "outflow", "net"] as const)] = pick([
+        p![pick(["inflow", "outflow", "net"] as const)] = pick([
           -1,
           Number.NaN,
           Number.POSITIVE_INFINITY,
@@ -545,7 +545,7 @@ function mutateSummaryJson(text: string, rand: Rand): string {
       } else if (where === "party") {
         const parties = obj.parties as Record<string, unknown>[];
         const p = parties[int(parties.length)];
-        p[pick(["inflow", "outflow", "net"] as const)] = pick([
+        p![pick(["inflow", "outflow", "net"] as const)] = pick([
           -1,
           Number.NaN,
           Number.POSITIVE_INFINITY,
@@ -556,7 +556,7 @@ function mutateSummaryJson(text: string, rand: Rand): string {
       } else {
         const buckets = obj.byCurrency as Record<string, Record<string, unknown>>;
         const code = pick(Object.keys(buckets));
-        buckets[code][pick(["totalDeposit", "totalInflow", "totalOutflow", "totalRemaining"] as const)] =
+        buckets[code]![pick(["totalDeposit", "totalInflow", "totalOutflow", "totalRemaining"] as const)] =
           pick([-1, Number.NaN, Number.POSITIVE_INFINITY, "10630", null, 1.005]);
       }
       break;
@@ -577,7 +577,7 @@ function mutateSummaryJson(text: string, rand: Rand): string {
         outcomes[pick(Object.keys(outcomes))] = pick([-1, 1.5, "1", null]);
       } else {
         const buckets = obj.byCurrency as Record<string, Record<string, unknown>>;
-        buckets[pick(Object.keys(buckets))].reports = pick([-1, 1.5, "1", null]);
+        buckets[pick(Object.keys(buckets))]!.reports = pick([-1, 1.5, "1", null]);
       }
       break;
     }
@@ -590,7 +590,7 @@ function mutateSummaryJson(text: string, rand: Rand): string {
         (obj.outcomes as Record<string, unknown>)[pick(["bogus"])] = 1;
       else {
         const buckets = obj.byCurrency as Record<string, Record<string, unknown>>;
-        buckets[pick(Object.keys(buckets))][pick(["bogus"])] = 1;
+        buckets[pick(Object.keys(buckets))]![pick(["bogus"])] = 1;
       }
       break;
     }
@@ -601,8 +601,8 @@ function mutateSummaryJson(text: string, rand: Rand): string {
       } else {
         const parties = obj.parties as Record<string, unknown>[];
         const p = parties[int(parties.length)];
-        if (rand() < 0.5) p.label = pick([42, null, ""]);
-        else p.party = pick(["NOPE", "sponsor", 42, null]);
+        if (rand() < 0.5) p!.label = pick([42, null, ""]);
+        else p!.party = pick(["NOPE", "sponsor", 42, null]);
       }
       break;
     }
@@ -715,7 +715,7 @@ function assertSummaryFixedPoint(
     parties: (["sponsor", "creator", "platform", "referrer"] as const).map(
       (role) => {
         const p = parsed.parties.find((x) => x.party === role)!;
-        return { ...p, label: CANONICAL_PARTY_LABELS[role] };
+        return { ...p, label: CANONICAL_PARTY_LABELS[role]! };
       },
     ),
   };

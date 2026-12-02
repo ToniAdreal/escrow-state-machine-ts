@@ -108,8 +108,8 @@ function stubFetch(scripts: Record<string, ScriptStep[]>): {
     bodies[url].push(String(init?.body ?? ""));
     const step = script[Math.min(times[url].length - 1, script.length - 1)];
     return new Response("{}", {
-      status: step.status,
-      ...(step.headers !== undefined ? { headers: step.headers } : {}),
+      status: step!.status,
+      ...(step!.headers !== undefined ? { headers: step!.headers } : {}),
     });
   }) as typeof fetch;
   return {
@@ -123,7 +123,7 @@ function stubFetch(scripts: Record<string, ScriptStep[]>): {
 
 function gapMs(times: number[]): number {
   assert.equal(times.length, 2, "expected exactly one retry gap to measure");
-  return times[1] - times[0];
+  return times[1]! - times[0]!;
 }
 
 test("call-level maxRetryDelayMs clamps the hinted endpoint only", async () => {
@@ -159,20 +159,20 @@ test("call-level maxRetryDelayMs clamps the hinted endpoint only", async () => {
       { url: URL_D, ok: true, attempts: 1, status: 200 },
     ]);
     // The hinted endpoint waited ~the 400ms cap, not the one-year hint.
-    const gap = gapMs(stub.times[URL_A]);
+    const gap = gapMs(stub.times[URL_A]!);
     assert.ok(gap >= 300, `expected the 400ms cap to be waited, gap was ${gap}ms`);
     assert.ok(gap < 1400, `expected delivery inside the 400ms cap, gap was ${gap}ms`);
     // The healthy endpoints were attempted exactly once: no retry, no delay.
-    assert.equal(stub.times[URL_B].length, 1);
-    assert.equal(stub.times[URL_C].length, 1);
-    assert.equal(stub.times[URL_D].length, 1);
+    assert.equal(stub.times[URL_B]!.length, 1);
+    assert.equal(stub.times[URL_C]!.length, 1);
+    assert.equal(stub.times[URL_D]!.length, 1);
     // No cross-talk: every endpoint got the same logical event body.
-    const bodyA = stub.bodies[URL_A][0];
-    assert.equal(JSON.parse(bodyA).eventId, EVENT_ID);
-    assert.equal(stub.bodies[URL_A][1], bodyA, "retry re-posts the same body");
-    assert.equal(stub.bodies[URL_B][0], bodyA);
-    assert.equal(stub.bodies[URL_C][0], bodyA);
-    assert.equal(stub.bodies[URL_D][0], bodyA);
+    const bodyA = stub.bodies[URL_A]![0];
+    assert.equal(JSON.parse(bodyA!).eventId, EVENT_ID);
+    assert.equal(stub.bodies[URL_A]![1], bodyA, "retry re-posts the same body");
+    assert.equal(stub.bodies[URL_B]![0], bodyA);
+    assert.equal(stub.bodies[URL_C]![0], bodyA);
+    assert.equal(stub.bodies[URL_D]![0], bodyA);
   } finally {
     stub.restore();
   }
@@ -209,7 +209,7 @@ test("per-endpoint maxRetryDelayMs overrides the call-level cap", async () => {
       { url: URL_D, ok: true, attempts: 1, status: 200 },
     ]);
     // ~250ms (the override), provably not the 1500ms call-level cap.
-    const gap = gapMs(stub.times[URL_A]);
+    const gap = gapMs(stub.times[URL_A]!);
     assert.ok(gap >= 200, `expected the 250ms override to be waited, gap was ${gap}ms`);
     assert.ok(gap < 1000, `expected the override, not the 1500ms call cap, gap was ${gap}ms`);
   } finally {
@@ -246,8 +246,8 @@ test("two hinted endpoints clamp independently, results stay in order", async ()
       { url: URL_C, ok: true, attempts: 1, status: 200 },
       { url: URL_D, ok: true, attempts: 1, status: 200 },
     ]);
-    const gapA = gapMs(stub.times[URL_A]);
-    const gapB = gapMs(stub.times[URL_B]);
+    const gapA = gapMs(stub.times[URL_A]!);
+    const gapB = gapMs(stub.times[URL_B]!);
     assert.ok(gapA >= 150, `endpoint A should wait ~200ms, gap was ${gapA}ms`);
     assert.ok(gapA < 1200, `endpoint A gap was ${gapA}ms, not ~200ms`);
     assert.ok(gapB >= 500, `endpoint B should wait ~600ms, gap was ${gapB}ms`);
@@ -256,8 +256,8 @@ test("two hinted endpoints clamp independently, results stay in order", async ()
       gapB > gapA,
       `independent caps: B (${gapB}ms) must wait longer than A (${gapA}ms)`,
     );
-    assert.equal(stub.times[URL_C].length, 1);
-    assert.equal(stub.times[URL_D].length, 1);
+    assert.equal(stub.times[URL_C]!.length, 1);
+    assert.equal(stub.times[URL_D]!.length, 1);
   } finally {
     stub.restore();
   }
@@ -295,9 +295,9 @@ test("hint-less 500 uses exponential backoff, not the tiny hint cap", async () =
       { url: URL_D, ok: true, attempts: 1, status: 200 },
     ]);
     const timesA = stub.times[URL_A];
-    assert.equal(timesA.length, 3);
-    const gap1 = timesA[1] - timesA[0];
-    const gap2 = timesA[2] - timesA[1];
+    assert.equal(timesA!.length, 3);
+    const gap1 = timesA![1]! - timesA![0]!;
+    const gap2 = timesA![2]! - timesA![1]!;
     // Backoff schedule 100ms then 200ms. If the 10ms hint cap were
     // misapplied to backoff, both gaps would be ~10ms and fail below.
     assert.ok(gap1 >= 80, `first backoff should be ~100ms, gap was ${gap1}ms`);

@@ -90,19 +90,19 @@ describe("expireOverdueEscrows x subscribe", () => {
     const escrow = fundedWithDeadline("overdue", PAST);
     const { seen } = collect(escrow);
     const [result] = expireOverdueEscrows([escrow], NOW);
-    assert.equal(result.expired, true);
-    assert.equal(result.error, undefined);
+    assert.equal(result!.expired, true);
+    assert.equal(result!.error, undefined);
     assert.equal(escrow.state, "EXPIRED");
     assert.equal(seen.length, 1);
-    assert.equal(seen[0].event, "EXPIRE");
-    assert.equal(seen[0].from, "FUNDED");
-    assert.equal(seen[0].to, "EXPIRED");
+    assert.equal(seen[0]!.event, "EXPIRE");
+    assert.equal(seen[0]!.from, "FUNDED");
+    assert.equal(seen[0]!.to, "EXPIRED");
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.seq, 2);
-    assert.equal(last.at, NOW.toISOString());
-    assert.deepEqual(seen[0].entry, last);
-    assert.ok(Object.isFrozen(seen[0].entry));
-    assert.deepEqual(result.entry, last);
+    assert.equal(last!.seq, 2);
+    assert.equal(last!.at, NOW.toISOString());
+    assert.deepEqual(seen[0]!.entry, last);
+    assert.ok(Object.isFrozen(seen[0]!.entry));
+    assert.deepEqual(result!.entry, last);
   });
 
   it("batch: only attempted escrows notify once each; not-overdue, deadline-free and terminal escrows stay silent", () => {
@@ -128,9 +128,9 @@ describe("expireOverdueEscrows x subscribe", () => {
     );
     assert.ok(results.every((r) => r.expired && r.error === undefined));
     assert.equal(seenA.length, 1);
-    assert.equal(seenA[0].event, "EXPIRE");
+    assert.equal(seenA[0]!.event, "EXPIRE");
     assert.equal(seenB.length, 1);
-    assert.equal(seenB[0].event, "EXPIRE");
+    assert.equal(seenB[0]!.event, "EXPIRE");
     assert.equal(seenNotOverdue.length, 0);
     assert.equal(seenNoDeadline.length, 0);
     assert.equal(seenTerminal.length, 0);
@@ -152,14 +152,14 @@ describe("expireOverdueEscrows x subscribe", () => {
     const seenAfter = collect(after).seen;
     const results = expireOverdueEscrows([disputed, after], NOW);
     assert.equal(results.length, 2);
-    assert.equal(results[0].expired, false);
-    assert.equal(results[0].unexpirable, true);
-    assert.equal("error" in results[0], false);
-    assert.equal("entry" in results[0], false);
+    assert.equal(results[0]!.expired, false);
+    assert.equal(results[0]!.unexpirable, true);
+    assert.equal("error" in results[0]!, false);
+    assert.equal("entry" in results[0]!, false);
     assert.equal(seenDisputed.length, 0);
     assert.equal(disputed.state, "DISPUTED");
     assert.equal(disputed.history.length, 2);
-    assert.equal(results[1].expired, true);
+    assert.equal(results[1]!.expired, true);
     assert.equal(seenAfter.length, 1);
   });
 
@@ -171,23 +171,23 @@ describe("expireOverdueEscrows x subscribe", () => {
     const results = expireOverdueEscrows([gated, open], NOW);
     assert.equal(results.length, 2);
     const blocked = results[0];
-    assert.equal(blocked.expired, false);
+    assert.equal(blocked!.expired, false);
     assert.equal(
-      blocked.error,
+      blocked!.error,
       'actor not authorized for EXPIRE: "system" is not in [ops-lead]'
     );
-    assert.equal("entry" in blocked, false);
+    assert.equal("entry" in blocked!, false);
     assert.equal(seenGated.length, 0);
-    assert.equal(blocked.escrow.state, "FUNDED");
-    assert.equal(blocked.escrow.history.length, 1);
+    assert.equal(blocked!.escrow.state, "FUNDED");
+    assert.equal(blocked!.escrow.history.length, 1);
     const ok = results[1];
-    assert.equal(ok.expired, true);
-    assert.equal(ok.error, undefined);
-    assert.equal(ok.escrow.state, "EXPIRED");
+    assert.equal(ok!.expired, true);
+    assert.equal(ok!.error, undefined);
+    assert.equal(ok!.escrow.state, "EXPIRED");
     assert.equal(seenOpen.length, 1);
-    assert.equal(seenOpen[0].event, "EXPIRE");
-    assert.equal(seenOpen[0].entry.seq, 2);
-    assert.equal(seenOpen[0].entry.at, NOW.toISOString());
+    assert.equal(seenOpen[0]!.event, "EXPIRE");
+    assert.equal(seenOpen[0]!.entry.seq, 2);
+    assert.equal(seenOpen[0]!.entry.at, NOW.toISOString());
   });
 
   it("unsubscribe before the executor: expiry still happens, zero notifications", () => {
@@ -197,7 +197,7 @@ describe("expireOverdueEscrows x subscribe", () => {
     unsubscribe(); // idempotent: second call is a no-op, must not throw
     assert.equal(escrow.listenerCount, 0);
     const [result] = expireOverdueEscrows([escrow], NOW);
-    assert.equal(result.expired, true);
+    assert.equal(result!.expired, true);
     assert.equal(escrow.state, "EXPIRED");
     assert.equal(escrow.history.length, 2);
     assert.equal(seen.length, 0);
@@ -210,13 +210,13 @@ describe("expireOverdueEscrows x subscribe", () => {
     });
     const { seen } = collect(escrow);
     const [result] = expireOverdueEscrows([escrow], NOW);
-    assert.equal(result.expired, true);
+    assert.equal(result!.expired, true);
     assert.equal(escrow.state, "EXPIRED");
     assert.equal(escrow.history.length, 2);
     assert.equal(seen.length, 1);
-    assert.equal(seen[0].event, "EXPIRE");
-    assert.equal(seen[0].from, "FUNDED");
-    assert.equal(seen[0].to, "EXPIRED");
+    assert.equal(seen[0]!.event, "EXPIRE");
+    assert.equal(seen[0]!.from, "FUNDED");
+    assert.equal(seen[0]!.to, "EXPIRED");
   });
 
   it("after a policy refusal, an authorized manual dispatch still notifies", () => {
@@ -225,7 +225,7 @@ describe("expireOverdueEscrows x subscribe", () => {
     });
     const { seen } = collect(escrow);
     const [refused] = expireOverdueEscrows([escrow], NOW);
-    assert.equal(refused.expired, false);
+    assert.equal(refused!.expired, false);
     assert.equal(seen.length, 0);
     assert.equal(escrow.state, "FUNDED");
     const next = escrow.dispatch("EXPIRE", undefined, undefined, {
@@ -233,8 +233,8 @@ describe("expireOverdueEscrows x subscribe", () => {
     });
     assert.equal(next, "EXPIRED");
     assert.equal(seen.length, 1);
-    assert.equal(seen[0].event, "EXPIRE");
-    assert.equal(seen[0].entry.actor, "ops-lead");
+    assert.equal(seen[0]!.event, "EXPIRE");
+    assert.equal(seen[0]!.entry.actor, "ops-lead");
   });
 
   it("notification entry is a detached copy: mutating it cannot rewrite the audit history", () => {
@@ -243,10 +243,10 @@ describe("expireOverdueEscrows x subscribe", () => {
     expireOverdueEscrows([escrow], NOW);
     assert.equal(seen.length, 1);
     assert.throws(() => {
-      (seen[0].entry as { note?: string }).note = "forged";
+      (seen[0]!.entry as { note?: string }).note = "forged";
     }, TypeError);
     const last = escrow.history[escrow.history.length - 1];
-    assert.deepEqual(seen[0].entry, last);
+    assert.deepEqual(seen[0]!.entry, last);
     assert.equal(escrow.history.length, 2);
   });
 });

@@ -56,14 +56,14 @@ describe("actOnStaleEscrows pins omitted at to the screening now", () => {
       NOW
     );
     assert.equal(results.length, 1);
-    assert.equal(results[0].acted, true);
+    assert.equal(results[0]!.acted, true);
     assert.deepEqual(seenAt, [NOW.toISOString()]);
     // The probe that motivated this pin: the screening instant is
     // 2026-10-06 while the wall clock runs 2026-12-01 — a wall-clock
     // stamp would be ~56 days later than the screening decision.
-    assert.equal(results[0].entry?.event, "EXPIRE");
-    assert.equal(results[0].entry?.at, NOW.toISOString());
-    assert.equal(escrow.history[escrow.history.length - 1].at, NOW.toISOString());
+    assert.equal(results[0]!.entry?.event, "EXPIRE");
+    assert.equal(results[0]!.entry?.at, NOW.toISOString());
+    assert.equal(escrow.history[escrow.history.length - 1]!.at, NOW.toISOString());
   });
 
   it("an explicit at pin (string) still wins over the screening now", () => {
@@ -81,9 +81,9 @@ describe("actOnStaleEscrows pins omitted at to the screening now", () => {
       { at: pin }
     );
     assert.equal(results.length, 1);
-    assert.equal(results[0].acted, true);
+    assert.equal(results[0]!.acted, true);
     assert.deepEqual(seenAt, [pin]);
-    assert.equal(results[0].entry?.at, pin);
+    assert.equal(results[0]!.entry?.at, pin);
   });
 
   it("an explicit at pin as a Date still wins over the screening now", () => {
@@ -101,9 +101,9 @@ describe("actOnStaleEscrows pins omitted at to the screening now", () => {
       { at: pin }
     );
     assert.equal(results.length, 1);
-    assert.equal(results[0].acted, true);
+    assert.equal(results[0]!.acted, true);
     assert.deepEqual(seenAt, [pin.toISOString()]);
-    assert.equal(results[0].entry?.at, pin.toISOString());
+    assert.equal(results[0]!.entry?.at, pin.toISOString());
   });
 
   it("omitted at stamps every batch entry with the same screening now", () => {
@@ -123,7 +123,7 @@ describe("actOnStaleEscrows pins omitted at to the screening now", () => {
     assert.deepEqual(seenAt, [NOW.toISOString(), NOW.toISOString(), NOW.toISOString()]);
     assert.ok(results.every((r) => r.entry?.at === NOW.toISOString()));
     assert.ok(
-      batch.every((e) => e.history[e.history.length - 1].at === NOW.toISOString())
+      batch.every((e) => e.history[e.history.length - 1]!.at === NOW.toISOString())
     );
   });
 
@@ -142,10 +142,10 @@ describe("actOnStaleEscrows pins omitted at to the screening now", () => {
       NOW
     );
     assert.equal(results.length, 1);
-    assert.equal(results[0].acted, true);
+    assert.equal(results[0]!.acted, true);
     assert.deepEqual(seenAt, [NOW.toISOString()]);
-    assert.equal(results[0].entry?.at, ownPin);
-    assert.notEqual(results[0].entry?.at, NOW.toISOString());
+    assert.equal(results[0]!.entry?.at, ownPin);
+    assert.notEqual(results[0]!.entry?.at, NOW.toISOString());
   });
 
   it("a past screening now stamps that past instant, never the wall clock", () => {
@@ -162,9 +162,9 @@ describe("actOnStaleEscrows pins omitted at to the screening now", () => {
       pastNow
     );
     assert.equal(results.length, 1);
-    assert.equal(results[0].acted, true);
-    assert.equal(results[0].entry?.at, pastNow.toISOString());
-    assert.equal(escrow.history[escrow.history.length - 1].at, "2026-09-01T00:00:00.000Z");
+    assert.equal(results[0]!.acted, true);
+    assert.equal(results[0]!.entry?.at, pastNow.toISOString());
+    assert.equal(escrow.history[escrow.history.length - 1]!.at, "2026-09-01T00:00:00.000Z");
   });
 
   it("dry run shares the pin: rehearsal then live stamp the same instant", () => {
@@ -190,15 +190,15 @@ describe("actOnStaleEscrows pins omitted at to the screening now", () => {
     // between the two runs.
     const live = actOnStaleEscrows([escrow], action, BUDGET, NOW);
     assert.equal(live.length, 1);
-    assert.equal(live[0].acted, true);
+    assert.equal(live[0]!.acted, true);
     assert.deepEqual(seenAt, [NOW.toISOString()]);
-    assert.equal(live[0].entry?.at, NOW.toISOString());
+    assert.equal(live[0]!.entry?.at, NOW.toISOString());
     // And a live-only run on a fresh batch stamps byte-identically.
     const control = staleFunded("dry-run-control");
     const controlResults = actOnStaleEscrows([control], action, BUDGET, NOW);
     assert.equal(
-      JSON.stringify(live[0].entry),
-      JSON.stringify(controlResults[0].entry)
+      JSON.stringify(live[0]!.entry),
+      JSON.stringify(controlResults[0]!.entry)
     );
   });
 });

@@ -75,21 +75,21 @@ test("intact chained history passes the chain check", () => {
 
 test("tampered FUND amount breaks the chain: report refused", () => {
   const history = cloneHistory(releasedEscrow().history);
-  history[0].amount = 1; // attacker shrinks the locked deposit
+  history[0]!.amount = 1; // attacker shrinks the locked deposit
   assert.throws(buildFor(history, "RELEASED"), /hash chain/);
 });
 
 test("tampered note breaks the chain: report refused", () => {
   const e = releasedEscrow();
   const history = cloneHistory(e.history);
-  history[2] = { ...history[2], note: "tampered" };
+  history[2] = { ...history[2]!, note: "tampered" };
   assert.throws(buildFor(history, "RELEASED"), /hash chain/);
 });
 
 test("tampered event name breaks the chain: report refused", () => {
   const e = releasedEscrow();
   const history = cloneHistory(e.history);
-  history[2] = { ...history[2], event: "VERIFY_FAIL" };
+  history[2] = { ...history[2]!, event: "VERIFY_FAIL" };
   assert.throws(buildFor(history, "RELEASED"), /hash chain/);
 });
 
@@ -103,7 +103,7 @@ test("deleted middle entry breaks the chain: report refused", () => {
 test("reordered entries break the chain: report refused", () => {
   const e = releasedEscrow();
   const history = cloneHistory(e.history);
-  [history[1], history[2]] = [history[2], history[1]];
+  [history[1], history[2]] = [history[2]!, history[1]!];
   assert.throws(buildFor(history, "RELEASED"), /hash chain/);
 });
 
@@ -133,7 +133,7 @@ test("refunded path is protected: tampered history refused", () => {
   e.dispatch("DISPUTE");
   e.dispatch("ARBITRATE_REFUND");
   const history = cloneHistory(e.history);
-  history[0].amount = 1;
+  history[0]!.amount = 1;
   assert.throws(buildFor(history, "REFUNDED"), /hash chain/);
 });
 
@@ -142,13 +142,13 @@ test("expired path is protected: tampered history refused", () => {
   e.dispatch("FUND", undefined, 10630);
   e.dispatch("EXPIRE");
   const history = cloneHistory(e.history);
-  history[1] = { ...history[1], event: "ARBITRATE_REFUND" };
+  history[1] = { ...history[1]!, event: "ARBITRATE_REFUND" };
   assert.throws(buildFor(history, "EXPIRED"), /hash chain/);
 });
 
 test("the error message names the tampering surface explicitly", () => {
   const history = cloneHistory(releasedEscrow().history);
-  history[0].amount = 1;
+  history[0]!.amount = 1;
   assert.throws(
     buildFor(history, "RELEASED"),
     /cannot build settlement report for esc-chain: audit history hash chain is broken or mixes chained and hashless entries/

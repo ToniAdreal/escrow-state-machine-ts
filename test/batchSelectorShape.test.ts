@@ -205,7 +205,7 @@ describe("batch selector batch-shape guards", () => {
           stuckEscrows(null as unknown as readonly Escrow[], NOW),
       };
       throwsNamed(
-        badFilterCalls[name],
+        badFilterCalls[name]!,
         `invalid ${name}: escrows must be an array, got null`,
       );
     });

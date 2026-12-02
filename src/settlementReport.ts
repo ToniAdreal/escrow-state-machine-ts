@@ -770,14 +770,24 @@ function sumPriorTrancheSettlements(
   let totalNet = 0;
   for (let i = 0; i < priorAmounts.length; i++) {
     const entry = supplied[i];
-    if (round2(entry.released) !== round2(priorAmounts[i])) {
+    const priorAmount = priorAmounts[i];
+    if (entry === undefined || priorAmount === undefined) {
+      // Unreachable: the length check above proves `supplied` and
+      // `priorAmounts` line up one-to-one, and `i` stays in range —
+      // kept so a missing tranche fails closed instead of reading
+      // through `undefined`.
       throw new Error(
-        `cannot build settlement report for ${escrowId}: priorTrancheSettlements[${i}].released ${entry.released} does not match the audit history PARTIAL_RELEASE amount ${priorAmounts[i]} (amounts must match at cent precision)`,
+        `cannot build settlement report for ${escrowId}: priorTrancheSettlements[${i}] has no matching audit history tranche`,
+      );
+    }
+    if (round2(entry.released) !== round2(priorAmount)) {
+      throw new Error(
+        `cannot build settlement report for ${escrowId}: priorTrancheSettlements[${i}].released ${entry.released} does not match the audit history PARTIAL_RELEASE amount ${priorAmount} (amounts must match at cent precision)`,
       );
     }
     const slice = settlePartialRelease({
       gross: depositAmount,
-      released: priorAmounts[i],
+      released: priorAmount,
       proFeeBps: entry.proFeeBps,
       referralCredits: entry.referralCredits,
     });
@@ -1010,6 +1020,12 @@ export function buildSettlementReport(
         }
       : undefined;
 
+  // The audit window is omitted entirely when the history is empty,
+  // so a report never carries an explicit `undefined` timestamp (the
+  // branches below throw on an empty history before `base` is used,
+  // but the object is built first).
+  const firstEventAt = history[0]?.at;
+  const lastEventAt = history[history.length - 1]?.at;
   const base = {
     escrowId,
     // Omitted entirely when no currency was supplied, so a
@@ -1017,8 +1033,8 @@ export function buildSettlementReport(
     ...(currency !== undefined ? { currency } : {}),
     deposit,
     eventCount: history.length,
-    firstEventAt: history[0]?.at,
-    lastEventAt: history[history.length - 1]?.at,
+    ...(firstEventAt !== undefined ? { firstEventAt } : {}),
+    ...(lastEventAt !== undefined ? { lastEventAt } : {}),
     // Omitted entirely when the history is hashless, so a legacy
     // report serializes exactly as before.
     ...(anchor !== undefined ? anchor : {}),
@@ -1029,7 +1045,12 @@ export function buildSettlementReport(
       throw new Error(
         `cannot build settlement report for ${escrowId}: released escrow has an empty audit history`,
       );
-    const lastEvent: EscrowEvent = history[history.length - 1].event;
+    const lastEntry = history[history.length - 1];
+    if (lastEntry === undefined)
+      throw new Error(
+        `cannot build settlement report for ${escrowId}: released escrow has an empty audit history`,
+      );
+    const lastEvent: EscrowEvent = lastEntry.event;
     if (lastEvent !== "RELEASE" && lastEvent !== "ARBITRATE_RELEASE")
       throw new Error(
         `cannot build settlement report for ${escrowId}: state is RELEASED but the last audit event is ${lastEvent}`,
@@ -1143,7 +1164,8 @@ export function buildSettlementReport(
                 net: batch.totalNet,
               };
             })();
-    const prev = history.length >= 2 ? history[history.length - 2].event : null;
+    const prev =
+      history.length >= 2 ? history[history.length - 2]?.event ?? null : null;
     // The report keeps the pointer to the real-world payment: the
     // terminal RELEASE entry's `settlementRef`, when it carries one.
     // A RELEASE entry is the only entry that may carry a ref (the
@@ -1152,7 +1174,8 @@ export function buildSettlementReport(
     // here instead of being silently dropped — a live escrow can
     // never produce that shape. No ref on the entry, no key on the
     // report: a ref-less release keeps the previous shape exactly.
-    const lastEntry = history[history.length - 1];
+    // (`lastEntry` is the guarded terminal entry from the top of this
+    // branch — the history is non-empty here, so it is defined.)
     if (lastEntry.settlementRef !== undefined) {
       assertSettlementRef(lastEntry.settlementRef, escrowId);
       if (lastEvent !== "RELEASE") {
@@ -1204,7 +1227,12 @@ export function buildSettlementReport(
     // backed by a matching terminal event. Without this, a REFUNDED escrow
     // whose last audit entry is EXPIRE (corrupted history) would silently
     // produce a full-refund report with no visible evidence of the mismatch.
-    const lastEvent: EscrowEvent = history[history.length - 1].event;
+    const lastEntry = history[history.length - 1];
+    if (lastEntry === undefined)
+      throw new Error(
+        `cannot build settlement report for ${escrowId}: ${finalState === "REFUNDED" ? "refunded" : "expired"} escrow has an empty audit history`,
+      );
+    const lastEvent: EscrowEvent = lastEntry.event;
     const expectedLastEvent: EscrowEvent =
       finalState === "REFUNDED" ? "ARBITRATE_REFUND" : "EXPIRE";
     if (lastEvent !== expectedLastEvent)
@@ -1220,7 +1248,8 @@ export function buildSettlementReport(
     // closed here instead of being silently dropped — a live escrow
     // can never produce that shape. No ref on the entry, no key on
     // the report: a ref-less refund keeps the previous shape exactly.
-    const lastEntry = history[history.length - 1];
+    // (`lastEntry` is the guarded terminal entry from the top of this
+    // branch — the history is non-empty here, so it is defined.)
     if (lastEntry.refundRef !== undefined) {
       assertRefundRef(lastEntry.refundRef, escrowId);
       if (lastEvent !== "ARBITRATE_REFUND") {
@@ -2851,14 +2880,17 @@ export function diffSettlementReportsSummaries(
   }
   for (const code of Object.keys(a.byCurrency)) {
     if (!hasCurrency(b.byCurrency, code)) continue;
+    const mine = a.byCurrency[code];
     const other = b.byCurrency[code];
     if (
-      !sameCurrencySummary(a.byCurrency[code], other) &&
+      mine !== undefined &&
+      other !== undefined &&
+      !sameCurrencySummary(mine, other) &&
       !changedCurrencies.some((entry) => entry.currency === code)
     ) {
       changedCurrencies.push({
         currency: code,
-        from: { ...a.byCurrency[code] },
+        from: { ...mine },
         to: { ...other },
       });
     }
@@ -3202,11 +3234,14 @@ function parseCsvRecords(
 const CSV_MONEY = /^-?\d+\.\d{2}$/;
 
 function parseCsvMoney(
-  value: string,
+  // `string | undefined`: a missing cell (a short row) is rejected by
+  // the money regex below exactly like any other malformed figure —
+  // the parameter type only says so, the runtime check is unchanged.
+  value: string | undefined,
   where: string,
   prefix = "cannot parse settlement report CSV",
 ): number {
-  if (!CSV_MONEY.test(value)) {
+  if (!CSV_MONEY.test(value ?? "")) {
     throw new Error(
       `${prefix}: ${where} must be a two-decimal money figure, got ${JSON.stringify(value)}`,
     );
@@ -3280,18 +3315,24 @@ export function parseSettlementReportCsv(text: string): SettlementReportCsv {
   // record anywhere else changes the record count and fails below.
   while (records.length > 0) {
     const last = records[records.length - 1];
+    if (last === undefined) break; // Unreachable: the loop condition proves a record exists.
     if (last.length === 1 && last[0] === "") records.pop();
     else break;
   }
-  const fail = (reason: string): never => {
+  // Declared as a `function` (not a const arrow) so TypeScript's
+  // control-flow analysis narrows after `fail(...)` calls: a call to
+  // a never-returning function declaration ends the path, which a
+  // const arrow does not in this compiler.
+  function fail(reason: string): never {
     throw new Error(`cannot parse settlement report CSV: ${reason}`);
-  };
+  }
   if (records.length !== 6) {
     fail(
       `expected 6 records (header + 4 party rows + TOTAL row), got ${records.length}`,
     );
   }
   const header = records[0];
+  if (header === undefined) fail("missing header record"); // Unreachable: the record count was just checked to be 6.
   // Three headers are accepted: the current 9-column header (with the
   // `settlementRef` and `refundRef` columns, the latter added in backlog
   // #1123), the 8-column header written between #1113 and #1123 (with
@@ -3344,10 +3385,12 @@ export function parseSettlementReportCsv(text: string): SettlementReportCsv {
   const outflowIdx = roleIdx + 2;
   const netIdx = roleIdx + 3;
   const columnCount = hasRefundRefColumn ? 9 : hasSettlementRefColumn ? 8 : 7;
-  const escrowId = records[1][0];
-  const outcome = records[1][1];
-  const currency = records[1][2];
-  const settlementRef = hasSettlementRefColumn ? records[1][3] : "";
+  const firstRow = records[1];
+  if (firstRow === undefined) fail("missing first party row"); // Unreachable: the record count was just checked to be 6.
+  const escrowId = firstRow[0];
+  const outcome = firstRow[1];
+  const currency = firstRow[2];
+  const settlementRef = hasSettlementRefColumn ? firstRow[3] : "";
   if (settlementRef === undefined) {
     fail("settlementRef must be present (empty when the report carries none)");
   }
@@ -3356,7 +3399,7 @@ export function parseSettlementReportCsv(text: string): SettlementReportCsv {
       `settlementRef must be at most ${MAX_SETTLEMENT_REF_LENGTH} characters, got ${settlementRef.length}`,
     );
   }
-  const refundRef = hasRefundRefColumn ? records[1][4] : "";
+  const refundRef = hasRefundRefColumn ? firstRow[4] : "";
   if (refundRef === undefined) {
     fail("refundRef must be present (empty when the report carries none)");
   }
@@ -3389,6 +3432,7 @@ export function parseSettlementReportCsv(text: string): SettlementReportCsv {
   let sumNet = 0;
   for (let r = 1; r <= 4; r += 1) {
     const row = records[r];
+    if (row === undefined) fail(`missing party row ${r}`); // Unreachable: the record count was just checked to be 6.
     const where = `party row ${r}`;
     if (row.length !== columnCount) fail(`${where} must have ${columnCount} columns, got ${row.length}`);
     if (row[0] !== escrowId) fail(`${where} escrowId ${JSON.stringify(row[0])} does not match ${JSON.stringify(escrowId)}`);
@@ -3422,6 +3466,7 @@ export function parseSettlementReportCsv(text: string): SettlementReportCsv {
     if (!seen.has(role)) fail(`missing party row for role ${JSON.stringify(role)}`);
   }
   const total = records[5];
+  if (total === undefined) fail("missing TOTAL row"); // Unreachable: the record count was just checked to be 6.
   if (total.length !== columnCount) fail(`TOTAL row must have ${columnCount} columns, got ${total.length}`);
   if (total[0] !== escrowId) fail(`TOTAL row escrowId does not match ${JSON.stringify(escrowId)}`);
   if (total[1] !== outcome) fail(`TOTAL row outcome does not match ${JSON.stringify(outcome)}`);
@@ -3845,8 +3890,14 @@ const SUMMARY_PARTY_ORDER: PartyRole[] = [
  */
 const SUMMARY_CSV_INTEGER = /^(0|[1-9]\d*)$/;
 
-function parseSummaryCsvInteger(value: string, where: string): number {
-  if (!SUMMARY_CSV_INTEGER.test(value)) {
+function parseSummaryCsvInteger(
+  // `string | undefined`: a missing cell (a short row) is rejected by
+  // the integer regex below exactly like any other malformed count —
+  // the parameter type only says so, the runtime check is unchanged.
+  value: string | undefined,
+  where: string,
+): number {
+  if (!SUMMARY_CSV_INTEGER.test(value ?? "")) {
     throw new Error(
       `cannot parse settlement reports summary CSV: ${where} must be a canonical non-negative integer, got ${JSON.stringify(value)}`,
     );
@@ -4200,10 +4251,9 @@ function canonicalSettlementReportsSummary(
       net: party.net,
     })),
     byCurrency: Object.fromEntries(
-      Object.keys(summary.byCurrency)
-        .sort()
-        .map((code) => {
-          const bucket = summary.byCurrency[code];
+      Object.entries(summary.byCurrency)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([code, bucket]) => {
           return [
             code,
             {
@@ -4328,8 +4378,9 @@ export function renderSettlementReportsSummaryCsv(
       ].join(","),
     );
   }
-  for (const code of Object.keys(summary.byCurrency).sort()) {
-    const bucket = summary.byCurrency[code];
+  for (const [code, bucket] of Object.entries(summary.byCurrency).sort(
+    ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
+  )) {
     lines.push(
       [
         csvField("currency"),
@@ -4408,13 +4459,18 @@ export function parseSettlementReportsSummaryCsv(
   // record anywhere else changes the record count and fails below.
   while (records.length > 0) {
     const last = records[records.length - 1];
+    if (last === undefined) break; // Unreachable: the loop condition proves a record exists.
     if (last.length === 1 && last[0] === "") records.pop();
     else break;
   }
-  const fail = (reason: string): never => {
+  // Declared as a `function` (not a const arrow) so TypeScript's
+  // control-flow analysis narrows after `fail(...)` calls: a call to
+  // a never-returning function declaration ends the path, which a
+  // const arrow does not in this compiler.
+  function fail(reason: string): never {
     throw new Error(`${prefix}: ${reason}`);
-  };
-  const mustBeEmpty = (value: string, where: string): void => {
+  }
+  const mustBeEmpty = (value: string | undefined, where: string): void => {
     if (value !== "")
       fail(`${where} must be empty, got ${JSON.stringify(value)}`);
   };
@@ -4424,14 +4480,18 @@ export function parseSettlementReportsSummaryCsv(
     );
   }
   const header = records[0];
+  if (header === undefined) fail("missing header record"); // Unreachable: the record count was just checked to be at least 10.
   if (header.join(",") !== SUMMARY_CSV_HEADER) {
     fail(`header must be exactly ${JSON.stringify(SUMMARY_CSV_HEADER)}`);
   }
   for (let i = 0; i < records.length; i += 1) {
-    if (records[i].length !== 12)
-      fail(`record ${i + 1} must have 12 columns, got ${records[i].length}`);
+    const record = records[i];
+    if (record === undefined) fail(`record ${i + 1} is missing`); // Unreachable: `i` stays in range.
+    if (record.length !== 12)
+      fail(`record ${i + 1} must have 12 columns, got ${record.length}`);
   }
   const summaryRow = records[1];
+  if (summaryRow === undefined) fail("missing summary row"); // Unreachable: the record count was just checked to be at least 10.
   if (summaryRow[0] !== "summary")
     fail(`record 2 section must be "summary", got ${JSON.stringify(summaryRow[0])}`);
   if (summaryRow[1] !== "")
@@ -4459,10 +4519,12 @@ export function parseSettlementReportsSummaryCsv(
   const outcomes = {} as Record<SettlementOutcome, number>;
   for (let r = 0; r < 4; r += 1) {
     const row = records[2 + r];
+    if (row === undefined) fail(`missing outcome row ${r + 1}`); // Unreachable: the record count was just checked to be at least 10.
     const where = `outcome row ${r + 1}`;
     if (row[0] !== "outcome")
       fail(`${where} section must be "outcome", got ${JSON.stringify(row[0])}`);
     const outcome = SUMMARY_OUTCOME_ORDER[r];
+    if (outcome === undefined) fail(`${where} has no expected outcome`); // Unreachable: `r` stays in range of the 4-outcome order.
     if (row[1] !== outcome)
       fail(`${where} key must be ${JSON.stringify(outcome)}, got ${JSON.stringify(row[1])}`);
     outcomes[outcome] = parseSummaryCsvInteger(row[2], `${where} count`);
@@ -4472,10 +4534,12 @@ export function parseSettlementReportsSummaryCsv(
   const parties: PartyLedger[] = [];
   for (let r = 0; r < 4; r += 1) {
     const row = records[6 + r];
+    if (row === undefined) fail(`missing party row ${r + 1}`); // Unreachable: the record count was just checked to be at least 10.
     const where = `party row ${r + 1}`;
     if (row[0] !== "party")
       fail(`${where} section must be "party", got ${JSON.stringify(row[0])}`);
     const role = SUMMARY_PARTY_ORDER[r];
+    if (role === undefined) fail(`${where} has no expected role`); // Unreachable: `r` stays in range of the 4-role order.
     if (row[1] !== role)
       fail(`${where} key must be ${JSON.stringify(role)}, got ${JSON.stringify(row[1])}`);
     for (const c of [2, 3, 4, 5, 6]) mustBeEmpty(row[c], `${where} column ${c + 1}`);
@@ -4497,10 +4561,12 @@ export function parseSettlementReportsSummaryCsv(
   let prevCode: string | undefined;
   for (let r = 10; r < records.length; r += 1) {
     const row = records[r];
+    if (row === undefined) fail(`missing currency row ${r - 9}`); // Unreachable: `r` stays in range.
     const where = `currency row ${r - 9}`;
     if (row[0] !== "currency")
       fail(`${where} section must be "currency", got ${JSON.stringify(row[0])}`);
     const code = row[1];
+    if (code === undefined) fail(`${where} key must be present`); // Unreachable: every record was just checked to have 12 columns.
     if (
       code !== UNSPECIFIED_SETTLEMENT_CURRENCY &&
       !ISO_4217_ALPHA3.test(code)
@@ -4756,7 +4822,7 @@ export function renderSettlementReportsSummary(
     const label =
       outcome === "partially-released"
         ? "Partially-released"
-        : outcome[0].toUpperCase() + outcome.slice(1);
+        : outcome.charAt(0).toUpperCase() + outcome.slice(1);
     lines.push(`${label}: ${summary.outcomes[outcome]}`);
   }
   lines.push(
@@ -4772,8 +4838,9 @@ export function renderSettlementReportsSummary(
       `${party.label}: inflow ${summaryMoney(party.inflow)}, outflow ${summaryMoney(party.outflow)}, net ${summaryMoney(party.net)}`,
     );
   }
-  for (const code of Object.keys(summary.byCurrency).sort()) {
-    const bucket = summary.byCurrency[code];
+  for (const [code, bucket] of Object.entries(summary.byCurrency).sort(
+    ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
+  )) {
     lines.push(
       `${code}: ${bucket.reports} ${bucket.reports === 1 ? "report" : "reports"}, deposit ${summaryMoney(bucket.totalDeposit)}, inflow ${summaryMoney(bucket.totalInflow)}, outflow ${summaryMoney(bucket.totalOutflow)}, remaining ${summaryMoney(bucket.totalRemaining)}`,
     );

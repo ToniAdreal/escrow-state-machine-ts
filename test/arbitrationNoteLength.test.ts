@@ -35,7 +35,7 @@ function disputedEscrow(): Escrow {
 /** Quorum with the first `n` of `signers` approved (default 5/9 rule). */
 function quorumWith(n: number, signers: string[] = SIGNERS, threshold = 5) {
   const quorum = createQuorum({ threshold, signers });
-  for (let i = 0; i < n; i++) quorum.approve(signers[i]);
+  for (let i = 0; i < n; i++) quorum.approve(signers[i]!);
   return quorum;
 }
 
@@ -74,8 +74,8 @@ describe("dispatchArbitration quorum-suffix note length", () => {
     assert.equal(state, "RELEASED");
 
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.note?.length, MAX_NOTE_LENGTH);
-    assert.ok(last.note?.endsWith(" [quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]]"));
+    assert.equal(last!.note?.length, MAX_NOTE_LENGTH);
+    assert.ok(last!.note?.endsWith(" [quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]]"));
   });
 
   it("rejects a caller note one char past the exact-fit boundary", () => {
@@ -97,9 +97,9 @@ describe("dispatchArbitration quorum-suffix note length", () => {
     dispatchArbitration(escrow, quorum, "refund", "DAO vote passed");
 
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "ARBITRATE_REFUND");
+    assert.equal(last!.event, "ARBITRATE_REFUND");
     assert.equal(
-      last.note,
+      last!.note,
       "DAO vote passed [quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]]"
     );
   });

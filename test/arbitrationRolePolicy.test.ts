@@ -64,7 +64,7 @@ function disputedEscrow(id: string, rolePolicy?: RolePolicy): Escrow {
 /** Quorum with the first `n` signers approved (5/9 rule). */
 function quorumWith(n: number) {
   const quorum = createQuorum({ threshold: 5, signers: SIGNERS });
-  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]);
+  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]!);
   return quorum;
 }
 
@@ -82,7 +82,7 @@ describe("dispatchArbitration x rolePolicy", () => {
     );
     assert.equal(escrow.state, "DISPUTED");
     assert.equal(escrow.history.length, 2);
-    assert.equal(escrow.history[escrow.history.length - 1].event, "DISPUTE");
+    assert.equal(escrow.history[escrow.history.length - 1]!.event, "DISPUTE");
     // The quorum object is never mutated by a rejected dispatch.
     assert.equal(quorum.approvalCount(), 5);
     assert.equal(quorum.hasQuorum(), true);
@@ -117,11 +117,11 @@ describe("dispatchArbitration x rolePolicy", () => {
     assert.equal(state, "RELEASED");
     assert.equal(escrow.state, "RELEASED");
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "ARBITRATE_RELEASE");
-    assert.equal(last.from, "DISPUTED");
-    assert.equal(last.to, "RELEASED");
-    assert.equal(last.actor, "moderator");
-    assert.equal(last.note, "DAO vote passed [quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]]");
+    assert.equal(last!.event, "ARBITRATE_RELEASE");
+    assert.equal(last!.from, "DISPUTED");
+    assert.equal(last!.to, "RELEASED");
+    assert.equal(last!.actor, "moderator");
+    assert.equal(last!.note, "DAO vote passed [quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]]");
     assert.equal(verifyHistoryChain(escrow.history), true);
   });
 
@@ -136,9 +136,9 @@ describe("dispatchArbitration x rolePolicy", () => {
       "REFUNDED"
     );
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "ARBITRATE_REFUND");
-    assert.equal(last.actor, "moderator");
-    assert.equal(last.note, "quorum 6/5 [dao-1, dao-2, dao-3, dao-4, dao-5, dao-6]");
+    assert.equal(last!.event, "ARBITRATE_REFUND");
+    assert.equal(last!.actor, "moderator");
+    assert.equal(last!.note, "quorum 6/5 [dao-1, dao-2, dao-3, dao-4, dao-5, dao-6]");
     assert.equal(verifyHistoryChain(escrow.history), true);
   });
 
@@ -176,7 +176,7 @@ describe("dispatchArbitration x rolePolicy", () => {
     // Gathering approvals and retrying with the same (unauthorized)
     // actor then surfaces the policy error, proving the gates are
     // ordered quorum-first, policy-second.
-    quorum.approve(SIGNERS[4]);
+    quorum.approve(SIGNERS[4]!);
     assert.equal(quorum.hasQuorum(), true);
     assert.throws(
       () =>

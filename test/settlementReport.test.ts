@@ -61,18 +61,18 @@ test("golden fixture: deposit $10,630 released with 5% pro fee", () => {
 
   const byParty = Object.fromEntries(report.parties.map((p) => [p.party, p]));
   assert.deepEqual(
-    { inflow: byParty.sponsor.inflow, outflow: byParty.sponsor.outflow, net: byParty.sponsor.net },
+    { inflow: byParty.sponsor!.inflow, outflow: byParty.sponsor!.outflow, net: byParty.sponsor!.net },
     { inflow: 0, outflow: 10630, net: -10630 },
   );
   assert.deepEqual(
-    { inflow: byParty.creator.inflow, outflow: byParty.creator.outflow, net: byParty.creator.net },
+    { inflow: byParty.creator!.inflow, outflow: byParty.creator!.outflow, net: byParty.creator!.net },
     { inflow: net, outflow: 0, net },
   );
   assert.deepEqual(
-    { inflow: byParty.platform.inflow, net: byParty.platform.net },
+    { inflow: byParty.platform!.inflow, net: byParty.platform!.net },
     { inflow: proFee, net: proFee },
   );
-  assert.equal(byParty.referrer.inflow, 0);
+  assert.equal(byParty.referrer!.inflow, 0);
 
   // Conservation of money: every cent out flowed in somewhere; all nets sum to zero.
   assert.equal(report.totalInflow, 10630);
@@ -94,9 +94,9 @@ test("referral credits are attributed to the referrer", () => {
   });
   const { proFee, net } = manualAccounting(10630, 500, 200);
   const byParty = Object.fromEntries(report.parties.map((p) => [p.party, p]));
-  assert.equal(byParty.referrer.net, 200);
-  assert.equal(byParty.creator.net, net);
-  assert.equal(byParty.platform.net, proFee);
+  assert.equal(byParty.referrer!.net, 200);
+  assert.equal(byParty.creator!.net, net);
+  assert.equal(byParty.platform!.net, proFee);
   assert.ok(report.balanced);
 });
 

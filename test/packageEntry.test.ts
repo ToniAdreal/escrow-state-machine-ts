@@ -63,9 +63,9 @@ test("package.json declares an exports map for '.' with types/import/default", (
 test("exports, main and types agree on the same entry files", () => {
   const pkg = readPackageJson();
   const dot = pkg.exports?.["."] as Record<string, string>;
-  assert.equal(stripDotSlash(dot.import), pkg.main);
-  assert.equal(stripDotSlash(dot.default), pkg.main);
-  assert.equal(stripDotSlash(dot.types), pkg.types);
+  assert.equal(stripDotSlash(dot.import!), pkg.main);
+  assert.equal(stripDotSlash(dot.default!), pkg.main);
+  assert.equal(stripDotSlash(dot.types!), pkg.types);
 });
 
 test("every declared entry file exists after build", () => {

@@ -139,20 +139,20 @@ test("rotation window across fan-out: old-signed and new-signed copies both veri
     const [reqOld] = legacy.received;
     const [reqNew] = migrated.received;
     // One logical event: byte-identical bodies, shared eventId + at…
-    assert.equal(reqOld.body, reqNew.body);
-    assert.equal(JSON.parse(reqOld.body).eventId, EVENT_ID);
-    assert.equal(JSON.parse(reqOld.body).at, FIXED_NOW);
+    assert.equal(reqOld!.body, reqNew!.body);
+    assert.equal(JSON.parse(reqOld!.body).eventId, EVENT_ID);
+    assert.equal(JSON.parse(reqOld!.body).at, FIXED_NOW);
     // …but independently signed per endpoint.
-    assert.notEqual(reqOld.headers["x-signature"], reqNew.headers["x-signature"]);
+    assert.notEqual(reqOld!.headers["x-signature"], reqNew!.headers["x-signature"]);
     // …and during the rotation window both signatures are accepted.
     assert.ok(
-      verifySettlementWebhook(reqOld.body, String(reqOld.headers["x-signature"]), {
+      verifySettlementWebhook(reqOld!.body, String(reqOld!.headers["x-signature"]), {
         secrets: [NEW_SECRET, OLD_SECRET],
       }),
       "legacy (old-signed) copy must verify under [new, old]",
     );
     assert.ok(
-      verifySettlementWebhook(reqNew.body, String(reqNew.headers["x-signature"]), {
+      verifySettlementWebhook(reqNew!.body, String(reqNew!.headers["x-signature"]), {
         secrets: [NEW_SECRET, OLD_SECRET],
       }),
       "migrated (new-signed) copy must verify under [new, old]",
@@ -173,12 +173,12 @@ test("candidate order does not matter for either fan-out copy", async () => {
       [OLD_SECRET, NEW_SECRET],
     ]) {
       assert.ok(
-        verifySettlementWebhook(reqOld.body, String(reqOld.headers["x-signature"]), {
+        verifySettlementWebhook(reqOld!.body, String(reqOld!.headers["x-signature"]), {
           secrets: candidates,
         }),
       );
       assert.ok(
-        verifySettlementWebhook(reqNew.body, String(reqNew.headers["x-signature"]), {
+        verifySettlementWebhook(reqNew!.body, String(reqNew!.headers["x-signature"]), {
           secrets: candidates,
         }),
       );
@@ -198,24 +198,24 @@ test("new-only candidates reject the legacy copy but accept the migrated copy (n
     // legacy copy fails under [new] while the migrated copy passes
     // under the very same candidate list.
     assert.equal(
-      verifySettlementWebhook(reqOld.body, String(reqOld.headers["x-signature"]), {
+      verifySettlementWebhook(reqOld!.body, String(reqOld!.headers["x-signature"]), {
         secrets: [NEW_SECRET],
       }),
       false,
     );
     assert.ok(
-      verifySettlementWebhook(reqNew.body, String(reqNew.headers["x-signature"]), {
+      verifySettlementWebhook(reqNew!.body, String(reqNew!.headers["x-signature"]), {
         secrets: [NEW_SECRET],
       }),
     );
     // Symmetric leg: old-only accepts the legacy copy, rejects the migrated one.
     assert.ok(
-      verifySettlementWebhook(reqOld.body, String(reqOld.headers["x-signature"]), {
+      verifySettlementWebhook(reqOld!.body, String(reqOld!.headers["x-signature"]), {
         secrets: [OLD_SECRET],
       }),
     );
     assert.equal(
-      verifySettlementWebhook(reqNew.body, String(reqNew.headers["x-signature"]), {
+      verifySettlementWebhook(reqNew!.body, String(reqNew!.headers["x-signature"]), {
         secrets: [OLD_SECRET],
       }),
       false,
@@ -233,11 +233,11 @@ test("all-wrong candidates fail closed for both fan-out copies", async () => {
     const [reqNew] = migrated.received;
     const wrong = { secrets: ["whsec_wrong_1", "whsec_wrong_2"] };
     assert.equal(
-      verifySettlementWebhook(reqOld.body, String(reqOld.headers["x-signature"]), wrong),
+      verifySettlementWebhook(reqOld!.body, String(reqOld!.headers["x-signature"]), wrong),
       false,
     );
     assert.equal(
-      verifySettlementWebhook(reqNew.body, String(reqNew.headers["x-signature"]), wrong),
+      verifySettlementWebhook(reqNew!.body, String(reqNew!.headers["x-signature"]), wrong),
       false,
     );
   } finally {
@@ -253,8 +253,8 @@ test("malformed signatures fail closed for both fan-out copies", async () => {
     const [reqNew] = migrated.received;
     const opts = { secrets: [NEW_SECRET, OLD_SECRET] };
     for (const bad of ["", "sha256=xyz", "sha256=" + "ab".repeat(31), "md5=" + "ab".repeat(32)]) {
-      assert.equal(verifySettlementWebhook(reqOld.body, bad, opts), false);
-      assert.equal(verifySettlementWebhook(reqNew.body, bad, opts), false);
+      assert.equal(verifySettlementWebhook(reqOld!.body, bad, opts), false);
+      assert.equal(verifySettlementWebhook(reqNew!.body, bad, opts), false);
     }
   } finally {
     await legacy.close();
@@ -269,34 +269,34 @@ test("tampered body fails verification for either endpoint's copy", async () => 
     const [reqNew] = migrated.received;
     const opts = { secrets: [NEW_SECRET, OLD_SECRET] };
     // Raw wire tamper: the eventId inside the signed body changes.
-    const tamperedRawOld = reqOld.body.replace(EVENT_ID, "evt-fanout-rotation-2");
-    assert.notEqual(tamperedRawOld, reqOld.body);
+    const tamperedRawOld = reqOld!.body.replace(EVENT_ID, "evt-fanout-rotation-2");
+    assert.notEqual(tamperedRawOld, reqOld!.body);
     assert.equal(
-      verifySettlementWebhook(tamperedRawOld, String(reqOld.headers["x-signature"]), opts),
+      verifySettlementWebhook(tamperedRawOld, String(reqOld!.headers["x-signature"]), opts),
       false,
     );
-    const tamperedRawNew = reqNew.body.replace(EVENT_ID, "evt-fanout-rotation-2");
+    const tamperedRawNew = reqNew!.body.replace(EVENT_ID, "evt-fanout-rotation-2");
     assert.equal(
-      verifySettlementWebhook(tamperedRawNew, String(reqNew.headers["x-signature"]), opts),
+      verifySettlementWebhook(tamperedRawNew, String(reqNew!.headers["x-signature"]), opts),
       false,
     );
     // Object-form tamper: a parsed payload with an altered field.
-    const parsedOld = JSON.parse(reqOld.body) as Record<string, unknown>;
+    const parsedOld = JSON.parse(reqOld!.body) as Record<string, unknown>;
     parsedOld["eventId"] = "evt-fanout-rotation-2";
     assert.equal(
       verifySettlementWebhook(
         parsedOld as unknown as Parameters<typeof verifySettlementWebhook>[0],
-        String(reqOld.headers["x-signature"]),
+        String(reqOld!.headers["x-signature"]),
         opts,
       ),
       false,
     );
-    const parsedNew = JSON.parse(reqNew.body) as Record<string, unknown>;
+    const parsedNew = JSON.parse(reqNew!.body) as Record<string, unknown>;
     parsedNew["eventId"] = "evt-fanout-rotation-2";
     assert.equal(
       verifySettlementWebhook(
         parsedNew as unknown as Parameters<typeof verifySettlementWebhook>[0],
-        String(reqNew.headers["x-signature"]),
+        String(reqNew!.headers["x-signature"]),
         opts,
       ),
       false,
@@ -315,17 +315,17 @@ test("rotation verifies over the raw wire body for both fan-out copies", async (
     // The wire body is already a string here; this pins the
     // transport-safe path per endpoint, not just the object path.
     assert.ok(
-      verifySettlementWebhook(reqOld.body, String(reqOld.headers["x-signature"]), {
+      verifySettlementWebhook(reqOld!.body, String(reqOld!.headers["x-signature"]), {
         secrets: [NEW_SECRET, OLD_SECRET],
       }),
     );
     assert.ok(
-      verifySettlementWebhook(reqNew.body, String(reqNew.headers["x-signature"]), {
+      verifySettlementWebhook(reqNew!.body, String(reqNew!.headers["x-signature"]), {
         secrets: [NEW_SECRET, OLD_SECRET],
       }),
     );
     assert.equal(
-      verifySettlementWebhook(reqOld.body, String(reqOld.headers["x-signature"]), {
+      verifySettlementWebhook(reqOld!.body, String(reqOld!.headers["x-signature"]), {
         secrets: [NEW_SECRET],
       }),
       false,
@@ -354,28 +354,28 @@ test("a failing legacy endpoint does not mask the migrated endpoint's rotation v
     );
     assert.equal(out.delivered, 1);
     assert.equal(out.failed, 1);
-    assert.equal(out.results[0].ok, false);
-    assert.equal(out.results[0].attempts, 2, "initial attempt + 1 retry");
+    assert.equal(out.results[0]!.ok, false);
+    assert.equal(out.results[0]!.attempts, 2, "initial attempt + 1 retry");
     assert.deepEqual(out.results[1], { url: migrated.url, ok: true, attempts: 1, status: 200 });
     assert.equal(legacy.received.length, 2);
     assert.equal(migrated.received.length, 1);
     // Retries resend the same signed copy; every attempt stays verifiable.
-    assert.equal(legacy.received[0].body, legacy.received[1].body);
+    assert.equal(legacy.received[0]!.body, legacy.received[1]!.body);
     assert.equal(
-      legacy.received[0].headers["x-signature"],
-      legacy.received[1].headers["x-signature"],
+      legacy.received[0]!.headers["x-signature"],
+      legacy.received[1]!.headers["x-signature"],
     );
     assert.ok(
       verifySettlementWebhook(
-        legacy.received[0].body,
-        String(legacy.received[0].headers["x-signature"]),
+        legacy.received[0]!.body,
+        String(legacy.received[0]!.headers["x-signature"]),
         { secrets: [NEW_SECRET, OLD_SECRET] },
       ),
     );
     // And the healthy endpoint's copy still verifies under rotation.
     const [reqNew] = migrated.received;
     assert.ok(
-      verifySettlementWebhook(reqNew.body, String(reqNew.headers["x-signature"]), {
+      verifySettlementWebhook(reqNew!.body, String(reqNew!.headers["x-signature"]), {
         secrets: [NEW_SECRET, OLD_SECRET],
       }),
     );
@@ -391,17 +391,17 @@ test("single-secret call shape still distinguishes the two fan-out copies", asyn
     const [reqOld] = legacy.received;
     const [reqNew] = migrated.received;
     assert.ok(
-      verifySettlementWebhook(reqOld.body, String(reqOld.headers["x-signature"]), OLD_SECRET),
+      verifySettlementWebhook(reqOld!.body, String(reqOld!.headers["x-signature"]), OLD_SECRET),
     );
     assert.equal(
-      verifySettlementWebhook(reqOld.body, String(reqOld.headers["x-signature"]), NEW_SECRET),
+      verifySettlementWebhook(reqOld!.body, String(reqOld!.headers["x-signature"]), NEW_SECRET),
       false,
     );
     assert.ok(
-      verifySettlementWebhook(reqNew.body, String(reqNew.headers["x-signature"]), NEW_SECRET),
+      verifySettlementWebhook(reqNew!.body, String(reqNew!.headers["x-signature"]), NEW_SECRET),
     );
     assert.equal(
-      verifySettlementWebhook(reqNew.body, String(reqNew.headers["x-signature"]), OLD_SECRET),
+      verifySettlementWebhook(reqNew!.body, String(reqNew!.headers["x-signature"]), OLD_SECRET),
       false,
     );
   } finally {

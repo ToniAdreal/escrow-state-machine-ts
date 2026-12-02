@@ -47,14 +47,14 @@ describe("expireOverdueEscrows result carries the EXPIRE audit entry", () => {
     const escrow = overdue("entry-match");
     const results = expireOverdueEscrows([escrow], NOW);
     const result = results[0];
-    assert.equal(result.expired, true);
+    assert.equal(result!.expired, true);
     const last = escrow.history[escrow.history.length - 1];
-    assert.deepEqual(result.entry, last);
-    assert.equal(result.entry?.seq, 2);
-    assert.equal(result.entry?.event, "EXPIRE");
-    assert.equal(result.entry?.from, "FUNDED");
-    assert.equal(result.entry?.to, "EXPIRED");
-    assert.equal(result.entry?.at, NOW.toISOString());
+    assert.deepEqual(result!.entry, last);
+    assert.equal(result!.entry?.seq, 2);
+    assert.equal(result!.entry?.event, "EXPIRE");
+    assert.equal(result!.entry?.from, "FUNDED");
+    assert.equal(result!.entry?.to, "EXPIRED");
+    assert.equal(result!.entry?.at, NOW.toISOString());
     assert.ok(verifyHistoryChain(escrow.history));
   });
 
@@ -62,27 +62,27 @@ describe("expireOverdueEscrows result carries the EXPIRE audit entry", () => {
     const disputed = disputedOverdue("entry-absent");
     const results = expireOverdueEscrows([disputed], NOW);
     const result = results[0];
-    assert.equal(result.expired, false);
-    assert.equal(result.unexpirable, true);
-    assert.equal("error" in result, false);
-    assert.equal("entry" in result, false);
+    assert.equal(result!.expired, false);
+    assert.equal(result!.unexpirable, true);
+    assert.equal("error" in result!, false);
+    assert.equal("entry" in result!, false);
     assert.equal(disputed.state, "DISPUTED");
   });
 
   it("entry.at equals the screening now (#552 pinning, via the result itself)", () => {
     const escrow = overdue("entry-pinned");
     const results = expireOverdueEscrows([escrow], NOW);
-    assert.equal(results[0].entry?.at, NOW.toISOString());
+    assert.equal(results[0]!.entry?.at, NOW.toISOString());
     assert.equal(
-      results[0].entry?.at,
-      escrow.history[escrow.history.length - 1].at,
+      results[0]!.entry?.at,
+      escrow.history[escrow.history.length - 1]!.at,
     );
   });
 
   it("the entry is frozen and detached from the live history", () => {
     const escrow = overdue("entry-detached");
     const results = expireOverdueEscrows([escrow], NOW);
-    const entry = results[0].entry!;
+    const entry = results[0]!.entry!;
     assert.ok(Object.isFrozen(entry), "entry must be frozen");
     // Each history read builds fresh copies, so the result's entry is
     // a different object from a later read of the same audit record —
@@ -99,11 +99,11 @@ describe("expireOverdueEscrows result carries the EXPIRE audit entry", () => {
     const bad = disputedOverdue("batch-bad");
     const results = expireOverdueEscrows([ok, bad], NOW);
     assert.equal(results.length, 2);
-    assert.equal(results[0].expired, true);
-    assert.equal(results[0].entry?.event, "EXPIRE");
-    assert.equal(results[0].entry?.to, "EXPIRED");
-    assert.equal(results[1].expired, false);
-    assert.equal("entry" in results[1], false);
+    assert.equal(results[0]!.expired, true);
+    assert.equal(results[0]!.entry?.event, "EXPIRE");
+    assert.equal(results[0]!.entry?.to, "EXPIRED");
+    assert.equal(results[1]!.expired, false);
+    assert.equal("entry" in results[1]!, false);
   });
 
   it("an empty batch still returns an empty list, unchanged", () => {

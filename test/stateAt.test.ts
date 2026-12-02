@@ -169,7 +169,7 @@ test("stateAt: the query is a pure read — dispatching afterwards continues", (
   });
   assert.equal(escrow.state, "RELEASED");
   assert.equal(escrow.history.length, 4);
-  assert.equal(escrow.history[3].seq, 4);
+  assert.equal(escrow.history[3]!.seq, 4);
   assert.equal(escrow.stateAt(T12), "VERIFIED");
   assert.equal(escrow.stateAt("2026-03-01T14:00:00.000Z"), "RELEASED");
 });

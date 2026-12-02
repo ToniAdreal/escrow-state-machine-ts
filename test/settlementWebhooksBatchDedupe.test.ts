@@ -202,18 +202,18 @@ test("duplicate factory id: later report unsigned, adds no dedupe entry", () => 
     eventIdFactory: () => "evt-dup-763",
   });
 
-  assert.ok(batch[0].webhook);
-  assert.equal(batch[0].webhook?.payload.eventId, "evt-dup-763");
-  assert.equal(batch[1].webhook, undefined);
-  assert.match(batch[1].error ?? "", /duplicate eventId "evt-dup-763" in batch/);
-  assert.equal(batch[2].webhook, undefined);
-  assert.match(batch[2].error ?? "", /duplicate eventId "evt-dup-763" in batch/);
+  assert.ok(batch[0]!.webhook);
+  assert.equal(batch[0]!.webhook?.payload.eventId, "evt-dup-763");
+  assert.equal(batch[1]!.webhook, undefined);
+  assert.match(batch[1]!.error ?? "", /duplicate eventId "evt-dup-763" in batch/);
+  assert.equal(batch[2]!.webhook, undefined);
+  assert.match(batch[2]!.error ?? "", /duplicate eventId "evt-dup-763" in batch/);
 
   const dedupe = new SettlementEventDedupe();
   // Only the signed entry can be delivered at all: the unsigned
   // failures have no signature and no wire body, so they cannot add
   // a dedupe entry. Delivering the one success records exactly one id.
-  const first = batch[0].webhook!;
+  const first = batch[0]!.webhook!;
   assert.equal(
     receive(JSON.stringify(first.payload), first.signature, dedupe),
     "processed",
@@ -228,7 +228,7 @@ test("duplicate factory id: later report unsigned, adds no dedupe entry", () => 
 
   // The failed settlement is not poisoned by its batch failure: rebuilt
   // under a fresh id it verifies and is a first sighting.
-  const failedReport = results[1].report!;
+  const failedReport = results[1]!.report!;
   const rebuilt = buildSettlementWebhook(failedReport, {
     secret: SECRET,
     now: FIXED_NOW,
@@ -266,7 +266,7 @@ test("duplicate factory id: later report unsigned, adds no dedupe entry", () => 
 });
 
 test("a failed build does not claim its factory id: later true report with that id is first-seen", () => {
-  const good = buildSettlementReports([inputsFor(released("bw-reuse-good"))])[0]
+  const good = buildSettlementReports([inputsFor(released("bw-reuse-good"))])[0]!
     .report!;
   const broken = { escrowId: "bw-reuse-broken" } as unknown as SettlementReport;
   const batch = buildSettlementWebhooks(
@@ -284,15 +284,15 @@ test("a failed build does not claim its factory id: later true report with that 
   // The broken entry failed before signing, so it never claimed
   // "evt-reuse-763" in the batch: the good entry reusing that same
   // factory value builds (it is not a duplicate) and verifies.
-  assert.equal(batch[0].webhook, undefined);
-  assert.ok(typeof batch[0].error === "string" && batch[0].error.length > 0);
-  assert.ok(!/duplicate eventId/.test(batch[0].error ?? ""));
-  assert.ok(batch[1].webhook);
-  assert.equal(batch[1].webhook?.payload.eventId, "evt-reuse-763");
+  assert.equal(batch[0]!.webhook, undefined);
+  assert.ok(typeof batch[0]!.error === "string" && batch[0]!.error.length > 0);
+  assert.ok(!/duplicate eventId/.test(batch[0]!.error ?? ""));
+  assert.ok(batch[1]!.webhook);
+  assert.equal(batch[1]!.webhook?.payload.eventId, "evt-reuse-763");
   assert.ok(
     verifySettlementWebhook(
-      batch[1].webhook!.payload,
-      batch[1].webhook!.signature,
+      batch[1]!.webhook!.payload,
+      batch[1]!.webhook!.signature,
       SECRET,
     ),
   );
@@ -301,7 +301,7 @@ test("a failed build does not claim its factory id: later true report with that 
   // build either: the true report's first delivery is a first sighting,
   // and only its re-delivery is a duplicate.
   const dedupe = new SettlementEventDedupe();
-  const webhook = batch[1].webhook!;
+  const webhook = batch[1]!.webhook!;
   const raw = JSON.stringify(webhook.payload);
   assert.equal(receive(raw, webhook.signature, dedupe), "processed");
   assert.equal(receive(raw, webhook.signature, dedupe), "duplicate");

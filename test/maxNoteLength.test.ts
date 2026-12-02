@@ -64,7 +64,7 @@ test("dispatch accepts a note of exactly MAX_NOTE_LENGTH characters", () => {
   const e = fresh();
   e.dispatch("FUND", "x".repeat(MAX_NOTE_LENGTH), 100);
   assert.equal(e.state, "FUNDED");
-  assert.equal(e.history[0].note?.length, MAX_NOTE_LENGTH);
+  assert.equal(e.history[0]!.note?.length, MAX_NOTE_LENGTH);
 });
 
 test("dispatch rejects a note one character over the limit", () => {
@@ -90,7 +90,7 @@ test("an empty note still dispatches normally", () => {
   const e = fresh();
   e.dispatch("FUND", "", 100);
   assert.equal(e.state, "FUNDED");
-  assert.equal(e.history[0].note, "");
+  assert.equal(e.history[0]!.note, "");
 });
 
 test("a rejected overlong note does not consume its idempotency key", () => {
@@ -114,7 +114,7 @@ test("fromJSON rejects a snapshot whose history entry note is overlong", () => {
   e.dispatch("FUND", "short note", 100);
   const snapshot = e.toJSON() as unknown as Record<string, unknown>;
   const history = snapshot.history as Record<string, unknown>[];
-  history[0].note = overlongNote();
+  history[0]!.note = overlongNote();
   assert.throws(
     () => Escrow.fromJSON(snapshot),
     /invalid snapshot: history\[0\]: note must be at most 32768 characters, got 32769/
@@ -152,7 +152,7 @@ test("a history at exactly the limit parses on every restore path", () => {
   assert.equal(parseEscrowHistory(atLimit).length, 1);
   const rebuilt = Escrow.fromHistory("note-limit-test", atLimit);
   assert.equal(rebuilt.state, "FUNDED");
-  assert.equal(rebuilt.history[0].note?.length, MAX_NOTE_LENGTH);
+  assert.equal(rebuilt.history[0]!.note?.length, MAX_NOTE_LENGTH);
 });
 
 // --- arbitration path (funnels through dispatch) ---

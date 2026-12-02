@@ -375,7 +375,7 @@ export function parseMinorUnits(text: string): number {
   }
   const fraction = (match[3] ?? "").padEnd(2, "0");
   const total =
-    BigInt(match[2]) * 100n + BigInt(fraction === "" ? "0" : fraction);
+    BigInt(match[2] ?? "0") * 100n + BigInt(fraction === "" ? "0" : fraction);
   if (total > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new Error(
       `minor units conversion overflowed: ${JSON.stringify(text)} is too large to represent in minor units`,

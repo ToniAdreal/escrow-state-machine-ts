@@ -176,8 +176,8 @@ test("fan-out with jitter: per-endpoint waits, independent attempts, healthy end
     // (plain backoff alone would be 100ms / 200ms); upper bounds carry
     // the repo's usual +3000ms host-scheduling slack.
     const [first, second, third] = jittered.received;
-    const wait1 = second.atMs - first.atMs;
-    const wait2 = third.atMs - second.atMs;
+    const wait1 = second!.atMs - first!.atMs;
+    const wait2 = third!.atMs - second!.atMs;
     assert.ok(
       wait1 >= 150 && wait1 <= 300 + 3000,
       `first jittered wait ${wait1}ms should be in [100, 300] + slack`,
@@ -191,7 +191,7 @@ test("fan-out with jitter: per-endpoint waits, independent attempts, healthy end
     // only request arrived before the jittered endpoint's final
     // attempt even finished being scheduled.
     assert.ok(
-      healthy.received[0].atMs < third.atMs,
+      healthy.received[0]!.atMs < third!.atMs,
       "healthy request must arrive before the jittered endpoint's third attempt",
     );
 
@@ -202,9 +202,9 @@ test("fan-out with jitter: per-endpoint waits, independent attempts, healthy end
     for (const req of jittered.received) {
       assert.equal(req.body, bodyA, "retries resend the same body");
     }
-    assert.equal(healthy.received[0].body, bodyA, "fan-out shares one body");
-    assert.equal(JSON.parse(bodyA).eventId, EVENT_ID);
-    assert.equal(JSON.parse(bodyA).at, FIXED_NOW);
+    assert.equal(healthy.received[0]!.body, bodyA, "fan-out shares one body");
+    assert.equal(JSON.parse(bodyA!).eventId, EVENT_ID);
+    assert.equal(JSON.parse(bodyA!).at, FIXED_NOW);
     for (const req of jittered.received) {
       assert.ok(
         verifySettlementWebhook(req.body, String(req.headers["x-signature"]), SECRET_A),
@@ -217,15 +217,15 @@ test("fan-out with jitter: per-endpoint waits, independent attempts, healthy end
     }
     assert.ok(
       verifySettlementWebhook(
-        healthy.received[0].body,
-        String(healthy.received[0].headers["x-signature"]),
+        healthy.received[0]!.body,
+        String(healthy.received[0]!.headers["x-signature"]),
         SECRET_B,
       ),
     );
     assert.equal(
       verifySettlementWebhook(
-        healthy.received[0].body,
-        String(healthy.received[0].headers["x-signature"]),
+        healthy.received[0]!.body,
+        String(healthy.received[0]!.headers["x-signature"]),
         SECRET_A,
       ),
       false,
@@ -279,24 +279,24 @@ test("jitter adds no payload bytes: jittered and zero-jitter fan-outs share iden
     assert.equal(a.received.length, 2);
     assert.equal(b.received.length, 2);
     assert.equal(
-      a.received[0].body,
-      a.received[1].body,
+      a.received[0]!.body,
+      a.received[1]!.body,
       "jittered vs plain body to the same endpoint must be identical",
     );
     assert.equal(
-      b.received[0].body,
-      b.received[1].body,
+      b.received[0]!.body,
+      b.received[1]!.body,
       "jittered vs plain body to the same endpoint must be identical",
     );
-    assert.equal(a.received[0].body, b.received[0].body, "fan-out shares one body");
+    assert.equal(a.received[0]!.body, b.received[0]!.body, "fan-out shares one body");
     // Same body + same secret => same signature in both runs.
     assert.equal(
-      a.received[0].headers["x-signature"],
-      a.received[1].headers["x-signature"],
+      a.received[0]!.headers["x-signature"],
+      a.received[1]!.headers["x-signature"],
     );
     assert.equal(
-      b.received[0].headers["x-signature"],
-      b.received[1].headers["x-signature"],
+      b.received[0]!.headers["x-signature"],
+      b.received[1]!.headers["x-signature"],
     );
   } finally {
     await a.close();

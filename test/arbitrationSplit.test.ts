@@ -33,7 +33,7 @@ function disputedEscrow(id = "esc-1"): Escrow {
 /** Quorum with the first `n` signers approved (5/9 rule). */
 function quorumWith(n: number) {
   const quorum = createQuorum({ threshold: 5, signers: SIGNERS });
-  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]);
+  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]!);
   return quorum;
 }
 
@@ -280,12 +280,12 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     assert.equal(escrow.state, "RELEASED");
 
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "ARBITRATE_SPLIT");
-    assert.equal(last.from, "DISPUTED");
-    assert.equal(last.to, "RELEASED");
-    assert.deepEqual(last.splitCents, SPLIT_70_30);
+    assert.equal(last!.event, "ARBITRATE_SPLIT");
+    assert.equal(last!.from, "DISPUTED");
+    assert.equal(last!.to, "RELEASED");
+    assert.deepEqual(last!.splitCents, SPLIT_70_30);
     assert.equal(
-      last.note,
+      last!.note,
       "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]",
     );
     assert.equal(escrow.history.length, 3);
@@ -306,7 +306,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     assert.equal(state, "RELEASED");
 
     const last = escrow.history[escrow.history.length - 1];
-    assert.deepEqual(last.splitCents, {
+    assert.deepEqual(last!.splitCents, {
       creatorCents: 300000,
       sponsorCents: 163000,
     });
@@ -320,7 +320,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     });
     assert.equal(fullCreator.state, "RELEASED");
     assert.deepEqual(
-      fullCreator.history[fullCreator.history.length - 1].splitCents,
+      fullCreator.history[fullCreator.history.length - 1]!.splitCents,
       { creatorCents: 1063000, sponsorCents: 0 },
     );
 
@@ -330,7 +330,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     });
     assert.equal(fullSponsor.state, "RELEASED");
     assert.deepEqual(
-      fullSponsor.history[fullSponsor.history.length - 1].splitCents,
+      fullSponsor.history[fullSponsor.history.length - 1]!.splitCents,
       { creatorCents: 0, sponsorCents: 1063000 },
     );
   });
@@ -346,7 +346,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     });
     assert.equal(state, "RELEASED");
     assert.deepEqual(
-      escrow.history[escrow.history.length - 1].splitCents,
+      escrow.history[escrow.history.length - 1]!.splitCents,
       { creatorCents: 0, sponsorCents: 0 },
     );
   });
@@ -361,9 +361,9 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     });
 
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "ARBITRATE_SPLIT");
-    assert.equal(last.settlementRef, "0xsplit-batch-1");
-    assert.deepEqual(last.splitCents, SPLIT_70_30);
+    assert.equal(last!.event, "ARBITRATE_SPLIT");
+    assert.equal(last!.settlementRef, "0xsplit-batch-1");
+    assert.deepEqual(last!.splitCents, SPLIT_70_30);
   });
 
   it("requireSettlementRef also gates the split", () => {
@@ -410,7 +410,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
       signers: SIGNERS,
       statementScope: { escrowId: "esc-1", outcome: "split" },
     });
-    for (let i = 0; i < 5; i++) splitScoped.approve(SIGNERS[i]);
+    for (let i = 0; i < 5; i++) splitScoped.approve(SIGNERS[i]!);
 
     assert.equal(
       dispatchArbitration(escrow, splitScoped, "split", undefined, {
@@ -425,7 +425,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
       signers: SIGNERS,
       statementScope: { escrowId: "esc-2", outcome: "release" },
     });
-    for (let i = 0; i < 5; i++) releaseScoped.approve(SIGNERS[i]);
+    for (let i = 0; i < 5; i++) releaseScoped.approve(SIGNERS[i]!);
 
     assert.throws(
       () =>
@@ -445,7 +445,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
       signers: SIGNERS,
       statementScope: { escrowId: "esc-1", outcome: "arbitration" },
     });
-    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]);
+    for (let i = 0; i < 5; i++) quorum.approve(SIGNERS[i]!);
 
     assert.equal(
       dispatchArbitration(escrow, quorum, "split", undefined, {
@@ -479,7 +479,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     );
     assert.equal(escrow.history.length, historyLength);
     assert.deepEqual(
-      escrow.history[escrow.history.length - 1].splitCents,
+      escrow.history[escrow.history.length - 1]!.splitCents,
       SPLIT_70_30,
     );
     // A different split under the same key is a different dispatch:
@@ -496,7 +496,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     );
     assert.equal(escrow.history.length, historyLength);
     assert.deepEqual(
-      escrow.history[escrow.history.length - 1].splitCents,
+      escrow.history[escrow.history.length - 1]!.splitCents,
       SPLIT_70_30,
     );
   });
@@ -511,7 +511,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     split.sponsorCents = 1;
 
     assert.deepEqual(
-      escrow.history[escrow.history.length - 1].splitCents,
+      escrow.history[escrow.history.length - 1]!.splitCents,
       SPLIT_70_30,
     );
     assert.equal(verifyHistoryChain(escrow.history), true);
@@ -528,12 +528,12 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     const restored = Escrow.fromJSON(snapshot);
     assert.equal(restored.state, "RELEASED");
     assert.deepEqual(
-      restored.history[restored.history.length - 1].splitCents,
+      restored.history[restored.history.length - 1]!.splitCents,
       SPLIT_70_30,
     );
     // The parser allows the ref on a split entry, so it survives too.
     assert.equal(
-      restored.history[restored.history.length - 1].settlementRef,
+      restored.history[restored.history.length - 1]!.settlementRef,
       "0xsplit-batch-1",
     );
     assert.equal(
@@ -545,7 +545,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     const ndjson = historyToNdjson(escrow.history);
     const parsed = historyFromNdjson(ndjson);
     assert.deepEqual(
-      parsed[parsed.length - 1].splitCents,
+      parsed[parsed.length - 1]!.splitCents,
       SPLIT_70_30,
     );
   });
@@ -562,7 +562,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
       delete entry.prevHash;
       delete entry.hash;
     }
-    snapshot.history[3].splitCents = { ...SPLIT_70_30 };
+    snapshot.history[3]!.splitCents = { ...SPLIT_70_30 };
 
     assert.throws(
       () => Escrow.fromJSON(snapshot),
@@ -580,7 +580,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
       delete entry.prevHash;
       delete entry.hash;
     }
-    snapshot.history[2].splitCents = {
+    snapshot.history[2]!.splitCents = {
       creatorCents: -5,
       sponsorCents: 1063005,
     };

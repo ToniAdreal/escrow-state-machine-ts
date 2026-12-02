@@ -144,15 +144,15 @@ async function fanOut(eventId: string): Promise<{
   try {
     const out = await deliverSettlementWebhookToMany(
       goldenReport(),
-      servers.map((s, i) => ({ url: s.url, secret: SECRETS[i] })),
+      servers.map((s, i) => ({ url: s.url, secret: SECRETS[i]! })),
       { allowInsecureHttp: true, backoffMs: 1, now: FIXED_NOW, eventId },
     );
     assert.equal(out.delivered, 4);
     assert.equal(out.failed, 0);
     return {
       servers,
-      bodies: servers.map((s) => s.received[0].body),
-      signatures: servers.map((s) => s.received[0].signature),
+      bodies: servers.map((s) => s.received[0]!.body),
+      signatures: servers.map((s) => s.received[0]!.signature),
     };
   } catch (err) {
     for (const s of servers) await s.close();
@@ -169,9 +169,9 @@ test("fan-out to 4 endpoints: every receiver accepts its own copy as first sight
   try {
     const dedupes = SECRETS.map(() => new SettlementEventDedupe());
     for (let i = 0; i < 4; i++) {
-      assert.equal(JSON.parse(bodies[i]).eventId, "evt-fanout-dedupe-1");
-      assert.equal(receive(bodies[i], signatures[i], dedupes[i], SECRETS[i]), "processed");
-      assert.equal(dedupes[i].size, 1);
+      assert.equal(JSON.parse(bodies[i]!).eventId, "evt-fanout-dedupe-1");
+      assert.equal(receive(bodies[i]!, signatures[i]!, dedupes[i]!, SECRETS[i]!), "processed");
+      assert.equal(dedupes[i]!.size, 1);
     }
   } finally {
     await closeAll(servers);
@@ -183,9 +183,9 @@ test("re-delivery to the same endpoint is a duplicate on all four receivers", as
   try {
     const dedupes = SECRETS.map(() => new SettlementEventDedupe());
     for (let i = 0; i < 4; i++) {
-      assert.equal(receive(bodies[i], signatures[i], dedupes[i], SECRETS[i]), "processed");
-      assert.equal(receive(bodies[i], signatures[i], dedupes[i], SECRETS[i]), "duplicate");
-      assert.deepEqual(dedupes[i].stats(), {
+      assert.equal(receive(bodies[i]!, signatures[i]!, dedupes[i]!, SECRETS[i]!), "processed");
+      assert.equal(receive(bodies[i]!, signatures[i]!, dedupes[i]!, SECRETS[i]!), "duplicate");
+      assert.deepEqual(dedupes[i]!.stats(), {
         size: 1,
         hits: 1,
         misses: 1,
@@ -238,14 +238,14 @@ test("a tampered delivery to one endpoint records nothing and its true delivery 
     const sigC = signatures[2];
     // Same eventId, one second moved on `at`: the bytes no longer match
     // the signature, but the eventId the receiver would record is intact.
-    const tampered = rawC.replace(FIXED_NOW, TAMPERED_NOW);
+    const tampered = rawC!.replace(FIXED_NOW, TAMPERED_NOW);
     assert.notEqual(tampered, rawC);
-    assert.equal(verifySettlementWebhook(tampered, sigC, SECRET_C), false);
-    assert.equal(receive(tampered, sigC, dedupes[2], SECRET_C), "rejected");
-    assert.equal(dedupes[2].size, 0);
+    assert.equal(verifySettlementWebhook(tampered, sigC!, SECRET_C), false);
+    assert.equal(receive(tampered, sigC!, dedupes[2]!, SECRET_C), "rejected");
+    assert.equal(dedupes[2]!.size, 0);
     // The forgery did not poison the store: the true delivery is first-seen.
-    assert.equal(receive(rawC, sigC, dedupes[2], SECRET_C), "processed");
-    assert.equal(receive(rawC, sigC, dedupes[2], SECRET_C), "duplicate");
+    assert.equal(receive(rawC!, sigC!, dedupes[2]!, SECRET_C), "processed");
+    assert.equal(receive(rawC!, sigC!, dedupes[2]!, SECRET_C), "duplicate");
   } finally {
     await closeAll(servers);
   }
@@ -257,11 +257,11 @@ test("A's wire body presented to B's receiver is rejected and leaves B's dedupe 
     const dedupeB = new SettlementEventDedupe();
     // A's copy is signed with A's secret, so B's verification fails even
     // though the eventId matches B's own copy exactly.
-    assert.equal(verifySettlementWebhook(bodies[0], signatures[0], SECRET_B), false);
-    assert.equal(receive(bodies[0], signatures[0], dedupeB, SECRET_B), "rejected");
+    assert.equal(verifySettlementWebhook(bodies[0]!, signatures[0]!, SECRET_B), false);
+    assert.equal(receive(bodies[0]!, signatures[0]!, dedupeB, SECRET_B), "rejected");
     assert.equal(dedupeB.size, 0);
     // B's own true delivery is still a first sighting.
-    assert.equal(receive(bodies[1], signatures[1], dedupeB, SECRET_B), "processed");
+    assert.equal(receive(bodies[1]!, signatures[1]!, dedupeB, SECRET_B), "processed");
   } finally {
     await closeAll(servers);
   }

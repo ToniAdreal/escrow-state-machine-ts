@@ -197,7 +197,7 @@ describe("stuckEscrows", () => {
     assert.deepEqual(
       batch.map((e) => e.history.length),
       before.map((n, i) =>
-        stuckIds.includes(batch[i].id) ? n : n + 1
+        stuckIds.includes(batch[i]!.id) ? n : n + 1
       )
     );
   });

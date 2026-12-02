@@ -111,7 +111,7 @@ test("keyed topped-up escrow with the wrong key is refused", () => {
 
 test("tampered second FUND amount with the correct key is still refused", () => {
   const history = cloneHistory(keyedToppedUpReleasedEscrow().history);
-  history[1].amount = 2001; // attacker inflates only the top-up
+  history[1]!.amount = 2001; // attacker inflates only the top-up
   assert.throws(buildFor(history, "esc-topup-audit-key", KEY), /hash chain/);
 });
 

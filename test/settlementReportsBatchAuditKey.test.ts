@@ -98,13 +98,13 @@ test("mixed batch: correct key, wrong key, unkeyed — wrong key fails alone in 
     results.map((r) => r.escrowId),
     ["batch-key-good", "batch-key-wrong", "batch-key-plain"],
   );
-  assertGoldenSplit(results[0].report);
-  assert.equal(results[0].error, undefined);
-  assert.equal(results[1].report, undefined);
-  assert.match(results[1].error ?? "", /hash chain/);
+  assertGoldenSplit(results[0]!.report);
+  assert.equal(results[0]!.error, undefined);
+  assert.equal(results[1]!.report, undefined);
+  assert.match(results[1]!.error ?? "", /hash chain/);
   // The item after the failure still reports: one bad key never aborts.
-  assertGoldenSplit(results[2].report);
-  assert.equal(results[2].error, undefined);
+  assertGoldenSplit(results[2]!.report);
+  assert.equal(results[2]!.error, undefined);
 });
 
 test("mixed batch: keyed escrow given no key fails alone, batch continues", () => {
@@ -114,9 +114,9 @@ test("mixed batch: keyed escrow given no key fails alone, batch continues", () =
     inputsFor(keyed),
     inputsFor(plain),
   ]);
-  assert.match(results[0].error ?? "", /hash chain/);
-  assert.equal(results[0].report, undefined);
-  assertGoldenSplit(results[1].report);
+  assert.match(results[0]!.error ?? "", /hash chain/);
+  assert.equal(results[0]!.report, undefined);
+  assertGoldenSplit(results[1]!.report);
 });
 
 test("mixed batch: two escrows under two different keys, no key leakage", () => {
@@ -126,15 +126,15 @@ test("mixed batch: two escrows under two different keys, no key leakage", () => 
     inputsFor(first, KEY_A),
     inputsFor(second, KEY_B),
   ]);
-  assertGoldenSplit(results[0].report);
-  assertGoldenSplit(results[1].report);
+  assertGoldenSplit(results[0]!.report);
+  assertGoldenSplit(results[1]!.report);
   // Swapped keys fail both ways: neither item borrows the other's key.
   const swapped = buildSettlementReports([
     inputsFor(first, KEY_B),
     inputsFor(second, KEY_A),
   ]);
-  assert.match(swapped[0].error ?? "", /hash chain/);
-  assert.match(swapped[1].error ?? "", /hash chain/);
+  assert.match(swapped[0]!.error ?? "", /hash chain/);
+  assert.match(swapped[1]!.error ?? "", /hash chain/);
 });
 
 test("mixed batch: Buffer-form per-item key matches a string-built chain", () => {
@@ -144,8 +144,8 @@ test("mixed batch: Buffer-form per-item key matches a string-built chain", () =>
     inputsFor(keyed, Buffer.from(KEY_A)),
     inputsFor(plain),
   ]);
-  assertGoldenSplit(results[0].report);
-  assertGoldenSplit(results[1].report);
+  assertGoldenSplit(results[0]!.report);
+  assertGoldenSplit(results[1]!.report);
 });
 
 test("mixed batch: summary counts and sums only the successful reports", () => {
@@ -185,7 +185,7 @@ test("mixed batch: results match the single-escrow builder entry for entry", () 
   const inputs = [inputsFor(keyed, KEY_A), inputsFor(plain)];
   const results = buildSettlementReports(inputs);
   for (let i = 0; i < inputs.length; i++) {
-    assert.deepEqual(results[i].report, buildSettlementReport(inputs[i]));
+    assert.deepEqual(results[i]!.report, buildSettlementReport(inputs[i]!));
   }
   // And the batch error text is exactly the single builder's throw.
   const wrongInputs = inputsFor(keyedReleased("batch-eq-wrong", KEY_A), WRONG_KEY);
@@ -193,6 +193,6 @@ test("mixed batch: results match the single-escrow builder entry for entry", () 
   assert.throws(
     () => buildSettlementReport(wrongInputs),
     (err: unknown) =>
-      err instanceof Error && err.message === batchWrong.error,
+      err instanceof Error && err.message === batchWrong!.error,
   );
 });

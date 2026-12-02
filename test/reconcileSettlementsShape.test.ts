@@ -122,7 +122,7 @@ test("reconcile: the array guard fires before any pairing", () => {
   // batch reconciles cleanly on the very next call.
   const after = reconcileSettlements([report], [ledgerRow("esc-guard")]);
   assert.equal(after.matched.length, 1);
-  assert.equal(after.matched[0].escrowId, "esc-guard");
+  assert.equal(after.matched[0]!.escrowId, "esc-guard");
 });
 
 test("reconcile: duplicate report id rejection is unchanged", () => {
@@ -158,7 +158,7 @@ test("reconcile: a legal batch groups exactly as before", () => {
     ],
   );
   assert.equal(result.matched.length, 1);
-  assert.equal(result.matched[0].escrowId, "esc-matched");
+  assert.equal(result.matched[0]!.escrowId, "esc-matched");
   assert.deepEqual(
     result.reportOnly.map((r) => r.escrowId),
     ["esc-report-only"],
@@ -168,9 +168,9 @@ test("reconcile: a legal batch groups exactly as before", () => {
     ["esc-ledger-only"],
   );
   assert.equal(result.amountMismatch.length, 1);
-  assert.equal(result.amountMismatch[0].report.escrowId, "esc-mismatch");
-  assert.equal(result.amountMismatch[0].reportAmount, 10630);
-  assert.equal(result.amountMismatch[0].ledgerAmount, 10000);
+  assert.equal(result.amountMismatch[0]!.report.escrowId, "esc-mismatch");
+  assert.equal(result.amountMismatch[0]!.reportAmount, 10630);
+  assert.equal(result.amountMismatch[0]!.ledgerAmount, 10000);
   assert.deepEqual(result.currencyMismatch, []);
 });
 

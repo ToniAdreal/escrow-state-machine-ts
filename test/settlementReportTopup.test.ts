@@ -101,7 +101,7 @@ test("topped-up report renders CSV rows on the FUND total", () => {
   const partyOutflow = lines
     .slice(1, 5)
     .reduce((s, line) => s + Number(line.split(",")[7]), 0);
-  const total = lines[5].split(",");
+  const total = lines[5]!.split(",");
   assert.equal(Number(total[6]), partyInflow);
   assert.equal(Number(total[7]), partyOutflow);
   assert.equal(Number(total[6]), 10630);

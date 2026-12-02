@@ -200,7 +200,7 @@ test("an unknown outcome tier throws, naming the key", () => {
 
 test("an unknown party role throws", () => {
   const parties = fakeSummary().parties.map((row) => ({ ...row }));
-  parties[3] = { ...parties[3], party: "auditor" as never };
+  parties[3] = { ...parties[3]!, party: "auditor" as never };
   throwsShape(
     fakeSummary({ parties }),
     fakeSummary(),
@@ -215,7 +215,7 @@ test("an unknown party role throws", () => {
 
 test("a duplicate party role throws, naming the role", () => {
   const parties = fakeSummary().parties.map((row) => ({ ...row }));
-  parties[3] = { ...parties[1], party: "creator" };
+  parties[3] = { ...parties[1]!, party: "creator" };
   throwsShape(
     fakeSummary({ parties }),
     fakeSummary(),
@@ -248,7 +248,7 @@ test("a non-cent-exact, negative, or non-finite money figure throws", () => {
     "totalRemaining must be a finite number, got NaN",
   );
   const parties = fakeSummary().parties.map((row) => ({ ...row }));
-  parties[1] = { ...parties[1], inflow: 10098.501 };
+  parties[1] = { ...parties[1]!, inflow: 10098.501 };
   throwsShape(
     fakeSummary({ parties }),
     fakeSummary(),

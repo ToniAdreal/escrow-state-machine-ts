@@ -2006,6 +2006,9 @@ function parseEscrowSnapshot(
     }
     if (i > 0) {
       const prev = history[i - 1];
+      if (prev === undefined) {
+        throw new Error(`${tag}: history[${i - 1}] is missing`);
+      }
       if (from !== prev.to) {
         throw new Error(
           `${tag}: from ${from} does not continue previous to ${prev.to}`
@@ -2168,7 +2171,8 @@ function parseEscrowSnapshot(
   }
 
   if (history.length > 0) {
-    const last = history[history.length - 1];
+    // Length-checked above, so the last entry is present.
+    const last = history[history.length - 1]!;
     if (last.to !== state) {
       throw new Error(
         `invalid snapshot: history ends at ${last.to} but state is ${state}`
@@ -2190,8 +2194,10 @@ function parseEscrowSnapshot(
     // the first hashless entry in a chained log, or the first chained
     // entry in a hashless-first log. The `history[N]` form is what
     // lets historyFromNdjson retag this failure with its NDJSON line
-    // number.
-    const firstOdd = chainedFlags.findIndex((c) => c !== chainedFlags[0]);
+    // number. The block only runs on a non-empty history (some() is
+    // false on an empty array), so the first flag is present.
+    const firstFlag = chainedFlags[0] ?? false;
+    const firstOdd = chainedFlags.findIndex((c) => c !== firstFlag);
     throw new Error(
       `invalid snapshot: history[${firstOdd}]: hash-chain entries must not be mixed with hashless entries at entry seq ${firstOdd + 1}`
     );
@@ -2206,10 +2212,19 @@ function parseEscrowSnapshot(
       // and is unreachable in practice (verifyHistoryChain just
       // failed, so the walk must find a break).
       const breakIndex = findFirstChainBreak(history, auditKey);
+      if (breakIndex === null) {
+        throw new Error(
+          "invalid snapshot: history hash chain is broken (an entry was tampered with, deleted, or reordered)"
+        );
+      }
+      const breakEntry = history[breakIndex];
+      if (breakEntry === undefined) {
+        throw new Error(
+          `invalid snapshot: history[${breakIndex}] is missing`
+        );
+      }
       throw new Error(
-        breakIndex === null
-          ? "invalid snapshot: history hash chain is broken (an entry was tampered with, deleted, or reordered)"
-          : `invalid snapshot: history[${breakIndex}]: history hash chain is broken (an entry was tampered with, deleted, or reordered) at entry seq ${history[breakIndex].seq}`
+        `invalid snapshot: history[${breakIndex}]: history hash chain is broken (an entry was tampered with, deleted, or reordered) at entry seq ${breakEntry.seq}`
       );
     }
   }
@@ -2661,8 +2676,10 @@ export function diffEscrowSnapshots(
       .slice(a.history.length)
       .map((entry) => ({ ...entry }));
     diff.historyAppended = {
-      fromSeq: appended[0].seq,
-      toSeq: appended[appended.length - 1].seq,
+      // Non-empty by the length check above: b grew past a, so the
+      // slice holds at least one entry.
+      fromSeq: appended[0]!.seq,
+      toSeq: appended[appended.length - 1]!.seq,
       entries: appended,
     };
   }
@@ -2887,6 +2904,9 @@ function findFirstChainBreak(
   let expectedPrev = GENESIS_PREV_HASH;
   for (let i = 0; i < history.length; i++) {
     const entry = history[i];
+    if (entry === undefined) {
+      throw new Error(`history[${i}] is missing`);
+    }
     if (entry.prevHash !== expectedPrev) return i;
     const canonical = canonicalHistoryEntry(entry);
     const recomputed = hashHistoryEntry(canonical, entry.prevHash!, key);
@@ -3044,7 +3064,7 @@ function chainHistoryEntries(
   key?: AuditKey
 ): EscrowHistoryEntry[] {
   if (history.length === 0) return history;
-  if (history[0].hash !== undefined) return history; // already chained
+  if (history[0]?.hash !== undefined) return history; // already chained
   let prevHash = GENESIS_PREV_HASH;
   return history.map((entry) => {
     const chained: EscrowHistoryEntry = { ...entry, prevHash };
@@ -4040,7 +4060,7 @@ export class Escrow {
     if (this._history.length === 0) {
       return this._state === state ? 1 : 0;
     }
-    let n = this._history[0].from === state ? 1 : 0;
+    let n = this._history[0]?.from === state ? 1 : 0;
     for (const e of this._history) {
       if (e.to === state) n++;
     }
@@ -4827,7 +4847,10 @@ export class Escrow {
         buildIdempotencyFingerprint(event, amount, opts),
       );
     }
-    this._notifyListeners(event, from, to, this._history[this._history.length - 1]);
+    // `chainedEntry` is the entry just pushed above, so it is exactly
+    // the history's last entry — pass it directly instead of re-reading
+    // the array.
+    this._notifyListeners(event, from, to, chainedEntry);
     return to;
   }
 
@@ -5493,8 +5516,8 @@ export class Escrow {
     // before any history is consumed, mirroring dataquest's fromHistory.
     const escrow = new Escrow(id, opts);
     const entries = parseEscrowHistory(history, opts?.auditKey);
-    escrow._state =
-      entries.length === 0 ? "CREATED" : entries[entries.length - 1].to;
+    const lastEntry = entries[entries.length - 1];
+    escrow._state = lastEntry === undefined ? "CREATED" : lastEntry.to;
     // See fromJSON(): a legacy hashless log is chained deterministically
     // on rehydration, so the live history is always fully chained.
     escrow._history = chainHistoryEntries(entries, opts?.auditKey);
@@ -5930,8 +5953,15 @@ export function expireOverdueEscrows(
       });
       // The history getter returns frozen detached copies, so the last
       // entry is already the immutable audit record of this dispatch.
+      // The dispatch just appended, so the history is non-empty; the
+      // `entry` key is only present when that last entry is defined.
       const history = escrow.history;
-      return { escrow, expired: true, entry: history[history.length - 1] };
+      const lastEntry = history[history.length - 1];
+      return {
+        escrow,
+        expired: true,
+        ...(lastEntry !== undefined ? { entry: lastEntry } : {}),
+      };
     } catch (err) {
       // A missing EXPIRE edge is a classification, not a failure:
       // the escrow is overdue but unexpirable (DISPUTED — arbitration
@@ -6535,9 +6565,11 @@ export function staleEscrows(
     if (maxAgeMs === undefined) return false;
     const history = escrow.history;
     if (history.length === 0) return false;
+    const lastEntry = history[history.length - 1];
+    if (lastEntry === undefined) return false;
     // dispatch()/fromJSON() validate canonical ISO on every entry, so
     // this parse cannot fail on entries the library produced.
-    const enteredAt = Date.parse(history[history.length - 1].at);
+    const enteredAt = Date.parse(lastEntry.at);
     if (!Number.isFinite(enteredAt)) return false;
     return nowMs - enteredAt > maxAgeMs;
   });
@@ -6892,9 +6924,18 @@ export function actOnStaleEscrows(
     try {
       action(escrow, { at: atIso });
       const history = escrow.history;
-      return history.length > before
-        ? { escrow, acted: true, entry: history[history.length - 1] }
-        : { escrow, acted: true };
+      if (history.length > before) {
+        // Growth means the action appended exactly one audit entry:
+        // the last entry is that record. The `entry` key is only
+        // present when it is defined.
+        const lastEntry = history[history.length - 1];
+        return {
+          escrow,
+          acted: true,
+          ...(lastEntry !== undefined ? { entry: lastEntry } : {}),
+        };
+      }
+      return { escrow, acted: true };
     } catch (err) {
       return {
         escrow,

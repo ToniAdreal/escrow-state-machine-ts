@@ -109,9 +109,9 @@ describe("constructor deadline (backlog #828)", () => {
     });
     assert.equal(restored.state, "MILESTONE_SUBMITTED");
     assert.equal(restored.history.length, 2);
-    assert.equal(restored.history[1].from, "FUNDED");
-    assert.equal(restored.history[1].to, "MILESTONE_SUBMITTED");
-    assert.equal(restored.history[1].seq, restored.history[0].seq + 1);
+    assert.equal(restored.history[1]!.from, "FUNDED");
+    assert.equal(restored.history[1]!.to, "MILESTONE_SUBMITTED");
+    assert.equal(restored.history[1]!.seq, restored.history[0]!.seq + 1);
     assert.equal(restored.getDeadline(), FUTURE.toISOString());
   });
 

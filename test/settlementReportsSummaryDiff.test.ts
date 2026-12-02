@@ -246,7 +246,7 @@ test("a balanced flip is its own entry", () => {
 
 test("one party role moving one figure reports that role only", () => {
   const after = fakeSummary();
-  after.parties[1] = { ...after.parties[1], outflow: 50, net: 10048.5 };
+  after.parties[1] = { ...after.parties[1]!, outflow: 50, net: 10048.5 };
   assert.deepEqual(
     diffSettlementReportsSummaries(fakeSummary(), after),
     {
@@ -306,7 +306,7 @@ test("a summary missing a party role is rejected by the shape gate, not diffed a
 test("one currency bucket moving one figure reports that bucket only", () => {
   const after = fakeSummary();
   after.byCurrency = {
-    USD: { ...after.byCurrency.USD, totalInflow: 22000 },
+    USD: { ...after.byCurrency.USD!, totalInflow: 22000 },
   };
   assert.deepEqual(
     diffSettlementReportsSummaries(fakeSummary(), after),
@@ -482,6 +482,6 @@ test("end to end: the same batch re-summarized after one payout changes diffs ex
     "sponsor",
   ]);
   assert.equal(diff.byCurrencyChanged?.changed.length, 1);
-  assert.equal(diff.byCurrencyChanged?.changed[0].currency, "USD");
+  assert.equal(diff.byCurrencyChanged?.changed[0]!.currency, "USD");
   assert.deepEqual(diff.byCurrencyChanged?.changed[0].to.totalDeposit, 30630);
 });

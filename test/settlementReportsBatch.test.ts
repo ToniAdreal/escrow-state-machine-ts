@@ -71,21 +71,21 @@ test("mixed batch: released/refunded/expired succeed, non-terminal errors, order
     results.map((r) => r.escrowId),
     ["b-rel", "b-ref", "b-exp", "b-open"],
   );
-  assert.equal(results[0].report?.outcome, "released");
-  assert.equal(results[0].error, undefined);
-  assert.equal(results[1].report?.outcome, "refunded");
-  assert.equal(results[2].report?.outcome, "expired");
-  assert.equal(results[3].report, undefined);
-  assert.match(results[3].error ?? "", /no settlement has happened yet/);
+  assert.equal(results[0]!.report?.outcome, "released");
+  assert.equal(results[0]!.error, undefined);
+  assert.equal(results[1]!.report?.outcome, "refunded");
+  assert.equal(results[2]!.report?.outcome, "expired");
+  assert.equal(results[3]!.report, undefined);
+  assert.match(results[3]!.error ?? "", /no settlement has happened yet/);
 });
 
 test("a bad first entry does not block later entries", () => {
   const open = new Escrow("b-bad-first");
   const rel = released("b-after-bad");
   const results = buildSettlementReports([inputsFor(open), inputsFor(rel)]);
-  assert.match(results[0].error ?? "", /no settlement has happened yet/);
-  assert.equal(results[1].report?.outcome, "released");
-  assert.ok(results[1].report?.balanced);
+  assert.match(results[0]!.error ?? "", /no settlement has happened yet/);
+  assert.equal(results[1]!.report?.outcome, "released");
+  assert.ok(results[1]!.report?.balanced);
 });
 
 test("terminal state / last-event mismatch is a per-item error, not a batch abort", () => {
@@ -94,8 +94,8 @@ test("terminal state / last-event mismatch is a per-item error, not a batch abor
   // Claim REFUNDED for a history whose last event is EXPIRE.
   const mismatched: SettlementReportInputs = { ...inputsFor(exp), finalState: "REFUNDED" };
   const results = buildSettlementReports([mismatched, inputsFor(rel)]);
-  assert.match(results[0].error ?? "", /state is REFUNDED but the last audit event is EXPIRE/);
-  assert.equal(results[1].report?.outcome, "released");
+  assert.match(results[0]!.error ?? "", /state is REFUNDED but the last audit event is EXPIRE/);
+  assert.equal(results[1]!.report?.outcome, "released");
 });
 
 test("empty input returns an empty result", () => {
@@ -115,7 +115,7 @@ test("batch results match the single-escrow function entry for entry", () => {
   const inputs = escrows.map((e) => inputsFor(e));
   const results = buildSettlementReports(inputs);
   for (let i = 0; i < inputs.length; i++) {
-    assert.deepEqual(results[i].report, buildSettlementReport(inputs[i]));
+    assert.deepEqual(results[i]!.report, buildSettlementReport(inputs[i]!));
   }
 });
 
@@ -123,6 +123,6 @@ test("released escrow missing settlement params errors per item with the single-
   const rel = released("b-nosettle");
   const exp = expired("b-still-fine");
   const results = buildSettlementReports([inputsFor(rel, false), inputsFor(exp)]);
-  assert.match(results[0].error ?? "", /settlement parameters \(proFeeBps\) are required/);
-  assert.equal(results[1].report?.outcome, "expired");
+  assert.match(results[0]!.error ?? "", /settlement parameters \(proFeeBps\) are required/);
+  assert.equal(results[1]!.report?.outcome, "expired");
 });

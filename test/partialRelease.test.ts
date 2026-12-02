@@ -38,11 +38,11 @@ test("PARTIAL_RELEASE from FUNDED stays FUNDED and records the tranche", () => {
   assert.equal(e.dispatch("PARTIAL_RELEASE", "milestone 1", 4252, { at: T1 }), "FUNDED");
   assert.equal(e.history.length, 2);
   const entry = e.history[1];
-  assert.equal(entry.event, "PARTIAL_RELEASE");
-  assert.equal(entry.from, "FUNDED");
-  assert.equal(entry.to, "FUNDED");
-  assert.equal(entry.amount, 4252);
-  assert.equal(entry.seq, 2);
+  assert.equal(entry!.event, "PARTIAL_RELEASE");
+  assert.equal(entry!.from, "FUNDED");
+  assert.equal(entry!.to, "FUNDED");
+  assert.equal(entry!.amount, 4252);
+  assert.equal(entry!.seq, 2);
   assert.equal(depositAmountFromHistory(e.history, "pr-1"), 10630);
   assert.equal(releasedAmountFromHistory(e.history, "pr-1"), 4252);
 });
@@ -52,8 +52,8 @@ test("PARTIAL_RELEASE from MILESTONE_SUBMITTED returns to FUNDED", () => {
   e.dispatch("SUBMIT_MILESTONE", "milestone 1", undefined, { at: T1 });
   assert.equal(e.state, "MILESTONE_SUBMITTED");
   assert.equal(e.dispatch("PARTIAL_RELEASE", "agreed tranche", 4252, { at: T2 }), "FUNDED");
-  assert.equal(e.history[2].from, "MILESTONE_SUBMITTED");
-  assert.equal(e.history[2].to, "FUNDED");
+  assert.equal(e.history[2]!.from, "MILESTONE_SUBMITTED");
+  assert.equal(e.history[2]!.to, "FUNDED");
   assert.equal(releasedAmountFromHistory(e.history, "pr-2"), 4252);
 });
 
@@ -77,8 +77,8 @@ test("releasing exactly the remaining balance is legal and stays PARTIAL_RELEASE
   const e = fundedEscrow("pr-4", 1000);
   assert.equal(e.dispatch("PARTIAL_RELEASE", "all of it", 1000, { at: T1 }), "FUNDED");
   const entry = e.history[1];
-  assert.equal(entry.event, "PARTIAL_RELEASE");
-  assert.equal(entry.to, "FUNDED");
+  assert.equal(entry!.event, "PARTIAL_RELEASE");
+  assert.equal(entry!.to, "FUNDED");
   assert.equal(releasedAmountFromHistory(e.history, "pr-4"), 1000);
   // It is NOT silently rewritten as a full RELEASE: the escrow is still
   // FUNDED, and a full release still needs VERIFY_PASS first.
@@ -170,7 +170,7 @@ test("snapshot round-trip preserves the released total and dispatch continues", 
   assert.equal(releasedAmountFromHistory(restored.history, "pr-10"), 4252);
   restored.dispatch("PARTIAL_RELEASE", "tranche 2", 6378, { at: T2 });
   assert.equal(restored.history.length, 3);
-  assert.equal(restored.history[2].seq, 3);
+  assert.equal(restored.history[2]!.seq, 3);
   assert.equal(releasedAmountFromHistory(restored.history, "pr-10"), 10630);
 });
 
@@ -217,7 +217,7 @@ test("maxDeposit cap is judged on the net locked balance, so a release frees roo
 test("PARTIAL_RELEASE amounts are rounded to cents like FUND amounts", () => {
   const e = fundedEscrow("pr-14", 10000);
   e.dispatch("PARTIAL_RELEASE", "rounding", 4252.125, { at: T1 });
-  assert.equal(e.history[1].amount, 4252.13);
+  assert.equal(e.history[1]!.amount, 4252.13);
   assert.equal(releasedAmountFromHistory(e.history, "pr-14"), 4252.13);
 });
 

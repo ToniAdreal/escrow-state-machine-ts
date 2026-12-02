@@ -295,9 +295,9 @@ describe("RBAC: actor validation and audit recording", () => {
     toVerified(escrow);
     escrow.dispatch("RELEASE", undefined, undefined, { actor: "treasury" });
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.actor, "treasury");
+    assert.equal(last!.actor, "treasury");
     // Entries dispatched without an actor carry no actor field.
-    assert.equal(escrow.history[0].actor, undefined);
+    assert.equal(escrow.history[0]!.actor, undefined);
     assert.equal(verifyHistoryChain(escrow.history), true);
     // Tampering with a persisted actor breaks the chain.
     const tampered = JSON.parse(JSON.stringify(escrow.history));
@@ -308,7 +308,7 @@ describe("RBAC: actor validation and audit recording", () => {
       JSON.parse(JSON.stringify(escrow.toJSON()))
     );
     assert.equal(
-      restored.history[restored.history.length - 1].actor,
+      restored.history[restored.history.length - 1]!.actor,
       "treasury"
     );
     assert.equal(verifyHistoryChain(restored.history), true);
@@ -330,7 +330,7 @@ describe("RBAC: actor validation and audit recording", () => {
       ],
     });
     assert.equal(restored.state, "FUNDED");
-    assert.equal(restored.history[0].actor, undefined);
+    assert.equal(restored.history[0]!.actor, undefined);
     assert.equal(verifyHistoryChain(restored.history), true);
   });
 

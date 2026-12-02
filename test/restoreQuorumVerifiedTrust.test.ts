@@ -64,10 +64,10 @@ test("hand-written verified:true snapshot restores as an unverified claim, count
   assert.deepEqual(restored.approvals(), ["arb-1"]);
   const log = restored.approvalLog();
   assert.equal(log.length, 1);
-  assert.equal(log[0].signerId, "arb-1");
-  assert.equal(log[0].at, AT);
-  assert.equal("verified" in log[0], false);
-  assert.equal(log[0].verified, undefined);
+  assert.equal(log[0]!.signerId, "arb-1");
+  assert.equal(log[0]!.at, AT);
+  assert.equal("verified" in log[0]!, false);
+  assert.equal(log[0]!.verified, undefined);
 });
 
 test("hand-written verified:true needs no registered key to restore as a claim", () => {
@@ -75,7 +75,7 @@ test("hand-written verified:true needs no registered key to restore as a claim",
   // dropped, and the approval still counts — a claim needs no key.
   const restored = restoreQuorum(config(1), forgedSnapshot());
   assert.equal(restored.hasQuorum(), true);
-  assert.equal(restored.approvalLog()[0].verified, undefined);
+  assert.equal(restored.approvalLog()[0]!.verified, undefined);
 });
 
 test("real snapshot -> restoreQuorum round-trip drops the verified flag but keeps the vote", () => {
@@ -85,9 +85,9 @@ test("real snapshot -> restoreQuorum round-trip drops the verified flag but keep
     "arb-1",
     sign(null, approvalStatement("arb-1"), privateKey),
   );
-  assert.equal(quorum.approvalLog()[0].verified, true);
+  assert.equal(quorum.approvalLog()[0]!.verified, true);
   const before = quorum.snapshot();
-  assert.equal(before.approvals[0].verified, true);
+  assert.equal(before.approvals[0]!.verified, true);
 
   const restored = restoreQuorum(
     cfg,
@@ -95,9 +95,9 @@ test("real snapshot -> restoreQuorum round-trip drops the verified flag but keep
   );
   assert.equal(restored.approvalCount(), 1);
   assert.equal(restored.hasQuorum(), true);
-  assert.equal(restored.approvalLog()[0].verified, undefined);
+  assert.equal(restored.approvalLog()[0]!.verified, undefined);
   // The restored quorum's own snapshot no longer carries the flag.
-  assert.equal(restored.snapshot().approvals[0].verified, undefined);
+  assert.equal(restored.snapshot().approvals[0]!.verified, undefined);
 });
 
 test("approveSigned after an unsigned restore re-earns verified in place", () => {
@@ -111,8 +111,8 @@ test("approveSigned after an unsigned restore re-earns verified in place", () =>
     cfg,
     JSON.parse(JSON.stringify(quorum.snapshot())),
   );
-  assert.equal(restored.approvalLog()[0].verified, undefined);
-  const restoredAt = restored.approvalLog()[0].at;
+  assert.equal(restored.approvalLog()[0]!.verified, undefined);
+  const restoredAt = restored.approvalLog()[0]!.at;
 
   restored.approveSigned(
     "arb-1",
@@ -120,9 +120,9 @@ test("approveSigned after an unsigned restore re-earns verified in place", () =>
   );
   const log = restored.approvalLog();
   assert.equal(log.length, 1);
-  assert.equal(log[0].verified, true);
+  assert.equal(log[0]!.verified, true);
   // In-place upgrade: the original timestamp survives, no new entry.
-  assert.equal(log[0].at, restoredAt);
+  assert.equal(log[0]!.at, restoredAt);
   assert.equal(restored.approvalCount(), 1);
 });
 
@@ -193,7 +193,7 @@ test("diffQuorumSnapshots reports the restore downgrade as one modified entry", 
   assert.equal(diff.approvalsModified?.length, 1);
   assert.deepEqual(diff.approvalsModified?.[0], {
     signerId: "arb-1",
-    at: before.approvals[0].at,
+    at: before.approvals[0]!.at,
   });
   assert.equal(diff.approvalsAdded, undefined);
   assert.equal(diff.approvalsRemoved, undefined);
@@ -213,5 +213,5 @@ test("signed-envelope restore still preserves verified flags (MAC-authenticated)
     "demo-secret",
   );
   assert.equal(restored.hasQuorum(), true);
-  assert.equal(restored.approvalLog()[0].verified, true);
+  assert.equal(restored.approvalLog()[0]!.verified, true);
 });

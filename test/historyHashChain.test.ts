@@ -28,8 +28,8 @@ function cloneHistory(
 test("genesis entry links to the GENESIS_PREV_HASH constant", () => {
   assert.equal(GENESIS_PREV_HASH, "GENESIS");
   const e = chainedEscrow();
-  assert.equal(e.history[0].prevHash, GENESIS_PREV_HASH);
-  assert.equal(e.history[0].seq, 1);
+  assert.equal(e.history[0]!.prevHash, GENESIS_PREV_HASH);
+  assert.equal(e.history[0]!.seq, 1);
 });
 
 test("every dispatched entry carries a 64-char hex sha256 hash", () => {
@@ -40,7 +40,7 @@ test("every dispatched entry carries a 64-char hex sha256 hash", () => {
   }
   // Each entry's prevHash links to the previous entry's hash.
   for (let i = 1; i < e.history.length; i++) {
-    assert.equal(e.history[i].prevHash, e.history[i - 1].hash);
+    assert.equal(e.history[i]!.prevHash, e.history[i - 1]!.hash);
   }
 });
 
@@ -52,21 +52,21 @@ test("verifyHistoryChain passes on a normally dispatched history", () => {
 test("verifyHistoryChain fails when a middle entry's amount is tampered with", () => {
   const e = chainedEscrow();
   const tampered = cloneHistory(e.history);
-  tampered[0].amount = 99999; // rewrite the FUND amount on disk
+  tampered[0]!.amount = 99999; // rewrite the FUND amount on disk
   assert.equal(verifyHistoryChain(tampered), false);
 });
 
 test("verifyHistoryChain fails when a middle entry's note is tampered with", () => {
   const e = chainedEscrow();
   const tampered = cloneHistory(e.history);
-  tampered[1].note = "rewritten by an attacker";
+  tampered[1]!.note = "rewritten by an attacker";
   assert.equal(verifyHistoryChain(tampered), false);
 });
 
 test("verifyHistoryChain fails when a middle entry's evidence is tampered with", () => {
   const e = chainedEscrow();
   const tampered = cloneHistory(e.history);
-  tampered[2].evidence = "fake-evidence";
+  tampered[2]!.evidence = "fake-evidence";
   assert.equal(verifyHistoryChain(tampered), false);
 });
 
@@ -83,7 +83,7 @@ test("verifyHistoryChain fails when a middle entry is deleted and seqs renumbere
 test("verifyHistoryChain fails when a stored hash is forged", () => {
   const e = chainedEscrow();
   const tampered = cloneHistory(e.history);
-  tampered[1].hash =
+  tampered[1]!.hash =
     "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
   assert.equal(verifyHistoryChain(tampered), false);
 });
@@ -105,8 +105,8 @@ test("verifyHistoryChain: fully hashless legacy history passes through as true",
 test("verifyHistoryChain: mixed chained/hashless history fails closed", () => {
   const e = chainedEscrow();
   const mixed = cloneHistory(e.history);
-  delete mixed[1].hash;
-  delete mixed[1].prevHash;
+  delete mixed[1]!.hash;
+  delete mixed[1]!.prevHash;
   assert.equal(verifyHistoryChain(mixed), false);
 });
 
@@ -121,9 +121,9 @@ test("fromJSON accepts a legacy hashless snapshot and chains it on rehydration",
   assert.equal(restored.state, e.state);
   // The restored escrow's history is now chained — audit content unchanged.
   assert.equal(verifyHistoryChain(restored.history), true);
-  assert.equal(restored.history[0].prevHash, GENESIS_PREV_HASH);
-  assert.equal(restored.history[0].amount, 10630);
-  assert.equal(restored.history[2].evidence, "chainlink-req-0xabc");
+  assert.equal(restored.history[0]!.prevHash, GENESIS_PREV_HASH);
+  assert.equal(restored.history[0]!.amount, 10630);
+  assert.equal(restored.history[2]!.evidence, "chainlink-req-0xabc");
   // And it round-trips cleanly from here on.
   const again = Escrow.fromJSON(
     JSON.parse(JSON.stringify(restored.toJSON()))
@@ -134,15 +134,15 @@ test("fromJSON accepts a legacy hashless snapshot and chains it on rehydration",
 test("fromJSON rejects a snapshot that mixes chained and hashless entries", () => {
   const e = chainedEscrow();
   const snapshot = JSON.parse(JSON.stringify(e.toJSON())) as EscrowSnapshot;
-  delete snapshot.history[1].hash;
-  delete snapshot.history[1].prevHash;
+  delete snapshot.history[1]!.hash;
+  delete snapshot.history[1]!.prevHash;
   assert.throws(() => Escrow.fromJSON(snapshot), /must not be mixed/);
 });
 
 test("fromJSON rejects a chained snapshot whose amount was tampered with", () => {
   const e = chainedEscrow();
   const snapshot = JSON.parse(JSON.stringify(e.toJSON())) as EscrowSnapshot;
-  snapshot.history[0].amount = 1; // structurally valid, chain-invalid
+  snapshot.history[0]!.amount = 1; // structurally valid, chain-invalid
   assert.throws(() => Escrow.fromJSON(snapshot), /hash chain is broken/);
 });
 
@@ -161,7 +161,7 @@ test("fromJSON rejects a chained snapshot with a middle entry deleted", () => {
 test("fromJSON rejects an entry carrying hash without prevHash", () => {
   const e = chainedEscrow();
   const snapshot = JSON.parse(JSON.stringify(e.toJSON())) as EscrowSnapshot;
-  delete snapshot.history[0].prevHash;
+  delete snapshot.history[0]!.prevHash;
   assert.throws(() => Escrow.fromJSON(snapshot), /prevHash must be a non-empty string/);
 });
 
@@ -184,7 +184,7 @@ test("EscrowSnapshot type export carries the chained history shape", () => {
   // hash-chain fields on its entries.
   const e = chainedEscrow();
   const snapshot: EscrowSnapshot = e.toJSON();
-  const first: EscrowHistoryEntry = snapshot.history[0];
+  const first: EscrowHistoryEntry = snapshot.history[0]!;
   assert.equal(first.prevHash, GENESIS_PREV_HASH);
   assert.match(first.hash ?? "", /^[0-9a-f]{64}$/);
 });
@@ -195,7 +195,7 @@ test("dispatch on a chained snapshot continues the chain", () => {
   restored.dispatch("RELEASE", "pay out");
   const history = restored.history;
   assert.equal(history.length, 4);
-  assert.equal(history[3].prevHash, history[2].hash);
+  assert.equal(history[3]!.prevHash, history[2]!.hash);
   assert.equal(verifyHistoryChain(history), true);
 });
 
@@ -210,7 +210,7 @@ test("dispatch on a legacy-restored escrow continues from the rehydrated chain",
   restored.dispatch("RELEASE", "pay out");
   const history = restored.history;
   assert.equal(history.length, 4);
-  assert.equal(history[3].prevHash, history[2].hash);
+  assert.equal(history[3]!.prevHash, history[2]!.hash);
   assert.equal(verifyHistoryChain(history), true);
   // The rehydrated escrow round-trips cleanly (no mixed history escapes).
   const again = Escrow.fromJSON(
@@ -223,6 +223,6 @@ test("hash commits to the full entry: same content re-chains identically", () =>
   const e = chainedEscrow();
   const restored = Escrow.fromJSON(JSON.parse(JSON.stringify(e.toJSON())));
   // Rehydration recomputes nothing for chained input — hashes are stable.
-  assert.equal(restored.history[1].hash, e.history[1].hash);
-  assert.equal(restored.history[2].prevHash, e.history[2].prevHash);
+  assert.equal(restored.history[1]!.hash, e.history[1]!.hash);
+  assert.equal(restored.history[2]!.prevHash, e.history[2]!.prevHash);
 });

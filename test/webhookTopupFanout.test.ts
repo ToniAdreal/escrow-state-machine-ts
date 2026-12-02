@@ -153,7 +153,7 @@ async function fanOutTopup(eventId: string): Promise<TestServer[]> {
   try {
     const out = await deliverSettlementWebhookToMany(
       topupReport(),
-      servers.map((s, i) => ({ url: s.url, secret: SECRETS[i] })),
+      servers.map((s, i) => ({ url: s.url, secret: SECRETS[i]! })),
       { allowInsecureHttp: true, backoffMs: 1, now: FIXED_NOW, eventId },
     );
     assert.equal(out.delivered, 4);
@@ -177,7 +177,7 @@ async function closeAll(servers: TestServer[]): Promise<void> {
 
 /** The last (accepted) wire copy per endpoint: retries re-POST a new body. */
 function lastCopies(servers: TestServer[]): ReceivedRequest[] {
-  return servers.map((s) => s.received[s.received.length - 1]);
+  return servers.map((s) => s.received[s.received.length - 1]!);
 }
 
 test("top-up event fanned out to 4 endpoints: same event, summed deposit, per-endpoint signatures", async () => {
@@ -185,7 +185,7 @@ test("top-up event fanned out to 4 endpoints: same event, summed deposit, per-en
   try {
     const copies = lastCopies(servers);
     for (let i = 0; i < 4; i++) {
-      const payload = JSON.parse(copies[i].body) as {
+      const payload = JSON.parse(copies[i]!.body) as {
         eventId: string;
         deposit: number;
       };
@@ -193,14 +193,14 @@ test("top-up event fanned out to 4 endpoints: same event, summed deposit, per-en
       // The top-up sum, not the first FUND (10000) nor the last (630).
       assert.equal(payload.deposit, 10630);
       assert.equal(
-        verifySettlementWebhook(copies[i].body, copies[i].signature, SECRETS[i]),
+        verifySettlementWebhook(copies[i]!.body, copies[i]!.signature, SECRETS[i]!),
         true,
       );
       // Each copy is signed with its own endpoint's secret only.
       for (let j = 0; j < 4; j++) {
         if (j !== i) {
           assert.equal(
-            verifySettlementWebhook(copies[i].body, copies[i].signature, SECRETS[j]),
+            verifySettlementWebhook(copies[i]!.body, copies[i]!.signature, SECRETS[j]!),
             false,
           );
         }
@@ -223,14 +223,14 @@ test("re-delivery of the same top-up eventId is a duplicate on all four receiver
     const dedupes = SECRETS.map(() => new SettlementEventDedupe());
     for (let i = 0; i < 4; i++) {
       assert.equal(
-        receive(copies[i].body, copies[i].signature, dedupes[i], SECRETS[i]),
+        receive(copies[i]!.body, copies[i]!.signature, dedupes[i]!, SECRETS[i]!),
         "processed",
       );
       assert.equal(
-        receive(copies[i].body, copies[i].signature, dedupes[i], SECRETS[i]),
+        receive(copies[i]!.body, copies[i]!.signature, dedupes[i]!, SECRETS[i]!),
         "duplicate",
       );
-      assert.deepEqual(dedupes[i].stats(), {
+      assert.deepEqual(dedupes[i]!.stats(), {
         size: 1,
         hits: 1,
         misses: 1,

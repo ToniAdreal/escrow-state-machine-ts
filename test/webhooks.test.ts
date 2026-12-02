@@ -64,11 +64,11 @@ test("payload mirrors the report: event, eventId, id, outcome, deposit, parties,
   // Independent hand-check: released with 5% pro fee → sponsor out 10630,
   // creator nets 10098.50, platform takes 531.50.
   assert.deepEqual(
-    { inflow: byParty.sponsor.inflow, outflow: byParty.sponsor.outflow, net: byParty.sponsor.net },
+    { inflow: byParty.sponsor!.inflow, outflow: byParty.sponsor!.outflow, net: byParty.sponsor!.net },
     { inflow: 0, outflow: 10630, net: -10630 },
   );
-  assert.equal(byParty.creator.net, 10098.5);
-  assert.equal(byParty.platform.net, 531.5);
+  assert.equal(byParty.creator!.net, 10098.5);
+  assert.equal(byParty.platform!.net, 531.5);
   // No bookkeeping fields leak into the payload (releasePath is the one
   // report-derived routing field added for released settlements).
   assert.deepEqual(Object.keys(signed.payload).sort(), [
@@ -201,7 +201,7 @@ test("refunded escrow produces a refunded webhook that verifies", () => {
   assert.equal(signed.payload.outcome, "refunded");
   const byParty = Object.fromEntries(signed.payload.parties.map((p) => [p.party, p]));
   assert.deepEqual(
-    { inflow: byParty.sponsor.inflow, outflow: byParty.sponsor.outflow, net: byParty.sponsor.net },
+    { inflow: byParty.sponsor!.inflow, outflow: byParty.sponsor!.outflow, net: byParty.sponsor!.net },
     { inflow: 10630, outflow: 10630, net: 0 },
   );
   assert.ok(verifySettlementWebhook(signed.payload, signed.signature, SECRET));

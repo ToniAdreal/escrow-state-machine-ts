@@ -84,7 +84,7 @@ test("no prior tranche: byte-identical to the single-slice report", () => {
   assert.equal(report.totalInflow, 10630);
   assert.equal(report.totalOutflow, 10630);
   assert.ok(report.balanced);
-  assert.equal(byParty(report).sponsor.inflow, 6378);
+  assert.equal(byParty(report).sponsor!.inflow, 6378);
 });
 
 test("one prior tranche + second slice within balance: remaining is cumulative", () => {
@@ -102,12 +102,12 @@ test("one prior tranche + second slice within balance: remaining is cumulative",
     remaining: 630,
   });
   assert.equal(report.remaining, 630);
-  assert.equal(byParty(report).sponsor.inflow, 630);
-  assert.equal(byParty(report).sponsor.outflow, 10630);
-  assert.equal(byParty(report).sponsor.net, -10000);
-  assert.equal(byParty(report).creator.inflow, 3800);
-  assert.equal(byParty(report).platform.inflow, 200);
-  assert.equal(byParty(report).referrer.inflow, 0);
+  assert.equal(byParty(report).sponsor!.inflow, 630);
+  assert.equal(byParty(report).sponsor!.outflow, 10630);
+  assert.equal(byParty(report).sponsor!.net, -10000);
+  assert.equal(byParty(report).creator!.inflow, 3800);
+  assert.equal(byParty(report).platform!.inflow, 200);
+  assert.equal(byParty(report).referrer!.inflow, 0);
   // The slice report's ledger covers this slice plus the still-locked
   // remainder only: the prior 6000 was already reported on its own
   // report, so this report alone does not reconcile the full deposit
@@ -124,7 +124,7 @@ test("second slice exactly equal to the remaining balance: remaining 0", () => {
 
   assert.equal(report.partialSettlement?.remaining, 0);
   assert.equal(report.remaining, 0);
-  assert.equal(byParty(report).sponsor.inflow, 0);
+  assert.equal(byParty(report).sponsor!.inflow, 0);
   assert.equal(report.totalInflow, 4630);
   assert.equal(report.balanced, false);
 });
@@ -152,7 +152,7 @@ test("two prior tranches: the cumulative total, not the last slice, is guarded",
   const report = partialReport(escrow, { released: 630, proFeeBps: 500 });
   assert.equal(report.remaining, 0);
   assert.equal(report.partialSettlement?.remaining, 0);
-  assert.equal(byParty(report).sponsor.inflow, 0);
+  assert.equal(byParty(report).sponsor!.inflow, 0);
 });
 
 test("the probe from the research round now fails closed", () => {
@@ -174,14 +174,14 @@ test("referral credits are per-slice inputs, never accumulated from history", ()
     referralCredits: 50,
   });
   assert.equal(withCredits.partialSettlement?.referralCredits, 50);
-  assert.equal(byParty(withCredits).referrer.inflow, 50);
-  assert.equal(byParty(withCredits).creator.inflow, 3750);
+  assert.equal(byParty(withCredits).referrer!.inflow, 50);
+  assert.equal(byParty(withCredits).creator!.inflow, 3750);
   assert.equal(withCredits.remaining, 630);
 
   const withoutCredits = partialReport(escrow, { released: 4000, proFeeBps: 500 });
   assert.equal(withoutCredits.partialSettlement?.referralCredits, 0);
-  assert.equal(byParty(withoutCredits).referrer.inflow, 0);
-  assert.equal(byParty(withoutCredits).creator.inflow, 3800);
+  assert.equal(byParty(withoutCredits).referrer!.inflow, 0);
+  assert.equal(byParty(withoutCredits).creator!.inflow, 3800);
   assert.equal(withoutCredits.remaining, 630);
 });
 

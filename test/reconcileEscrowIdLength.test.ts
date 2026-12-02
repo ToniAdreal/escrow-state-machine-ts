@@ -81,7 +81,7 @@ test("reconcile: an id exactly at the cap pairs and matches on both sides", () =
   const report = { ...releasedReport("esc-short"), escrowId: atLimitId };
   const result = reconcileSettlements([report], [ledgerRow(atLimitId)]);
   assert.equal(result.matched.length, 1);
-  assert.equal(result.matched[0].escrowId, atLimitId);
+  assert.equal(result.matched[0]!.escrowId, atLimitId);
   assert.deepEqual(result.reportOnly, []);
   assert.deepEqual(result.ledgerOnly, []);
 });
@@ -90,7 +90,7 @@ test("reconcile: short ids are unaffected", () => {
   const report = releasedReport("esc-short");
   const result = reconcileSettlements([report], [ledgerRow("esc-short")]);
   assert.equal(result.matched.length, 1);
-  assert.equal(result.matched[0].escrowId, "esc-short");
+  assert.equal(result.matched[0]!.escrowId, "esc-short");
 });
 
 test("reconcile: an overlong id leaves no partial pairing behind", () => {
@@ -110,7 +110,7 @@ test("reconcile: an overlong id leaves no partial pairing behind", () => {
   );
   const after = reconcileSettlements([valid], [ledgerRow("esc-valid")]);
   assert.equal(after.matched.length, 1);
-  assert.equal(after.matched[0].escrowId, "esc-valid");
+  assert.equal(after.matched[0]!.escrowId, "esc-valid");
 
   // Same for the ledger side: a valid row plus an overlong row throws,
   // and the valid-only batch still matches afterwards.

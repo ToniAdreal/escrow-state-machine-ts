@@ -60,11 +60,11 @@ function releasedEscrow(
   opts?: EscrowOptions,
 ): Escrow {
   const e = new Escrow(id, opts);
-  e.dispatch("FUND", undefined, 1000, { at: AT[0] });
-  e.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: AT[1] });
-  e.dispatch("VERIFY_PASS", undefined, undefined, { at: AT[2] });
+  e.dispatch("FUND", undefined, 1000, { at: AT[0]! });
+  e.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: AT[1]! });
+  e.dispatch("VERIFY_PASS", undefined, undefined, { at: AT[2]! });
   e.dispatch("RELEASE", undefined, undefined, {
-    at: AT[3],
+    at: AT[3]!,
     ...(settlementRef !== undefined ? { settlementRef } : {}),
   });
   return e;
@@ -73,17 +73,17 @@ function releasedEscrow(
 /** An escrow driven to VERIFIED (one RELEASE away). */
 function verifiedEscrow(id: string): Escrow {
   const e = new Escrow(id);
-  e.dispatch("FUND", undefined, 1000, { at: AT[0] });
-  e.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: AT[1] });
-  e.dispatch("VERIFY_PASS", undefined, undefined, { at: AT[2] });
+  e.dispatch("FUND", undefined, 1000, { at: AT[0]! });
+  e.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: AT[1]! });
+  e.dispatch("VERIFY_PASS", undefined, undefined, { at: AT[2]! });
   return e;
 }
 
 /** An escrow sitting in DISPUTED: CREATED -> FUNDED -> DISPUTED. */
 function disputedEscrow(id: string): Escrow {
   const e = new Escrow(id);
-  e.dispatch("FUND", undefined, 1000, { at: AT[0] });
-  e.dispatch("DISPUTE", undefined, undefined, { at: AT[1] });
+  e.dispatch("FUND", undefined, 1000, { at: AT[0]! });
+  e.dispatch("DISPUTE", undefined, undefined, { at: AT[1]! });
   assert.equal(e.state, "DISPUTED");
   return e;
 }
@@ -91,7 +91,7 @@ function disputedEscrow(id: string): Escrow {
 /** Quorum with the first `n` signers approved (5/9 rule). */
 function quorumWith(n: number) {
   const quorum = createQuorum({ threshold: 5, signers: SIGNERS });
-  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]);
+  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]!);
   return quorum;
 }
 
@@ -114,8 +114,8 @@ function arbitrationRefundedEscrow(id: string): Escrow {
 /** FUNDED escrow expired by dispatch. */
 function expiredEscrow(id: string): Escrow {
   const e = new Escrow(id);
-  e.dispatch("FUND", undefined, 1000, { at: AT[0] });
-  e.dispatch("EXPIRE", undefined, undefined, { at: AT[1] });
+  e.dispatch("FUND", undefined, 1000, { at: AT[0]! });
+  e.dispatch("EXPIRE", undefined, undefined, { at: AT[1]! });
   assert.equal(e.state, "EXPIRED");
   return e;
 }
@@ -123,13 +123,13 @@ function expiredEscrow(id: string): Escrow {
 test("RELEASED without a settlementRef is unreconciled", () => {
   const e = releasedEscrow("unrec-1");
   assert.equal(e.state, "RELEASED");
-  assert.equal("settlementRef" in e.history[3], false);
+  assert.equal("settlementRef" in e.history[3]!, false);
   assert.deepEqual(unreconciledSettlements([e]), [e]);
 });
 
 test("RELEASED with a settlementRef is reconciled", () => {
   const e = releasedEscrow("unrec-2", "0xabc123");
-  assert.equal(e.history[3].settlementRef, "0xabc123");
+  assert.equal(e.history[3]!.settlementRef, "0xabc123");
   assert.deepEqual(unreconciledSettlements([e]), []);
 });
 
@@ -140,7 +140,7 @@ test("arbitration-released escrow (no RELEASE entry) is unreconciled", () => {
     e.history.some((entry) => entry.event === "RELEASE"),
     false,
   );
-  assert.equal(e.history[e.history.length - 1].event, "ARBITRATE_RELEASE");
+  assert.equal(e.history[e.history.length - 1]!.event, "ARBITRATE_RELEASE");
   assert.deepEqual(unreconciledSettlements([e]), [e]);
 });
 
@@ -159,7 +159,7 @@ test("EXPIRED escrow never appears", () => {
 test("in-progress escrows never appear", () => {
   const created = new Escrow("unrec-6a");
   const funded = new Escrow("unrec-6b");
-  funded.dispatch("FUND", undefined, 1000, { at: AT[0] });
+  funded.dispatch("FUND", undefined, 1000, { at: AT[0]! });
   const verified = verifiedEscrow("unrec-6c");
   const disputed = disputedEscrow("unrec-6d");
   assert.deepEqual(
@@ -200,11 +200,11 @@ test("requireSettlementRef on: a ref-less RELEASE cannot happen, selection is em
   // A ref-less RELEASE is refused at dispatch time and leaves the
   // escrow VERIFIED (not RELEASED), so it cannot enter the screen.
   const gated = new Escrow("unrec-10a", opts);
-  gated.dispatch("FUND", undefined, 1000, { at: AT[0] });
-  gated.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: AT[1] });
-  gated.dispatch("VERIFY_PASS", undefined, undefined, { at: AT[2] });
+  gated.dispatch("FUND", undefined, 1000, { at: AT[0]! });
+  gated.dispatch("SUBMIT_MILESTONE", undefined, undefined, { at: AT[1]! });
+  gated.dispatch("VERIFY_PASS", undefined, undefined, { at: AT[2]! });
   assert.throws(
-    () => gated.dispatch("RELEASE", undefined, undefined, { at: AT[3] }),
+    () => gated.dispatch("RELEASE", undefined, undefined, { at: AT[3]! }),
     /settlement reference required/,
   );
   assert.equal(gated.state, "VERIFIED");

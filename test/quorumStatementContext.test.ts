@@ -204,7 +204,7 @@ test("restored quorum verifies under the restoring config's context", () => {
   // The plain approval upgrades to verified under the same context.
   restored.approveSigned("dao-1", signature);
   assert.equal(restored.approvalCount(), 1);
-  assert.equal(restored.approvalLog()[0].verified, true);
+  assert.equal(restored.approvalLog()[0]!.verified, true);
 
   // Restoring the same snapshot under a different context rejects
   // the context-A signature: the binding follows the config.
@@ -216,7 +216,7 @@ test("restored quorum verifies under the restoring config's context", () => {
     () => restoredOther.approveSigned("dao-1", signature),
     VERIFY_FAILED
   );
-  assert.equal(restoredOther.approvalLog()[0].verified, undefined);
+  assert.equal(restoredOther.approvalLog()[0]!.verified, undefined);
 });
 
 test("rejected cross-context vote leaves no residue in the log", () => {

@@ -104,7 +104,7 @@ test("intact chained history still verifies true", () => {
 
 test("tampered chained history still verifies false, not throws", () => {
   const tampered = cloneHistory(chainedEscrow().history);
-  tampered[0].amount = 99999; // rewrite the FUND amount on disk
+  tampered[0]!.amount = 99999; // rewrite the FUND amount on disk
   assert.equal(verifyHistoryChain(tampered), false);
 });
 

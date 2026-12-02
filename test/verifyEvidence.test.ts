@@ -41,9 +41,9 @@ describe("VERIFY_PASS evidence (requireVerifyEvidence)", () => {
       "VERIFIED"
     );
     const entry = escrow.history[escrow.history.length - 1];
-    assert.equal(entry.evidence, ref);
-    assert.equal(entry.event, "VERIFY_PASS");
-    assert.equal(entry.note, "KPIs validated");
+    assert.equal(entry!.evidence, ref);
+    assert.equal(entry!.event, "VERIFY_PASS");
+    assert.equal(entry!.note, "KPIs validated");
   });
 
   it("required: empty-string and non-string evidence throw, fail-fast before transition check", () => {
@@ -74,7 +74,7 @@ describe("VERIFY_PASS evidence (requireVerifyEvidence)", () => {
     fundedSubmitted(escrow);
     assert.equal(escrow.dispatch("VERIFY_PASS", "KPIs validated by oracle"), "VERIFIED");
     const entry = escrow.history[escrow.history.length - 1];
-    assert.ok(!("evidence" in entry));
+    assert.ok(!("evidence" in entry!));
     // VERIFY_FAIL never needs evidence, flag or not.
     const escrow2 = new Escrow("e4b", { requireVerifyEvidence: true });
     fundedSubmitted(escrow2);
@@ -87,7 +87,7 @@ describe("VERIFY_PASS evidence (requireVerifyEvidence)", () => {
     escrow.dispatch("VERIFY_PASS", undefined, undefined, {
       evidence: "tee-quote-0xabc",
     });
-    assert.equal(escrow.history[escrow.history.length - 1].evidence, "tee-quote-0xabc");
+    assert.equal(escrow.history[escrow.history.length - 1]!.evidence, "tee-quote-0xabc");
   });
 
   it("evidence on any other event throws, flag or not", () => {
@@ -114,8 +114,8 @@ describe("VERIFY_PASS evidence (requireVerifyEvidence)", () => {
     const snap = JSON.parse(JSON.stringify(escrow)) as unknown;
     const rebuilt = Escrow.fromJSON(snap);
     const entry = rebuilt.history[rebuilt.history.length - 1];
-    assert.equal(entry.event, "VERIFY_PASS");
-    assert.equal(entry.evidence, "zk-proof-commitment-0x77");
+    assert.equal(entry!.event, "VERIFY_PASS");
+    assert.equal(entry!.evidence, "zk-proof-commitment-0x77");
     // Restored escrow can keep dispatching; the evidence check is
     // per-instance (not in the snapshot), so the rebuilt escrow is in
     // advisory mode until re-constructed with the flag.

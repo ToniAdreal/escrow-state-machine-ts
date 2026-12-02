@@ -120,6 +120,6 @@ test("recordAttempt with no error still leaves lastError unset", () => {
   const outbox = new SettlementWebhookOutbox({ maxAttempts: 3, now: () => 0 });
   outbox.recordAttempt({ endpoint: ENDPOINT, eventId: EVENT, ok: false });
   const [entry] = outbox.pending();
-  assert.equal(entry.lastError, undefined);
-  assert.equal(entry.attempts, 1);
+  assert.equal(entry!.lastError, undefined);
+  assert.equal(entry!.attempts, 1);
 });

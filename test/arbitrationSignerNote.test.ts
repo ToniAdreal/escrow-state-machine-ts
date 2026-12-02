@@ -54,7 +54,7 @@ function quorumWith(ids: string[], threshold = 5) {
 }
 
 function lastNote(escrow: Escrow): string | undefined {
-  return escrow.history[escrow.history.length - 1].note;
+  return escrow.history[escrow.history.length - 1]!.note;
 }
 
 describe("dispatchArbitration signer list in the audit note", () => {
@@ -183,9 +183,9 @@ describe("dispatchArbitration signer list in the audit note", () => {
 
     dispatchArbitration(escrow, quorum, "refund");
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.event, "ARBITRATE_REFUND");
+    assert.equal(last!.event, "ARBITRATE_REFUND");
     assert.equal(
-      last.note,
+      last!.note,
       "quorum 5/5 [dao-9, dao-7, dao-5, dao-3, dao-1]"
     );
   });
@@ -200,7 +200,7 @@ describe("dispatchArbitration signer list in the audit note", () => {
     );
     assert.equal(rebuilt.state, "RELEASED");
     assert.equal(
-      rebuilt.history[rebuilt.history.length - 1].note,
+      rebuilt.history[rebuilt.history.length - 1]!.note,
       "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]"
     );
     assert.equal(verifyHistoryChain(rebuilt.history), true);

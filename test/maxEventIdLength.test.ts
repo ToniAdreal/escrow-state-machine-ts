@@ -179,7 +179,7 @@ test("batch: an overlong factory eventId fails only that report", () => {
   const batch = buildSettlementWebhooks(results, {
     secret: SECRET,
     now: FIXED_NOW,
-    eventIdFactory: () => ids[n++],
+    eventIdFactory: () => ids[n++]!,
   });
   assert.equal(batch.length, 2);
   assert.equal(batch[0]?.webhook, undefined);

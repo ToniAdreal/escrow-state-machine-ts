@@ -174,7 +174,7 @@ test("duplicate check wins over a per-item failure in the same batch", () => {
   const results = webhooksFor(["dup-wins"]);
   assert.throws(
     () =>
-      buildSettlementWebhooks([results[0], dupOpen], {
+      buildSettlementWebhooks([results[0]!, dupOpen], {
         secret: SECRET,
         now: FIXED_NOW,
         eventIdFactory: counterFactory(),
@@ -189,16 +189,16 @@ test("malformed entries with no string escrowId keep their per-entry failure", (
   // guard and both keep their original per-entry handling.
   const good = webhooksFor(["dup-malformed-ok"])[0];
   const malformed = { escrowId: 123 } as unknown as SettlementReportResult;
-  const batch = buildSettlementWebhooks([good, malformed], {
+  const batch = buildSettlementWebhooks([good!, malformed], {
     secret: SECRET,
     now: FIXED_NOW,
     eventIdFactory: counterFactory(),
   });
   assert.equal(batch.length, 2);
-  assert.ok(batch[0].webhook);
-  assert.equal(batch[1].webhook, undefined);
-  assert.equal(batch[1].escrowId, "unknown");
-  assert.match(batch[1].error ?? "", /missing settlement report/);
+  assert.ok(batch[0]!.webhook);
+  assert.equal(batch[1]!.webhook, undefined);
+  assert.equal(batch[1]!.escrowId, "unknown");
+  assert.match(batch[1]!.error ?? "", /missing settlement report/);
 });
 
 test("empty secret still reports the configuration error, not the duplicate", () => {

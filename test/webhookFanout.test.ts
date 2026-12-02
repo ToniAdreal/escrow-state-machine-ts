@@ -135,14 +135,14 @@ test("two endpoints both 200: shared body, per-endpoint signatures, aggregate co
     const [reqA] = a.received;
     const [reqB] = b.received;
     // Same logical event: byte-identical bodies (shared eventId + at)…
-    assert.equal(reqA.body, reqB.body);
-    assert.equal(JSON.parse(reqA.body).eventId, "evt-fanout-1");
-    assert.equal(JSON.parse(reqA.body).at, FIXED_NOW);
+    assert.equal(reqA!.body, reqB!.body);
+    assert.equal(JSON.parse(reqA!.body).eventId, "evt-fanout-1");
+    assert.equal(JSON.parse(reqA!.body).at, FIXED_NOW);
     // …but independently signed per endpoint, each verifiable only
     // under its own secret.
-    assert.notEqual(reqA.headers["x-signature"], reqB.headers["x-signature"]);
-    assert.ok(verifySettlementWebhook(reqA.body, String(reqA.headers["x-signature"]), SECRET_A));
-    assert.ok(verifySettlementWebhook(reqB.body, String(reqB.headers["x-signature"]), SECRET_B));
+    assert.notEqual(reqA!.headers["x-signature"], reqB!.headers["x-signature"]);
+    assert.ok(verifySettlementWebhook(reqA!.body, String(reqA!.headers["x-signature"]), SECRET_A));
+    assert.ok(verifySettlementWebhook(reqB!.body, String(reqB!.headers["x-signature"]), SECRET_B));
   } finally {
     await a.close();
     await b.close();
@@ -163,8 +163,8 @@ test("secrets do not cross: A's secret cannot verify B's delivery", async () => 
     );
     const [reqA] = a.received;
     const [reqB] = b.received;
-    assert.equal(verifySettlementWebhook(reqB.body, String(reqB.headers["x-signature"]), SECRET_A), false);
-    assert.equal(verifySettlementWebhook(reqA.body, String(reqA.headers["x-signature"]), SECRET_B), false);
+    assert.equal(verifySettlementWebhook(reqB!.body, String(reqB!.headers["x-signature"]), SECRET_A), false);
+    assert.equal(verifySettlementWebhook(reqA!.body, String(reqA!.headers["x-signature"]), SECRET_B), false);
   } finally {
     await a.close();
     await b.close();
@@ -184,11 +184,11 @@ test("one endpoint persistent 500, other succeeds: input order preserved, failur
       { allowInsecureHttp: true,  retries: 1, backoffMs: 1, now: FIXED_NOW },
     );
     assert.equal(out.results.length, 2);
-    assert.equal(out.results[0].url, a.url);
-    assert.equal(out.results[0].ok, false);
-    assert.equal(out.results[0].attempts, 2, "initial attempt + 1 retry");
-    assert.equal(out.results[0].status, 500);
-    assert.match(out.results[0].error ?? "", /failed after 2 attempts: server responded with status 500/);
+    assert.equal(out.results[0]!.url, a.url);
+    assert.equal(out.results[0]!.ok, false);
+    assert.equal(out.results[0]!.attempts, 2, "initial attempt + 1 retry");
+    assert.equal(out.results[0]!.status, 500);
+    assert.match(out.results[0]!.error ?? "", /failed after 2 attempts: server responded with status 500/);
     assert.deepEqual(out.results[1], { url: b.url, ok: true, attempts: 1, status: 200 });
     assert.equal(out.delivered, 1);
     assert.equal(out.failed, 1);
@@ -293,9 +293,9 @@ test("invalid URL endpoint marks only itself failed with attempts 0", async () =
       ],
       { allowInsecureHttp: true,  backoffMs: 1, now: FIXED_NOW },
     );
-    assert.equal(out.results[0].ok, false);
-    assert.equal(out.results[0].attempts, 0, "no request was attempted");
-    assert.match(out.results[0].error ?? "", /cannot deliver settlement webhook: invalid url/);
+    assert.equal(out.results[0]!.ok, false);
+    assert.equal(out.results[0]!.attempts, 0, "no request was attempted");
+    assert.match(out.results[0]!.error ?? "", /cannot deliver settlement webhook: invalid url/);
     assert.deepEqual(out.results[1], { url: b.url, ok: true, attempts: 1, status: 200 });
     assert.equal(out.delivered, 1);
     assert.equal(out.failed, 1);
@@ -317,9 +317,9 @@ test("empty-secret endpoint marks only itself failed with attempts 0", async () 
       ],
       { allowInsecureHttp: true,  backoffMs: 1, now: FIXED_NOW },
     );
-    assert.equal(out.results[0].ok, false);
-    assert.equal(out.results[0].attempts, 0);
-    assert.match(out.results[0].error ?? "", /signing secret must not be empty/);
+    assert.equal(out.results[0]!.ok, false);
+    assert.equal(out.results[0]!.attempts, 0);
+    assert.match(out.results[0]!.error ?? "", /signing secret must not be empty/);
     assert.deepEqual(out.results[1], { url: b.url, ok: true, attempts: 1, status: 200 });
     assert.equal(a.received.length, 0);
     assert.equal(out.delivered, 1);
@@ -342,10 +342,10 @@ test("per-endpoint retries override applies only to that endpoint", async () => 
       ],
       { allowInsecureHttp: true,  retries: 2, backoffMs: 1, now: FIXED_NOW },
     );
-    assert.equal(out.results[0].attempts, 1, "override: no retries");
-    assert.equal(out.results[0].ok, false);
-    assert.equal(out.results[1].attempts, 3, "call-level retries apply");
-    assert.equal(out.results[1].ok, false);
+    assert.equal(out.results[0]!.attempts, 1, "override: no retries");
+    assert.equal(out.results[0]!.ok, false);
+    assert.equal(out.results[1]!.attempts, 3, "call-level retries apply");
+    assert.equal(out.results[1]!.ok, false);
     assert.equal(a.received.length, 1);
     assert.equal(b.received.length, 3);
     assert.equal(out.failed, 2);
@@ -368,9 +368,9 @@ test("per-endpoint invalid override marks only itself failed with attempts 0", a
       ],
       { allowInsecureHttp: true,  backoffMs: 1, now: FIXED_NOW },
     );
-    assert.equal(out.results[0].ok, false);
-    assert.equal(out.results[0].attempts, 0);
-    assert.match(out.results[0].error ?? "", /retries must be a non-negative integer/);
+    assert.equal(out.results[0]!.ok, false);
+    assert.equal(out.results[0]!.attempts, 0);
+    assert.match(out.results[0]!.error ?? "", /retries must be a non-negative integer/);
     assert.deepEqual(out.results[1], { url: b.url, ok: true, attempts: 1, status: 200 });
     assert.equal(a.received.length, 0);
     assert.equal(out.delivered, 1);
@@ -396,10 +396,10 @@ test("400 endpoint is not retried and reports status 400 while the other succeed
       ],
       { allowInsecureHttp: true,  retries: 3, backoffMs: 1, now: FIXED_NOW },
     );
-    assert.equal(out.results[0].ok, false);
-    assert.equal(out.results[0].attempts, 1);
-    assert.equal(out.results[0].status, 400);
-    assert.match(out.results[0].error ?? "", /failed with status 400 \(not retried\)/);
+    assert.equal(out.results[0]!.ok, false);
+    assert.equal(out.results[0]!.attempts, 1);
+    assert.equal(out.results[0]!.status, 400);
+    assert.match(out.results[0]!.error ?? "", /failed with status 400 \(not retried\)/);
     assert.deepEqual(out.results[1], { url: b.url, ok: true, attempts: 1, status: 200 });
     assert.equal(a.received.length, 1);
     assert.equal(out.delivered, 1);

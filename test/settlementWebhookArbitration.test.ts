@@ -68,7 +68,7 @@ function disputedEscrow(id: string): Escrow {
 /** Quorum with the first `n` signers approved (5/9 rule). */
 function quorumWith(n: number) {
   const quorum = createQuorum({ threshold: 5, signers: SIGNERS });
-  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]);
+  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]!);
   return quorum;
 }
 
@@ -93,9 +93,9 @@ test("quorum release flows into a released webhook with the arbitration path and
   assert.equal(state, "RELEASED");
   assert.equal(escrow.state, "RELEASED");
   const last = escrow.history[escrow.history.length - 1];
-  assert.equal(last.event, "ARBITRATE_RELEASE");
-  assert.equal(last.from, "DISPUTED");
-  assert.equal(last.to, "RELEASED");
+  assert.equal(last!.event, "ARBITRATE_RELEASE");
+  assert.equal(last!.from, "DISPUTED");
+  assert.equal(last!.to, "RELEASED");
 
   const report = buildSettlementReport(inputsFor(escrow));
   assert.equal(report.outcome, "released");
@@ -156,9 +156,9 @@ test("quorum refund flows into a refunded webhook with no releasePath and a full
   assert.equal(state, "REFUNDED");
   assert.equal(escrow.state, "REFUNDED");
   const last = escrow.history[escrow.history.length - 1];
-  assert.equal(last.event, "ARBITRATE_REFUND");
-  assert.equal(last.from, "DISPUTED");
-  assert.equal(last.to, "REFUNDED");
+  assert.equal(last!.event, "ARBITRATE_REFUND");
+  assert.equal(last!.from, "DISPUTED");
+  assert.equal(last!.to, "REFUNDED");
 
   const report = buildSettlementReport(inputsFor(escrow));
   assert.equal(report.outcome, "refunded");
@@ -216,7 +216,7 @@ test("below-quorum arbitration produces no settlement and no webhook", () => {
   );
   assert.equal(escrow.state, "DISPUTED");
   assert.equal(escrow.history.length, historyBefore);
-  assert.equal(escrow.history[escrow.history.length - 1].event, "DISPUTE");
+  assert.equal(escrow.history[escrow.history.length - 1]!.event, "DISPUTE");
 
   // A still-DISPUTED escrow has no settlement: the report builder
   // refuses, so there is nothing a webhook could be built from.

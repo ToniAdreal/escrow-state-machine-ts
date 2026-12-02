@@ -112,7 +112,7 @@ function expiredReport(id: string): SettlementReport {
   const escrow = overdueFunded(id);
   const results = expireOverdueEscrows([escrow], WATCHDOG_NOW);
   assert.equal(results.length, 1);
-  assert.equal(results[0].expired, true);
+  assert.equal(results[0]!.expired, true);
   assert.equal(escrow.state, "EXPIRED");
   const report = buildSettlementReport(inputsFor(escrow));
   assert.equal(report.outcome, "expired");
@@ -123,12 +123,12 @@ test("watchdog expiry flows into an expired webhook with a full sponsor refund",
   const escrow = overdueFunded("exp-single");
   const results = expireOverdueEscrows([escrow], WATCHDOG_NOW);
   assert.equal(results.length, 1);
-  assert.equal(results[0].expired, true);
+  assert.equal(results[0]!.expired, true);
   assert.equal(escrow.state, "EXPIRED");
   const last = escrow.history[escrow.history.length - 1];
-  assert.equal(last.event, "EXPIRE");
-  assert.equal(last.from, "FUNDED");
-  assert.equal(last.to, "EXPIRED");
+  assert.equal(last!.event, "EXPIRE");
+  assert.equal(last!.from, "FUNDED");
+  assert.equal(last!.to, "EXPIRED");
 
   const report = buildSettlementReport(inputsFor(escrow));
   assert.equal(report.outcome, "expired");
@@ -180,8 +180,8 @@ test("batch webhooks: expired item does not disturb a released control", () => {
   const rel = released("exp-batch-rel");
 
   const reports = buildSettlementReports([inputsFor(expired), inputsFor(rel)]);
-  assert.equal(reports[0].report?.outcome, "expired");
-  assert.equal(reports[1].report?.outcome, "released");
+  assert.equal(reports[0]!.report?.outcome, "expired");
+  assert.equal(reports[1]!.report?.outcome, "released");
 
   let counter = 0;
   const webhooks = buildSettlementWebhooks(reports, {
@@ -190,13 +190,13 @@ test("batch webhooks: expired item does not disturb a released control", () => {
     eventIdFactory: () => `evt-exp-batch-${++counter}`,
   });
   assert.equal(counter, 2);
-  assert.equal(webhooks[0].webhook?.payload.outcome, "expired");
-  assert.equal(webhooks[0].webhook?.payload.deposit, 10630);
-  assert.equal("releasePath" in (webhooks[0].webhook?.payload ?? {}), false);
-  assert.equal(webhooks[0].webhook?.payload.eventId, "evt-exp-batch-1");
-  assert.equal(webhooks[1].webhook?.payload.outcome, "released");
-  assert.equal(webhooks[1].webhook?.payload.releasePath, "VERIFY_PASS → RELEASE");
-  assert.equal(webhooks[1].webhook?.payload.eventId, "evt-exp-batch-2");
+  assert.equal(webhooks[0]!.webhook?.payload.outcome, "expired");
+  assert.equal(webhooks[0]!.webhook?.payload.deposit, 10630);
+  assert.equal("releasePath" in (webhooks[0]!.webhook?.payload ?? {}), false);
+  assert.equal(webhooks[0]!.webhook?.payload.eventId, "evt-exp-batch-1");
+  assert.equal(webhooks[1]!.webhook?.payload.outcome, "released");
+  assert.equal(webhooks[1]!.webhook?.payload.releasePath, "VERIFY_PASS → RELEASE");
+  assert.equal(webhooks[1]!.webhook?.payload.eventId, "evt-exp-batch-2");
   for (const entry of webhooks) {
     assert.equal(entry.error, undefined);
     assert.equal(
@@ -225,14 +225,14 @@ test("not-overdue control is untouched by the watchdog and gets no webhook", () 
   assert.equal(control.state, "FUNDED");
   assert.equal(control.history.length, controlHistoryLen);
   assert.equal(
-    control.history[control.history.length - 1].event,
+    control.history[control.history.length - 1]!.event,
     "FUND",
   );
 
   const reports = buildSettlementReports([inputsFor(overdue), inputsFor(control)]);
-  assert.equal(reports[0].report?.outcome, "expired");
-  assert.equal(reports[1].report, undefined);
-  assert.match(reports[1].error ?? "", /no settlement has happened yet/);
+  assert.equal(reports[0]!.report?.outcome, "expired");
+  assert.equal(reports[1]!.report, undefined);
+  assert.match(reports[1]!.error ?? "", /no settlement has happened yet/);
 
   let counter = 0;
   const webhooks = buildSettlementWebhooks(reports, {
@@ -243,9 +243,9 @@ test("not-overdue control is untouched by the watchdog and gets no webhook", () 
   // The error entry consumes no eventId: exactly one issued, for the
   // expired escrow only.
   assert.equal(counter, 1);
-  assert.equal(webhooks[0].webhook?.payload.outcome, "expired");
-  assert.equal(webhooks[1].webhook, undefined);
-  assert.equal(webhooks[1].error, reports[1].error);
+  assert.equal(webhooks[0]!.webhook?.payload.outcome, "expired");
+  assert.equal(webhooks[1]!.webhook, undefined);
+  assert.equal(webhooks[1]!.error, reports[1]!.error);
 });
 
 interface ReceivedRequest {
@@ -301,7 +301,7 @@ test("expired event fanned out to 4 endpoints: same event, per-endpoint secrets 
   try {
     const out = await deliverSettlementWebhookToMany(
       expiredReport("exp-fanout"),
-      servers.map((s, i) => ({ url: s.url, secret: secrets[i] })),
+      servers.map((s, i) => ({ url: s.url, secret: secrets[i]! })),
       { allowInsecureHttp: true, backoffMs: 1, now: FIXED_NOW, eventId: "evt-expired-fanout-1" },
     );
     assert.equal(out.delivered, 4);
@@ -316,8 +316,8 @@ test("expired event fanned out to 4 endpoints: same event, per-endpoint secrets 
       [1, 1, 1, 1],
     );
     for (let i = 0; i < 4; i++) {
-      const copy = servers[i].received[0];
-      const payload = JSON.parse(copy.body) as {
+      const copy = servers[i]!.received[0];
+      const payload = JSON.parse(copy!.body) as {
         eventId: string;
         outcome: string;
         deposit: number;
@@ -326,14 +326,14 @@ test("expired event fanned out to 4 endpoints: same event, per-endpoint secrets 
       assert.equal(payload.outcome, "expired");
       assert.equal(payload.deposit, 10630);
       assert.equal(
-        verifySettlementWebhook(copy.body, copy.signature, secrets[i]),
+        verifySettlementWebhook(copy!.body, copy!.signature, secrets[i]!),
         true,
         `endpoint ${i} copy must verify under its own secret`,
       );
       for (let j = 0; j < 4; j++) {
         if (j === i) continue;
         assert.equal(
-          verifySettlementWebhook(copy.body, copy.signature, secrets[j]),
+          verifySettlementWebhook(copy!.body, copy!.signature, secrets[j]!),
           false,
           `endpoint ${i} copy must not verify under endpoint ${j}'s secret`,
         );

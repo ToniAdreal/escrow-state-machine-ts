@@ -19,7 +19,7 @@ describe("EscrowOptions.maxDeposit cent-precision comparison", () => {
     // would have rejected this legitimate top-up.
     assert.equal(escrow.dispatch("FUND", "top-up", 0.1), "FUNDED");
     assert.equal(escrow.history.length, 2);
-    assert.equal(escrow.history[1].seq, 2);
+    assert.equal(escrow.history[1]!.seq, 2);
   });
 
   it("a single FUND of exactly 0.3 against a 0.3 cap is allowed", () => {
@@ -75,7 +75,7 @@ describe("EscrowOptions.maxDeposit cent-precision comparison", () => {
     // Recovery: a legal top-up appends cleanly with no seq gap.
     assert.equal(escrow.dispatch("FUND", "legal top-up", 0.1), "FUNDED");
     assert.equal(escrow.history.length, 2);
-    assert.equal(escrow.history[1].seq, 2);
+    assert.equal(escrow.history[1]!.seq, 2);
   });
 
   it("float-dusty cap values themselves are compared at cent precision", () => {

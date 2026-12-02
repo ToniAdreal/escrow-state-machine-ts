@@ -100,7 +100,7 @@ describe("actOnStaleEscrows x rolePolicy", () => {
     // The failed escrow is untouched: still FUNDED, no new history.
     assert.equal(blocked.escrow.state, "FUNDED");
     assert.equal(blocked.escrow.history.length, 1);
-    assert.equal(blocked.escrow.history[0].event, "FUND");
+    assert.equal(blocked.escrow.history[0]!.event, "FUND");
 
     for (const id of ["open", "other-event"]) {
       const ok = byId(results, id);
@@ -156,7 +156,7 @@ describe("actOnStaleEscrows x rolePolicy", () => {
       BUDGET,
       NOW
     );
-    assert.equal(results[0].acted, false);
+    assert.equal(results[0]!.acted, false);
     assert.equal(gated.history.length, 1);
 
     // The executor changed no policy and consumed no sequence number:
@@ -172,9 +172,9 @@ describe("actOnStaleEscrows x rolePolicy", () => {
     assert.equal(gated.state, "EXPIRED");
     assert.equal(gated.history.length, 2);
     const last = gated.history[gated.history.length - 1];
-    assert.equal(last.seq, 2);
-    assert.equal(last.event, "EXPIRE");
-    assert.equal(last.actor, "ops-lead");
+    assert.equal(last!.seq, 2);
+    assert.equal(last!.event, "EXPIRE");
+    assert.equal(last!.actor, "ops-lead");
     assert.deepEqual(gated.toJSON().rolePolicy, { EXPIRE: ["ops-lead"] });
   });
 
@@ -254,9 +254,9 @@ describe("actOnStaleEscrows x rolePolicy", () => {
     );
 
     assert.equal(results.length, 1);
-    assert.equal(results[0].acted, false);
+    assert.equal(results[0]!.acted, false);
     assert.match(
-      results[0].error ?? "",
+      results[0]!.error ?? "",
       /invalid transition: EXPIRE from DISPUTED/
     );
     assert.equal(disputed.state, "DISPUTED");

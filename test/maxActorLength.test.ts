@@ -81,8 +81,8 @@ test("dispatch accepts an actor of exactly MAX_ACTOR_LENGTH characters, recorded
     }),
     "FUNDED"
   );
-  assert.equal(e.history[0].actor?.length, MAX_ACTOR_LENGTH);
-  assert.equal(e.history[0].actor, "x".repeat(MAX_ACTOR_LENGTH));
+  assert.equal(e.history[0]!.actor?.length, MAX_ACTOR_LENGTH);
+  assert.equal(e.history[0]!.actor, "x".repeat(MAX_ACTOR_LENGTH));
 });
 
 test("dispatch rejects an actor one character over the limit", () => {
@@ -192,8 +192,8 @@ test("a max-length note and a max-length actor pass together on FUND", () => {
     "FUNDED"
   );
   const entry = e.history[0];
-  assert.equal(entry.note?.length, MAX_NOTE_LENGTH);
-  assert.equal(entry.actor?.length, MAX_ACTOR_LENGTH);
+  assert.equal(entry!.note?.length, MAX_NOTE_LENGTH);
+  assert.equal(entry!.actor?.length, MAX_ACTOR_LENGTH);
 });
 
 test("an overlong note still reports the note error when the actor fits", () => {
@@ -231,7 +231,7 @@ test("fromJSON rejects a snapshot whose history actor is overlong", () => {
   e.dispatch("FUND", undefined, 100, { actor: "alice" });
   const snapshot = e.toJSON() as unknown as Record<string, unknown>;
   const history = snapshot.history as Record<string, unknown>[];
-  history[0].actor = overlongActor();
+  history[0]!.actor = overlongActor();
   assert.throws(
     () => Escrow.fromJSON(snapshot),
     /invalid snapshot: history\[0\]: actor must be at most 256 characters, got 257/
@@ -271,5 +271,5 @@ test("a history at exactly the limit parses on every restore path", () => {
   assert.equal(parseEscrowHistory(atLimit).length, 1);
   const rebuilt = Escrow.fromHistory("actor-limit-test", atLimit);
   assert.equal(rebuilt.state, "FUNDED");
-  assert.equal(rebuilt.history[0].actor?.length, MAX_ACTOR_LENGTH);
+  assert.equal(rebuilt.history[0]!.actor?.length, MAX_ACTOR_LENGTH);
 });

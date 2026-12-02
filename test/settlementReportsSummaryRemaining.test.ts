@@ -67,12 +67,12 @@ test("single partial release: totalRemaining is the still-locked 6378", () => {
   const results = buildSettlementReports([
     partialInputs(fundedEscrow("r-one"), 4252, "USD"),
   ]);
-  assert.equal(results[0].report!.outcome, "partially-released");
-  assert.equal(results[0].report!.remaining, 6378);
+  assert.equal(results[0]!.report!.outcome, "partially-released");
+  assert.equal(results[0]!.report!.remaining, 6378);
   const s = summarizeSettlementReports(results);
   assert.equal(s.totalRemaining, 6378);
-  assert.equal(s.byCurrency.USD.totalRemaining, 6378);
-  assert.equal(s.byCurrency.USD.reports, 1);
+  assert.equal(s.byCurrency.USD!.totalRemaining, 6378);
+  assert.equal(s.byCurrency.USD!.reports, 1);
   // The ledger runs over the full deposit, so the other totals still
   // read 10630 / 10630; only totalRemaining shows the locked remainder.
   assert.equal(s.totalDeposit, 10630);
@@ -85,15 +85,15 @@ test("USD/EUR mixed batch: remainders split per currency with no leakage", () =>
     partialInputs(fundedEscrow("r-mix-usd"), 4252, "USD"),
     partialInputs(fundedEscrow("r-mix-eur"), 3000, "EUR"),
   ]);
-  assert.equal(results[0].report!.remaining, 6378);
-  assert.equal(results[1].report!.remaining, 7630);
+  assert.equal(results[0]!.report!.remaining, 6378);
+  assert.equal(results[1]!.report!.remaining, 7630);
   const s = summarizeSettlementReports(results);
-  assert.equal(s.byCurrency.USD.totalRemaining, 6378);
-  assert.equal(s.byCurrency.EUR.totalRemaining, 7630);
+  assert.equal(s.byCurrency.USD!.totalRemaining, 6378);
+  assert.equal(s.byCurrency.EUR!.totalRemaining, 7630);
   // Top-level still sums raw figures across currencies (by design).
   assert.equal(s.totalRemaining, 14008);
   assert.equal(
-    s.byCurrency.USD.totalRemaining + s.byCurrency.EUR.totalRemaining,
+    s.byCurrency.USD!.totalRemaining + s.byCurrency.EUR!.totalRemaining,
     s.totalRemaining,
   );
 });
@@ -114,7 +114,7 @@ test("full-release report contributes 0 to totalRemaining", () => {
   );
   assert.equal(s.reports, 1);
   assert.equal(s.totalRemaining, 0);
-  assert.equal(s.byCurrency.USD.totalRemaining, 0);
+  assert.equal(s.byCurrency.USD!.totalRemaining, 0);
 });
 
 test("currency-less partial report lands in the UNSPECIFIED bucket", () => {
@@ -122,7 +122,7 @@ test("currency-less partial report lands in the UNSPECIFIED bucket", () => {
     buildSettlementReports([partialInputs(fundedEscrow("r-unspec"), 4252)]),
   );
   assert.deepEqual(Object.keys(s.byCurrency), [UNSPECIFIED_SETTLEMENT_CURRENCY]);
-  assert.equal(s.byCurrency.UNSPECIFIED.totalRemaining, 6378);
+  assert.equal(s.byCurrency.UNSPECIFIED!.totalRemaining, 6378);
   assert.equal(s.totalRemaining, 6378);
 });
 
@@ -144,7 +144,7 @@ test("error entries are excluded from totalRemaining", () => {
   assert.equal(s.errors, 1);
   assert.equal(s.reports, 1);
   assert.equal(s.totalRemaining, 6378);
-  assert.equal(s.byCurrency.USD.totalRemaining, 6378);
+  assert.equal(s.byCurrency.USD!.totalRemaining, 6378);
 });
 
 test("empty batch yields totalRemaining 0 and an empty byCurrency map", () => {
@@ -161,7 +161,7 @@ test("two partial releases sum: 6378 + 6378 = 12756", () => {
     ]),
   );
   assert.equal(s.totalRemaining, 12756);
-  assert.equal(s.byCurrency.USD.totalRemaining, 12756);
+  assert.equal(s.byCurrency.USD!.totalRemaining, 12756);
 });
 
 test("reading rule: totalDeposit - totalOutflow is 0 for a balanced partial report, totalRemaining is not", () => {
@@ -174,8 +174,8 @@ test("reading rule: totalDeposit - totalOutflow is 0 for a balanced partial repo
   // read of the still-locked money.
   assert.equal(s.totalDeposit - s.totalOutflow, 0);
   assert.equal(s.totalRemaining, 6378);
-  assert.equal(s.byCurrency.USD.totalDeposit - s.byCurrency.USD.totalOutflow, 0);
-  assert.equal(s.byCurrency.USD.totalRemaining, 6378);
+  assert.equal(s.byCurrency.USD!.totalDeposit - s.byCurrency.USD!.totalOutflow, 0);
+  assert.equal(s.byCurrency.USD!.totalRemaining, 6378);
 });
 
 test("mixed partial + full-release batch: only the partial report counts", () => {
@@ -197,7 +197,7 @@ test("mixed partial + full-release batch: only the partial report counts", () =>
   assert.equal(s.outcomes["partially-released"], 1);
   assert.equal(s.outcomes.released, 1);
   assert.equal(s.totalRemaining, 6378);
-  assert.equal(s.byCurrency.USD.totalRemaining, 6378);
+  assert.equal(s.byCurrency.USD!.totalRemaining, 6378);
   assert.equal(s.totalDeposit, 21260);
 });
 
@@ -234,5 +234,5 @@ test("report without a remaining field contributes 0, never NaN", () => {
   const s = summarizeSettlementReports([fakeReleasedWithoutRemaining("r-fake")]);
   assert.equal(s.totalRemaining, 0);
   assert.ok(Number.isFinite(s.totalRemaining));
-  assert.equal(s.byCurrency.UNSPECIFIED.totalRemaining, 0);
+  assert.equal(s.byCurrency.UNSPECIFIED!.totalRemaining, 0);
 });

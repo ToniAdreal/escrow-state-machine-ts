@@ -137,7 +137,7 @@ test("the third consecutive failure still dead-letters", () => {
   assert.equal(outbox.size, 1);
   assert.deepEqual(outbox.pending(), []);
   assert.equal(outbox.deadLetter().length, 1);
-  assert.equal(outbox.deadLetter()[0].attempts, 3);
+  assert.equal(outbox.deadLetter()[0]!.attempts, 3);
 });
 
 test("a success still clears the pair", () => {
@@ -175,7 +175,7 @@ test("retry runner failure path still records the re-delivery", async () => {
   );
   assert.equal(summary.attempted, 1);
   assert.equal(summary.stillPending, 1);
-  assert.equal(outbox.pending()[0].attempts, 2);
+  assert.equal(outbox.pending()[0]!.attempts, 2);
 });
 
 test("retry runner still records a throwing deliverOne instead of crashing", async () => {
@@ -192,6 +192,6 @@ test("retry runner still records a throwing deliverOne instead of crashing", asy
   });
   assert.equal(summary.attempted, 1);
   assert.equal(summary.stillPending, 1);
-  assert.equal(outbox.pending()[0].attempts, 2);
-  assert.equal(outbox.pending()[0].lastError, "connection reset");
+  assert.equal(outbox.pending()[0]!.attempts, 2);
+  assert.equal(outbox.pending()[0]!.lastError, "connection reset");
 });

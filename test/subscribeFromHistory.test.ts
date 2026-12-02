@@ -31,10 +31,10 @@ test("fromHistory: rebuild starts with zero listeners; source listener is not ca
   // (here: `note`) are absent on the rebuilt entries. That parse
   // asymmetry is out of scope for the subscription contract pinned here.
   assert.equal(rebuilt.history.length, source.history.length);
-  assert.equal(rebuilt.history[0].seq, source.history[0].seq);
-  assert.equal(rebuilt.history[0].event, source.history[0].event);
-  assert.equal(rebuilt.history[0].from, source.history[0].from);
-  assert.equal(rebuilt.history[0].to, source.history[0].to);
+  assert.equal(rebuilt.history[0]!.seq, source.history[0]!.seq);
+  assert.equal(rebuilt.history[0]!.event, source.history[0]!.event);
+  assert.equal(rebuilt.history[0]!.from, source.history[0]!.from);
+  assert.equal(rebuilt.history[0]!.to, source.history[0]!.to);
 
   // A dispatch on the rebuilt escrow must not notify the source's listener.
   rebuilt.dispatch("SUBMIT_MILESTONE");

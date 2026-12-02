@@ -75,7 +75,7 @@ describe("Escrow.fromHistory(id, history, { idempotencyKeys })", () => {
       "RELEASED",
     );
     assert.equal(restored.history.length, 4);
-    assert.equal(restored.history[3].seq, 4);
+    assert.equal(restored.history[3]!.seq, 4);
   });
 
   it("a failed dispatch does not consume the key", () => {

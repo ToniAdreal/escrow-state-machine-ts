@@ -20,13 +20,13 @@ import {
 test("FUND 10.005 is recorded as 10.01 (half-up)", () => {
   const escrow = new Escrow("e-norm-1");
   escrow.dispatch("FUND", "half-up", 10.005);
-  assert.equal(escrow.history[0].amount, 10.01);
+  assert.equal(escrow.history[0]!.amount, 10.01);
 });
 
 test("FUND 10.004 is recorded as 10.00 (half-down)", () => {
   const escrow = new Escrow("e-norm-2");
   escrow.dispatch("FUND", "half-down", 10.004);
-  assert.equal(escrow.history[0].amount, 10);
+  assert.equal(escrow.history[0]!.amount, 10);
 });
 
 test("top-up sums stay cent-clean: no sub-cent residue leaks from entries", () => {
@@ -39,15 +39,15 @@ test("top-up sums stay cent-clean: no sub-cent residue leaks from entries", () =
   // it at round2 comparison (#69). Normalization guarantees the recorded
   // entries are cent values, so the sum is cent-exact after one rounding.
   assert.equal(Math.round(total * 100) / 100, 0.3);
-  assert.equal(escrow.history[0].amount, 0.1);
-  assert.equal(escrow.history[1].amount, 0.2);
+  assert.equal(escrow.history[0]!.amount, 0.1);
+  assert.equal(escrow.history[1]!.amount, 0.2);
 });
 
 test("normalized amount feeds the deposit-cap check at cent precision", () => {
   const escrow = new Escrow("e-norm-4", { maxDeposit: 10000 });
   // 9999.996 normalizes to exactly 10000.00 — allowed, sitting on the cap.
   escrow.dispatch("FUND", "to the cap", 9999.996);
-  assert.equal(escrow.history[0].amount, 10000);
+  assert.equal(escrow.history[0]!.amount, 10000);
   // One more half-cent normalizes to 0.01 and pushes the total over the cap.
   assert.throws(
     () => escrow.dispatch("FUND", "dust over the cap", 0.005),
@@ -79,7 +79,7 @@ test("invalid amounts are still rejected before any normalization", () => {
 test("FUND without an amount is untouched by normalization", () => {
   const escrow = new Escrow("e-norm-7");
   escrow.dispatch("FUND", "amountless");
-  assert.equal(escrow.history[0].amount, undefined);
+  assert.equal(escrow.history[0]!.amount, undefined);
 });
 
 test("legacy sub-cent snapshot is still accepted without re-normalization", () => {
@@ -98,10 +98,10 @@ test("legacy sub-cent snapshot is still accepted without re-normalization", () =
       },
     ],
   });
-  assert.equal(legacy.history[0].amount, 10.005);
+  assert.equal(legacy.history[0]!.amount, 10.005);
   // And a follow-up FUND on the restored escrow is normalized.
   legacy.dispatch("FUND", "new", 10.004);
-  assert.equal(legacy.history[1].amount, 10);
+  assert.equal(legacy.history[1]!.amount, 10);
 });
 
 test("idempotency dedupe on the same key is unchanged by normalization", () => {
@@ -112,12 +112,12 @@ test("idempotency dedupe on the same key is unchanged by normalization", () => {
     "FUNDED",
   );
   assert.equal(escrow.history.length, 1);
-  assert.equal(escrow.history[0].amount, 10.01);
+  assert.equal(escrow.history[0]!.amount, 10.01);
 });
 
 test("toJSON/fromJSON round-trips the normalized amount", () => {
   const escrow = new Escrow("e-norm-10");
   escrow.dispatch("FUND", "half-up", 10.005);
   const restored = Escrow.fromJSON(escrow.toJSON());
-  assert.equal(restored.history[0].amount, 10.01);
+  assert.equal(restored.history[0]!.amount, 10.01);
 });

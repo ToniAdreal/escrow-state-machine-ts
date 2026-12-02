@@ -75,7 +75,7 @@ function toppedUpDisputedEscrow(id: string): Escrow {
 /** Quorum with the first `n` signers approved (5/9 rule). */
 function quorumWith(n: number) {
   const quorum = createQuorum({ threshold: 5, signers: SIGNERS });
-  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]);
+  for (let i = 0; i < n; i++) quorum.approve(SIGNERS[i]!);
   return quorum;
 }
 
@@ -121,8 +121,8 @@ test("below-quorum release arbitration is rejected and builds no settlement", ()
   );
   assert.equal(escrow.state, "DISPUTED");
   assert.equal(escrow.history.length, historyBefore);
-  assert.equal(escrow.history[escrow.history.length - 1].event, "DISPUTE");
-  assert.ok(!(escrow.history[escrow.history.length - 1].note ?? "").includes("quorum"));
+  assert.equal(escrow.history[escrow.history.length - 1]!.event, "DISPUTE");
+  assert.ok(!(escrow.history[escrow.history.length - 1]!.note ?? "").includes("quorum"));
   // A still-DISPUTED escrow has no settlement: the report builder
   // refuses, so the top-up total settles nothing yet.
   assert.throws(
@@ -144,17 +144,17 @@ test("below-quorum refund rejection consumes nothing: the 5th approval retries c
 
   // Gathering the 5th approval afterwards lets the same escrow
   // arbitrate with no seq gap and no trace of the failed attempt.
-  quorum.approve(SIGNERS[4]);
+  quorum.approve(SIGNERS[4]!);
   const state = dispatchArbitration(escrow, quorum, "refund");
   assert.equal(state, "REFUNDED");
   assert.equal(escrow.state, "REFUNDED");
   assert.equal(escrow.history.length, 4);
   const last = escrow.history[escrow.history.length - 1];
-  assert.equal(last.seq, 4);
-  assert.equal(last.event, "ARBITRATE_REFUND");
-  assert.equal(last.from, "DISPUTED");
-  assert.equal(last.to, "REFUNDED");
-  assert.equal(last.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
+  assert.equal(last!.seq, 4);
+  assert.equal(last!.event, "ARBITRATE_REFUND");
+  assert.equal(last!.from, "DISPUTED");
+  assert.equal(last!.to, "REFUNDED");
+  assert.equal(last!.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
 });
 
 test("reached-quorum release settles the topped-up total with the 5% split", () => {
@@ -163,10 +163,10 @@ test("reached-quorum release settles the topped-up total with the 5% split", () 
   assert.equal(state, "RELEASED");
   assert.equal(escrow.state, "RELEASED");
   const last = escrow.history[escrow.history.length - 1];
-  assert.equal(last.event, "ARBITRATE_RELEASE");
-  assert.equal(last.from, "DISPUTED");
-  assert.equal(last.to, "RELEASED");
-  assert.equal(last.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
+  assert.equal(last!.event, "ARBITRATE_RELEASE");
+  assert.equal(last!.from, "DISPUTED");
+  assert.equal(last!.to, "RELEASED");
+  assert.equal(last!.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
 
   const report = buildSettlementReport(inputsFor(escrow));
   assert.equal(report.outcome, "released");
@@ -205,8 +205,8 @@ test("reached-quorum refund returns the full topped-up total to the sponsor", ()
   assert.equal(state, "REFUNDED");
   assert.equal(escrow.state, "REFUNDED");
   const last = escrow.history[escrow.history.length - 1];
-  assert.equal(last.event, "ARBITRATE_REFUND");
-  assert.equal(last.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
+  assert.equal(last!.event, "ARBITRATE_REFUND");
+  assert.equal(last!.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
 
   const report = buildSettlementReport(inputsFor(escrow));
   assert.equal(report.outcome, "refunded");
@@ -247,8 +247,8 @@ test("quorum threshold is independent of the locked total", () => {
   assert.equal(escrow.state, "DISPUTED");
   assert.equal(escrow.history.length, 3);
 
-  quorum.approve(SIGNERS[4]);
+  quorum.approve(SIGNERS[4]!);
   assert.equal(dispatchArbitration(escrow, quorum, "release"), "RELEASED");
   assert.equal(escrow.state, "RELEASED");
-  assert.equal(escrow.history[escrow.history.length - 1].note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
+  assert.equal(escrow.history[escrow.history.length - 1]!.note, "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]");
 });

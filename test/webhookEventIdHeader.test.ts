@@ -109,11 +109,11 @@ test("single delivery: X-Event-Id header equals the body eventId", async () => {
       assert.deepEqual(result, { status: 200, attempts: 1 });
       assert.equal(received.length, 1);
       const [req] = received;
-      assert.equal(req.headers["x-event-id"], "evt-567-single");
-      assert.equal(req.headers["x-signature"], signed.signature);
-      const body = JSON.parse(req.body) as { eventId: string };
+      assert.equal(req!.headers["x-event-id"], "evt-567-single");
+      assert.equal(req!.headers["x-signature"], signed.signature);
+      const body = JSON.parse(req!.body) as { eventId: string };
       assert.equal(body.eventId, "evt-567-single");
-      assert.equal(req.headers["x-event-id"], body.eventId);
+      assert.equal(req!.headers["x-event-id"], body.eventId);
     },
   );
 });
@@ -188,8 +188,8 @@ test("distinct deliveries carry distinct X-Event-Id values", async () => {
         allowInsecureHttp: true,
       });
       assert.equal(received.length, 2);
-      assert.equal(received[0].headers["x-event-id"], "evt-567-first");
-      assert.equal(received[1].headers["x-event-id"], "evt-567-second");
+      assert.equal(received[0]!.headers["x-event-id"], "evt-567-first");
+      assert.equal(received[1]!.headers["x-event-id"], "evt-567-second");
     },
   );
 });
@@ -209,14 +209,14 @@ test("header is a transport hint only: a wrong header does not break body verifi
       // receiver must never trust the header over the verified body.
       assert.ok(
         verifySettlementWebhook(
-          req.body,
-          String(req.headers["x-signature"]),
+          req!.body,
+          String(req!.headers["x-signature"]),
           SECRET,
         ),
       );
-      const body = JSON.parse(req.body) as { eventId: string };
+      const body = JSON.parse(req!.body) as { eventId: string };
       assert.equal(body.eventId, "evt-567-hint");
-      assert.equal(req.headers["x-event-id"], body.eventId);
+      assert.equal(req!.headers["x-event-id"], body.eventId);
     },
   );
 });
@@ -251,10 +251,10 @@ test("fan-out: a failing endpoint does not block the other's X-Event-Id", async 
       assert.equal(out.failed, 1);
       const ledger = received.filter((r) => r.path === "/ledger");
       assert.equal(ledger.length, 1);
-      assert.equal(ledger[0].headers["x-event-id"], "evt-567-partial");
+      assert.equal(ledger[0]!.headers["x-event-id"], "evt-567-partial");
       const broken = received.filter((r) => r.path === "/broken");
       assert.equal(broken.length, 1);
-      assert.equal(broken[0].headers["x-event-id"], "evt-567-partial");
+      assert.equal(broken[0]!.headers["x-event-id"], "evt-567-partial");
     },
   );
 });

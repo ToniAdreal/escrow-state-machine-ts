@@ -133,11 +133,11 @@ function buildBatch(): BuiltBatch {
     inputsFor(exp),
     inputsFor(open),
   ]);
-  assert.equal(reports[0].report?.outcome, "released");
-  assert.equal(reports[1].report?.outcome, "refunded");
-  assert.equal(reports[2].report?.outcome, "expired");
-  assert.equal(reports[3].report, undefined);
-  assert.match(reports[3].error ?? "", /no settlement has happened yet/);
+  assert.equal(reports[0]!.report?.outcome, "released");
+  assert.equal(reports[1]!.report?.outcome, "refunded");
+  assert.equal(reports[2]!.report?.outcome, "expired");
+  assert.equal(reports[3]!.report, undefined);
+  assert.match(reports[3]!.error ?? "", /no settlement has happened yet/);
 
   const eventIds: string[] = [];
   let counter = 0;
@@ -153,8 +153,8 @@ function buildBatch(): BuiltBatch {
   // The non-terminal entry consumed no eventId: exactly three issued.
   assert.equal(counter, 3);
   assert.deepEqual(eventIds, ["evt-batch-1", "evt-batch-2", "evt-batch-3"]);
-  assert.equal(webhooks[3].webhook, undefined);
-  assert.match(webhooks[3].error ?? "", /no settlement has happened yet/);
+  assert.equal(webhooks[3]!.webhook, undefined);
+  assert.match(webhooks[3]!.error ?? "", /no settlement has happened yet/);
   return { reports, webhooks, eventIds };
 }
 
@@ -218,11 +218,11 @@ test("batch webhooks fan out to four endpoints: shared bodies, per-endpoint secr
   const stub = installStubFetch(() => 200);
   try {
     for (let i = 0; i < 3; i++) {
-      const report = reports[i].report;
+      const report = reports[i]!.report;
       assert.ok(report, `report ${i} must exist`);
       const out = await deliverSettlementWebhookToMany(report, eps, {
         now: FIXED_NOW,
-        eventId: eventIds[i],
+        eventId: eventIds[i]!,
         backoffMs: 1,
       });
       assert.equal(out.delivered, 4);
@@ -246,32 +246,32 @@ test("batch webhooks fan out to four endpoints: shared bodies, per-endpoint secr
   // under that endpoint's own secret; headers carry the built id.
   const dedupes = eps.map(() => new SettlementEventDedupe());
   for (let e = 0; e < eps.length; e++) {
-    const mine = stub.calls.filter((c) => c.url === eps[e].url);
+    const mine = stub.calls.filter((c) => c.url === eps[e]!.url);
     assert.equal(mine.length, 3);
     for (let i = 0; i < 3; i++) {
-      const built = webhooks[i].webhook;
+      const built = webhooks[i]!.webhook;
       assert.ok(built, `webhook ${i} must exist`);
-      assert.equal(mine[i].body, JSON.stringify(built.payload));
-      assert.equal(mine[i].eventIdHeader, eventIds[i]);
-      assert.equal(mine[i].idempotencyHeader, eventIds[i]);
+      assert.equal(mine[i]!.body, JSON.stringify(built.payload));
+      assert.equal(mine[i]!.eventIdHeader, eventIds[i]);
+      assert.equal(mine[i]!.idempotencyHeader, eventIds[i]);
       assert.equal(
-        verifySettlementWebhook(mine[i].body, mine[i].signature, ENDPOINT_SECRETS[e]),
+        verifySettlementWebhook(mine[i]!.body, mine[i]!.signature, ENDPOINT_SECRETS[e]!),
         true,
       );
       for (let other = 0; other < ENDPOINT_SECRETS.length; other++) {
         if (other !== e) {
           assert.equal(
-            verifySettlementWebhook(mine[i].body, mine[i].signature, ENDPOINT_SECRETS[other]),
+            verifySettlementWebhook(mine[i]!.body, mine[i]!.signature, ENDPOINT_SECRETS[other]!),
             false,
           );
         }
       }
       // Receiver flow: verify first, then dedupe — first sighting.
-      assert.equal(dedupes[e].checkAndRecord(eventIds[i]), false);
+      assert.equal(dedupes[e]!.checkAndRecord(eventIds[i]!), false);
     }
     // After all three, every eventId is now recorded at this endpoint.
     for (const id of eventIds) {
-      assert.equal(dedupes[e].checkAndRecord(id), true);
+      assert.equal(dedupes[e]!.checkAndRecord(id), true);
     }
   }
 });
@@ -279,16 +279,16 @@ test("batch webhooks fan out to four endpoints: shared bodies, per-endpoint secr
 test("one endpoint 500-then-200: retry isolated to that endpoint and settlement", async () => {
   const { reports, eventIds } = buildBatch();
   const eps = endpoints();
-  const flakyUrl = eps[1].url;
+  const flakyUrl = eps[1]!.url;
   // Only the flaky endpoint's very first fetch call fails; every
   // other call (including its later settlements) answers 200.
   const stub = installStubFetch((url, callIndex) =>
     url === flakyUrl && callIndex === 0 ? 500 : 200,
   );
   try {
-    const first = await deliverSettlementWebhookToMany(reports[0].report!, eps, {
+    const first = await deliverSettlementWebhookToMany(reports[0]!.report!, eps, {
       now: FIXED_NOW,
-      eventId: eventIds[0],
+      eventId: eventIds[0]!,
       backoffMs: 1,
     });
     assert.equal(first.delivered, 4);
@@ -305,9 +305,9 @@ test("one endpoint 500-then-200: retry isolated to that endpoint and settlement"
     // Later settlements: the flaky endpoint is healthy again, so
     // every endpoint is back to a single attempt.
     for (let i = 1; i < 3; i++) {
-      const out = await deliverSettlementWebhookToMany(reports[i].report!, eps, {
+      const out = await deliverSettlementWebhookToMany(reports[i]!.report!, eps, {
         now: FIXED_NOW,
-        eventId: eventIds[i],
+        eventId: eventIds[i]!,
         backoffMs: 1,
       });
       assert.equal(out.delivered, 4);
@@ -330,9 +330,9 @@ test("re-delivering the same batch: delivery still succeeds, receivers flag dupl
   try {
     const deliverBatch = async () => {
       for (let i = 0; i < 3; i++) {
-        const out = await deliverSettlementWebhookToMany(reports[i].report!, eps, {
+        const out = await deliverSettlementWebhookToMany(reports[i]!.report!, eps, {
           now: FIXED_NOW,
-          eventId: eventIds[i],
+          eventId: eventIds[i]!,
           backoffMs: 1,
         });
         assert.equal(out.delivered, 4);
@@ -344,12 +344,12 @@ test("re-delivering the same batch: delivery still succeeds, receivers flag dupl
     assert.equal(firstRound.length, 12);
     // Receiver flow on round one: verify, then first sighting.
     for (let e = 0; e < eps.length; e++) {
-      for (const call of firstRound.filter((c) => c.url === eps[e].url)) {
+      for (const call of firstRound.filter((c) => c.url === eps[e]!.url)) {
         assert.equal(
-          verifySettlementWebhook(call.body, call.signature, ENDPOINT_SECRETS[e]),
+          verifySettlementWebhook(call.body, call.signature, ENDPOINT_SECRETS[e]!),
           true,
         );
-        assert.equal(dedupes[e].checkAndRecord(JSON.parse(call.body).eventId), false);
+        assert.equal(dedupes[e]!.checkAndRecord(JSON.parse(call.body).eventId), false);
       }
     }
 
@@ -359,12 +359,12 @@ test("re-delivering the same batch: delivery still succeeds, receivers flag dupl
     // Delivery still reports success (the wire succeeded), but the
     // receivers must now treat every copy as a duplicate replay.
     for (let e = 0; e < eps.length; e++) {
-      for (const call of secondRound.filter((c) => c.url === eps[e].url)) {
+      for (const call of secondRound.filter((c) => c.url === eps[e]!.url)) {
         assert.equal(
-          verifySettlementWebhook(call.body, call.signature, ENDPOINT_SECRETS[e]),
+          verifySettlementWebhook(call.body, call.signature, ENDPOINT_SECRETS[e]!),
           true,
         );
-        assert.equal(dedupes[e].checkAndRecord(JSON.parse(call.body).eventId), true);
+        assert.equal(dedupes[e]!.checkAndRecord(JSON.parse(call.body).eventId), true);
       }
     }
     // Second-round bodies are byte-identical to the first round's:

@@ -83,14 +83,14 @@ test("enabled: RELEASE with a settlementRef passes and records it verbatim", () 
     settlementRef: "0xabc123",
   });
   assert.equal(e.state, "RELEASED");
-  assert.equal(e.history[e.history.length - 1].settlementRef, "0xabc123");
+  assert.equal(e.history[e.history.length - 1]!.settlementRef, "0xabc123");
 });
 
 test("disabled by default: RELEASE without a ref stays legal", () => {
   const e = toVerified("rs-3");
   e.dispatch("RELEASE");
   assert.equal(e.state, "RELEASED");
-  assert.equal(e.history[e.history.length - 1].settlementRef, undefined);
+  assert.equal(e.history[e.history.length - 1]!.settlementRef, undefined);
 });
 
 test("explicit false: RELEASE without a ref stays legal", () => {
@@ -176,7 +176,7 @@ test("rejected dispatch consumes no idempotency key and leaves no seq gap", () =
   });
   assert.equal(e.state, "RELEASED");
   assert.equal(e.history.length, before + 1);
-  assert.equal(e.history[e.history.length - 1].seq, before + 1);
+  assert.equal(e.history[e.history.length - 1]!.seq, before + 1);
 });
 
 test("duplicate delivery is a no-op even when the gate is on (backlog #1508)", () => {
@@ -231,7 +231,7 @@ test("fromJSON() restores the switch: gate still enforced after restore", () => 
   });
   assert.equal(restored.state, "RELEASED");
   assert.equal(
-    restored.history[restored.history.length - 1].settlementRef,
+    restored.history[restored.history.length - 1]!.settlementRef,
     "tx-12",
   );
 });

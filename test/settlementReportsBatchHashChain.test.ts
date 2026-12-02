@@ -87,20 +87,20 @@ test("intact chained batch: both reports match the single-escrow reports entry f
   const inputs = [inputsFor(released), inputsFor(refunded)];
   const results = buildSettlementReports(inputs);
   assert.deepEqual(results.map((r) => r.escrowId), ["h-rel", "h-ref"]);
-  assert.equal(results[0].error, undefined);
-  assert.equal(results[1].error, undefined);
-  assert.equal(results[0].report?.outcome, "released");
-  assert.equal(results[0].report?.releasePath, "VERIFY_PASS → RELEASE");
-  assert.equal(results[1].report?.outcome, "refunded");
-  assert.equal(results[1].report?.releasePath, undefined);
+  assert.equal(results[0]!.error, undefined);
+  assert.equal(results[1]!.error, undefined);
+  assert.equal(results[0]!.report?.outcome, "released");
+  assert.equal(results[0]!.report?.releasePath, "VERIFY_PASS → RELEASE");
+  assert.equal(results[1]!.report?.outcome, "refunded");
+  assert.equal(results[1]!.report?.releasePath, undefined);
   // Batch entries are exactly the single-escrow reports.
   for (let i = 0; i < inputs.length; i++) {
-    assert.deepEqual(results[i].report, buildSettlementReport(inputs[i]));
+    assert.deepEqual(results[i]!.report, buildSettlementReport(inputs[i]!));
   }
   // The reports carry no hash-chain field: chain state lives in the
   // histories above, not in the report objects.
-  assert.equal((results[0].report as unknown as Record<string, unknown>).hash, undefined);
-  assert.equal((results[1].report as unknown as Record<string, unknown>).prevHash, undefined);
+  assert.equal((results[0]!.report as unknown as Record<string, unknown>).hash, undefined);
+  assert.equal((results[1]!.report as unknown as Record<string, unknown>).prevHash, undefined);
 
   const summary = summarizeSettlementReports(results);
   assert.equal(summary.total, 2);
@@ -117,19 +117,19 @@ test("tampered FUND amount in one escrow: only that entry errors, companion repo
   const released = releasedEscrow("h-tamper-rel");
   const refunded = refundedEscrow("h-tamper-ref");
   const tampered = cloneHistory(released.history);
-  tampered[0].amount = 1; // attacker shrinks the locked deposit
+  tampered[0]!.amount = 1; // attacker shrinks the locked deposit
   assert.equal(verifyHistoryChain(tampered), false);
 
   const results = buildSettlementReports([inputsFor(released, tampered), inputsFor(refunded)]);
   assert.deepEqual(results.map((r) => r.escrowId), ["h-tamper-rel", "h-tamper-ref"]);
-  assert.equal(results[0].report, undefined);
-  assert.match(results[0].error ?? "", /hash chain/);
-  assert.equal(results[1].error, undefined);
-  assert.deepEqual(results[1].report, buildSettlementReport(inputsFor(refunded)));
-  assert.equal(results[1].report?.outcome, "refunded");
-  assert.equal(results[1].report?.balanced, true);
+  assert.equal(results[0]!.report, undefined);
+  assert.match(results[0]!.error ?? "", /hash chain/);
+  assert.equal(results[1]!.error, undefined);
+  assert.deepEqual(results[1]!.report, buildSettlementReport(inputsFor(refunded)));
+  assert.equal(results[1]!.report?.outcome, "refunded");
+  assert.equal(results[1]!.report?.balanced, true);
   // The tamper touched only the clone: the live escrow is untouched.
-  assert.equal(released.history[0].amount, 10630);
+  assert.equal(released.history[0]!.amount, 10630);
   assert.equal(verifyHistoryChain(released.history), true);
 });
 
@@ -141,10 +141,10 @@ test("deleted middle entry in one escrow: only that entry errors, companion repo
   assert.equal(verifyHistoryChain(gapped), false);
 
   const results = buildSettlementReports([inputsFor(released), inputsFor(refunded, gapped)]);
-  assert.equal(results[0].error, undefined);
-  assert.deepEqual(results[0].report, buildSettlementReport(inputsFor(released)));
-  assert.equal(results[1].report, undefined);
-  assert.match(results[1].error ?? "", /hash chain/);
+  assert.equal(results[0]!.error, undefined);
+  assert.deepEqual(results[0]!.report, buildSettlementReport(inputsFor(released)));
+  assert.equal(results[1]!.report, undefined);
+  assert.match(results[1]!.error ?? "", /hash chain/);
 });
 
 test("mixed chained/hashless history in one escrow: only that entry errors, companion report intact", () => {
@@ -156,10 +156,10 @@ test("mixed chained/hashless history in one escrow: only that entry errors, comp
   assert.equal(verifyHistoryChain(mixed), false);
 
   const results = buildSettlementReports([inputsFor(released, mixed), inputsFor(refunded)]);
-  assert.equal(results[0].report, undefined);
-  assert.match(results[0].error ?? "", /hash chain/);
-  assert.equal(results[1].error, undefined);
-  assert.deepEqual(results[1].report, buildSettlementReport(inputsFor(refunded)));
+  assert.equal(results[0]!.report, undefined);
+  assert.match(results[0]!.error ?? "", /hash chain/);
+  assert.equal(results[1]!.error, undefined);
+  assert.deepEqual(results[1]!.report, buildSettlementReport(inputsFor(refunded)));
 });
 
 test("legacy hashless batch passes through: both reports match the single hashless reports", () => {
@@ -177,12 +177,12 @@ test("legacy hashless batch passes through: both reports match the single hashle
 
   const inputs = [inputsFor(released, legacyReleased), inputsFor(refunded, legacyRefunded)];
   const results = buildSettlementReports(inputs);
-  assert.equal(results[0].error, undefined);
-  assert.equal(results[1].error, undefined);
-  assert.equal(results[0].report?.outcome, "released");
-  assert.equal(results[1].report?.outcome, "refunded");
+  assert.equal(results[0]!.error, undefined);
+  assert.equal(results[1]!.error, undefined);
+  assert.equal(results[0]!.report?.outcome, "released");
+  assert.equal(results[1]!.report?.outcome, "refunded");
   for (let i = 0; i < inputs.length; i++) {
-    assert.deepEqual(results[i].report, buildSettlementReport(inputs[i]));
+    assert.deepEqual(results[i]!.report, buildSettlementReport(inputs[i]!));
   }
 });
 
@@ -190,7 +190,7 @@ test("summary totals unchanged by a tampered entry: tampered escrow contributes 
   const released = releasedEscrow("h-sum-rel");
   const refunded = refundedEscrow("h-sum-ref");
   const tampered = cloneHistory(released.history);
-  tampered[2] = { ...tampered[2], note: "tampered" };
+  tampered[2] = { ...tampered[2]!, note: "tampered" };
   assert.equal(verifyHistoryChain(tampered), false);
 
   const tamperedResults = buildSettlementReports([inputsFor(released, tampered), inputsFor(refunded)]);
@@ -208,7 +208,7 @@ test("summary totals unchanged by a tampered entry: tampered escrow contributes 
   assert.deepEqual(tamperedSummary.parties, companionSummary.parties);
   assert.equal(tamperedSummary.totalDeposit, 10630);
   assert.equal(tamperedSummary.balanced, true);
-  assert.deepEqual(tamperedResults[1].report, companionOnly[0].report);
+  assert.deepEqual(tamperedResults[1]!.report, companionOnly[0]!.report);
 });
 
 test("batch purity: reporting chained, tampered-clone and legacy batches changes no escrow state or history", () => {
@@ -217,7 +217,7 @@ test("batch purity: reporting chained, tampered-clone and legacy batches changes
   const escrows = [released, refunded];
   const before = escrows.map((e) => JSON.stringify({ state: e.state, history: e.history }));
   const tampered = cloneHistory(released.history);
-  tampered[0].amount = 1;
+  tampered[0]!.amount = 1;
   buildSettlementReports([inputsFor(released, tampered), inputsFor(refunded)]);
   buildSettlementReports([inputsFor(released, stripChain(released.history)), inputsFor(refunded)]);
   summarizeSettlementReports(buildSettlementReports([inputsFor(released), inputsFor(refunded)]));

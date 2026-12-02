@@ -99,11 +99,11 @@ test("batch reports pipe into batch webhooks: outcomes match, non-terminal error
     inputsFor(exp),
     inputsFor(open),
   ]);
-  assert.equal(reports[0].report?.outcome, "released");
-  assert.equal(reports[1].report?.outcome, "refunded");
-  assert.equal(reports[2].report?.outcome, "expired");
-  assert.equal(reports[3].report, undefined);
-  assert.match(reports[3].error ?? "", /no settlement has happened yet/);
+  assert.equal(reports[0]!.report?.outcome, "released");
+  assert.equal(reports[1]!.report?.outcome, "refunded");
+  assert.equal(reports[2]!.report?.outcome, "expired");
+  assert.equal(reports[3]!.report, undefined);
+  assert.match(reports[3]!.error ?? "", /no settlement has happened yet/);
 
   let counter = 0;
   const webhooks = buildSettlementWebhooks(reports, {
@@ -120,13 +120,13 @@ test("batch reports pipe into batch webhooks: outcomes match, non-terminal error
   assert.equal(counter, 3);
 
   for (let i = 0; i < 3; i++) {
-    const webhook = webhooks[i].webhook;
-    assert.ok(webhook, `expected a webhook for ${reports[i].escrowId}`);
-    assert.equal(webhooks[i].error, undefined);
+    const webhook = webhooks[i]!.webhook;
+    assert.ok(webhook, `expected a webhook for ${reports[i]!.escrowId}`);
+    assert.equal(webhooks[i]!.error, undefined);
     assert.equal(webhook.payload.event, "escrow.settled");
-    assert.equal(webhook.payload.escrowId, reports[i].escrowId);
-    assert.equal(webhook.payload.outcome, reports[i].report?.outcome);
-    assert.equal(webhook.payload.deposit, reports[i].report?.deposit.deposit);
+    assert.equal(webhook.payload.escrowId, reports[i]!.escrowId);
+    assert.equal(webhook.payload.outcome, reports[i]!.report?.outcome);
+    assert.equal(webhook.payload.deposit, reports[i]!.report?.deposit.deposit);
     assert.equal(webhook.payload.eventId, `evt-${i + 1}`);
     assert.equal(webhook.payload.at, FIXED_NOW);
     assert.match(webhook.signature, /^sha256=[0-9a-f]{64}$/);
@@ -142,15 +142,15 @@ test("batch reports pipe into batch webhooks: outcomes match, non-terminal error
 
   // Released carries its path; refunded/expired omit the key entirely.
   assert.equal(
-    webhooks[0].webhook?.payload.releasePath,
+    webhooks[0]!.webhook?.payload.releasePath,
     "VERIFY_PASS → RELEASE",
   );
-  assert.equal("releasePath" in (webhooks[1].webhook?.payload ?? {}), false);
-  assert.equal("releasePath" in (webhooks[2].webhook?.payload ?? {}), false);
+  assert.equal("releasePath" in (webhooks[1]!.webhook?.payload ?? {}), false);
+  assert.equal("releasePath" in (webhooks[2]!.webhook?.payload ?? {}), false);
 
   // The non-terminal item's error is forwarded unchanged, with no webhook.
-  assert.equal(webhooks[3].webhook, undefined);
-  assert.equal(webhooks[3].error, reports[3].error);
+  assert.equal(webhooks[3]!.webhook, undefined);
+  assert.equal(webhooks[3]!.error, reports[3]!.error);
 });
 
 test("per-item secrets: a webhook verifies under its own escrow's secret, not another's", () => {
@@ -164,7 +164,7 @@ test("per-item secrets: a webhook verifies under its own escrow's secret, not an
 
   const webhooks = reports.map((r, i) =>
     buildSettlementWebhook(r.report!, {
-      secret: secrets[i],
+      secret: secrets[i]!,
       now: FIXED_NOW,
       eventId: `sec-evt-${i + 1}`,
     }),
@@ -172,14 +172,14 @@ test("per-item secrets: a webhook verifies under its own escrow's secret, not an
 
   for (let i = 0; i < 3; i++) {
     assert.equal(
-      verifySettlementWebhook(webhooks[i].payload, webhooks[i].signature, secrets[i]),
+      verifySettlementWebhook(webhooks[i]!.payload, webhooks[i]!.signature, secrets[i]!),
       true,
       `webhook ${i} must verify under its own secret`,
     );
     for (let j = 0; j < 3; j++) {
       if (j === i) continue;
       assert.equal(
-        verifySettlementWebhook(webhooks[i].payload, webhooks[i].signature, secrets[j]),
+        verifySettlementWebhook(webhooks[i]!.payload, webhooks[i]!.signature, secrets[j]!),
         false,
         `webhook ${i} must not verify under escrow ${j}'s secret`,
       );

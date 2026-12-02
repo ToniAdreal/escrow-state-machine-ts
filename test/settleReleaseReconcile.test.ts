@@ -151,9 +151,9 @@ test("ledger one cent short of the release lands in amountMismatch, not matched"
   ]);
   assert.deepEqual(result.matched, []);
   assert.equal(result.amountMismatch.length, 1);
-  assert.equal(result.amountMismatch[0].report.escrowId, "esc-release-short");
-  assert.equal(result.amountMismatch[0].reportAmount, 10630);
-  assert.equal(result.amountMismatch[0].ledgerAmount, 10629.99);
+  assert.equal(result.amountMismatch[0]!.report.escrowId, "esc-release-short");
+  assert.equal(result.amountMismatch[0]!.reportAmount, 10630);
+  assert.equal(result.amountMismatch[0]!.ledgerAmount, 10629.99);
   assert.deepEqual(result.currencyMismatch, []);
 });
 
@@ -164,8 +164,8 @@ test("ledger one cent over the release lands in amountMismatch, not matched", ()
   ]);
   assert.deepEqual(result.matched, []);
   assert.equal(result.amountMismatch.length, 1);
-  assert.equal(result.amountMismatch[0].reportAmount, 1100);
-  assert.equal(result.amountMismatch[0].ledgerAmount, 1100.01);
+  assert.equal(result.amountMismatch[0]!.reportAmount, 1100);
+  assert.equal(result.amountMismatch[0]!.ledgerAmount, 1100.01);
 });
 
 test("release report with no ledger row lands in reportOnly", () => {
@@ -191,9 +191,9 @@ test("currency disagreement lands in currencyMismatch even when amounts also dis
   assert.deepEqual(result.matched, []);
   assert.deepEqual(result.amountMismatch, []);
   assert.equal(result.currencyMismatch.length, 1);
-  assert.equal(result.currencyMismatch[0].report, report);
-  assert.equal(result.currencyMismatch[0].reportCurrency, "USD");
-  assert.equal(result.currencyMismatch[0].ledgerCurrency, "EUR");
+  assert.equal(result.currencyMismatch[0]!.report, report);
+  assert.equal(result.currencyMismatch[0]!.reportCurrency, "USD");
+  assert.equal(result.currencyMismatch[0]!.ledgerCurrency, "EUR");
 });
 
 test("referral credits flow through the release report and reconcile matched", () => {

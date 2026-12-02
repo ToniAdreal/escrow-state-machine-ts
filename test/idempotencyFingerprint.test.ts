@@ -286,7 +286,7 @@ describe("dispatch idempotency-key fingerprints (backlog #1508)", () => {
     });
     assert.equal(returned, "FUNDED");
     assert.equal(escrow.history.length, 2);
-    assert.equal(escrow.history[1].note, "first attempt");
+    assert.equal(escrow.history[1]!.note, "first attempt");
   });
 
   it("same key, same dispatch, different at still no-ops (at is excluded from the fingerprint)", () => {
@@ -303,7 +303,7 @@ describe("dispatch idempotency-key fingerprints (backlog #1508)", () => {
     });
     assert.equal(returned, "FUNDED");
     assert.equal(escrow.history.length, 2);
-    assert.equal(escrow.history[1].at, T1);
+    assert.equal(escrow.history[1]!.at, T1);
   });
 
   it("amounts compare by recorded cents, not by raw sub-cent input", () => {
@@ -311,7 +311,7 @@ describe("dispatch idempotency-key fingerprints (backlog #1508)", () => {
     escrow.dispatch("FUND", "sub-cent top-up", 100.015, {
       idempotencyKey: "k",
     });
-    assert.equal(escrow.history[1].amount, 100.02);
+    assert.equal(escrow.history[1]!.amount, 100.02);
     // A different raw input that records the same cent value is the
     // same dispatch.
     assert.equal(

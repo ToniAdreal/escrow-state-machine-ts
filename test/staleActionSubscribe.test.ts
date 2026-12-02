@@ -86,18 +86,18 @@ describe("actOnStaleEscrows x subscribe", () => {
       BUDGET,
       NOW
     );
-    assert.equal(result.acted, true);
-    assert.equal(result.error, undefined);
+    assert.equal(result!.acted, true);
+    assert.equal(result!.error, undefined);
     assert.equal(escrow.state, "EXPIRED");
     assert.equal(seen.length, 1);
-    assert.equal(seen[0].event, "EXPIRE");
-    assert.equal(seen[0].from, "FUNDED");
-    assert.equal(seen[0].to, "EXPIRED");
+    assert.equal(seen[0]!.event, "EXPIRE");
+    assert.equal(seen[0]!.from, "FUNDED");
+    assert.equal(seen[0]!.to, "EXPIRED");
     const last = escrow.history[escrow.history.length - 1];
-    assert.equal(last.seq, 2);
-    assert.deepEqual(seen[0].entry, last);
-    assert.ok(Object.isFrozen(seen[0].entry));
-    assert.deepEqual(result.entry, last);
+    assert.equal(last!.seq, 2);
+    assert.deepEqual(seen[0]!.entry, last);
+    assert.ok(Object.isFrozen(seen[0]!.entry));
+    assert.deepEqual(result!.entry, last);
   });
 
   it("batch: only acted escrows notify once each; fresh and terminal escrows stay silent", () => {
@@ -121,9 +121,9 @@ describe("actOnStaleEscrows x subscribe", () => {
     );
     assert.ok(results.every((r) => r.acted && r.error === undefined));
     assert.equal(seenA.length, 1);
-    assert.equal(seenA[0].event, "EXPIRE");
+    assert.equal(seenA[0]!.event, "EXPIRE");
     assert.equal(seenB.length, 1);
-    assert.equal(seenB[0].event, "EXPIRE");
+    assert.equal(seenB[0]!.event, "EXPIRE");
     assert.equal(seenFresh.length, 0);
     assert.equal(seenTerminal.length, 0);
     assert.equal(staleA.state, "EXPIRED");
@@ -152,23 +152,23 @@ describe("actOnStaleEscrows x subscribe", () => {
     );
     assert.equal(results.length, 2);
     const blocked = results[0];
-    assert.equal(blocked.acted, false);
+    assert.equal(blocked!.acted, false);
     assert.equal(
-      blocked.error,
+      blocked!.error,
       'actor not authorized for EXPIRE: "watchdog" is not in [ops-lead]'
     );
-    assert.equal("entry" in blocked, false);
+    assert.equal("entry" in blocked!, false);
     assert.equal(seenGated.length, 0);
-    assert.equal(blocked.escrow.state, "FUNDED");
-    assert.equal(blocked.escrow.history.length, 1);
+    assert.equal(blocked!.escrow.state, "FUNDED");
+    assert.equal(blocked!.escrow.history.length, 1);
     const ok = results[1];
-    assert.equal(ok.acted, true);
-    assert.equal(ok.error, undefined);
-    assert.equal(ok.escrow.state, "EXPIRED");
+    assert.equal(ok!.acted, true);
+    assert.equal(ok!.error, undefined);
+    assert.equal(ok!.escrow.state, "EXPIRED");
     assert.equal(seenOpen.length, 1);
-    assert.equal(seenOpen[0].entry.event, "EXPIRE");
-    assert.equal(seenOpen[0].entry.actor, "watchdog");
-    assert.equal(seenOpen[0].entry.seq, 2);
+    assert.equal(seenOpen[0]!.entry.event, "EXPIRE");
+    assert.equal(seenOpen[0]!.entry.actor, "watchdog");
+    assert.equal(seenOpen[0]!.entry.seq, 2);
   });
 
   it("failed transition: DISPUTED stale escrow gets zero notifications and is untouched; the batch keeps going", () => {
@@ -183,16 +183,16 @@ describe("actOnStaleEscrows x subscribe", () => {
       NOW
     );
     assert.equal(results.length, 2);
-    assert.equal(results[0].acted, false);
-    assert.match(results[0].error ?? "", /invalid transition: EXPIRE from DISPUTED/);
-    assert.equal("entry" in results[0], false);
+    assert.equal(results[0]!.acted, false);
+    assert.match(results[0]!.error ?? "", /invalid transition: EXPIRE from DISPUTED/);
+    assert.equal("entry" in results[0]!, false);
     assert.equal(seenStuck.length, 0);
     assert.equal(stuck.state, "DISPUTED");
     assert.equal(stuck.history.length, 2);
-    assert.equal(results[1].acted, true);
+    assert.equal(results[1]!.acted, true);
     assert.equal(after.state, "EXPIRED");
     assert.equal(seenAfter.length, 1);
-    assert.equal(seenAfter[0].event, "EXPIRE");
+    assert.equal(seenAfter[0]!.event, "EXPIRE");
   });
 
   it("notify-only action: acted with no entry, zero notifications, escrow untouched", () => {
@@ -207,9 +207,9 @@ describe("actOnStaleEscrows x subscribe", () => {
       BUDGET,
       NOW
     );
-    assert.equal(result.acted, true);
-    assert.equal(result.error, undefined);
-    assert.equal("entry" in result, false);
+    assert.equal(result!.acted, true);
+    assert.equal(result!.error, undefined);
+    assert.equal("entry" in result!, false);
     assert.deepEqual(notified, ["notify-only"]);
     assert.equal(seen.length, 0);
     assert.equal(escrow.state, "FUNDED");
@@ -228,7 +228,7 @@ describe("actOnStaleEscrows x subscribe", () => {
       BUDGET,
       NOW
     );
-    assert.equal(result.acted, true);
+    assert.equal(result!.acted, true);
     assert.equal(escrow.state, "EXPIRED");
     assert.equal(escrow.history.length, 2);
     assert.equal(seen.length, 0);
@@ -246,13 +246,13 @@ describe("actOnStaleEscrows x subscribe", () => {
       BUDGET,
       NOW
     );
-    assert.equal(result.acted, true);
+    assert.equal(result!.acted, true);
     assert.equal(escrow.state, "EXPIRED");
     assert.equal(escrow.history.length, 2);
     assert.equal(seen.length, 1);
-    assert.equal(seen[0].event, "EXPIRE");
-    assert.equal(seen[0].from, "FUNDED");
-    assert.equal(seen[0].to, "EXPIRED");
+    assert.equal(seen[0]!.event, "EXPIRE");
+    assert.equal(seen[0]!.from, "FUNDED");
+    assert.equal(seen[0]!.to, "EXPIRED");
   });
 
   it("after a policy refusal, an authorized manual dispatch still notifies", () => {
@@ -270,7 +270,7 @@ describe("actOnStaleEscrows x subscribe", () => {
       BUDGET,
       NOW
     );
-    assert.equal(refused.acted, false);
+    assert.equal(refused!.acted, false);
     assert.equal(seen.length, 0);
     assert.equal(escrow.state, "FUNDED");
     const next = escrow.dispatch("EXPIRE", undefined, undefined, {
@@ -278,7 +278,7 @@ describe("actOnStaleEscrows x subscribe", () => {
     });
     assert.equal(next, "EXPIRED");
     assert.equal(seen.length, 1);
-    assert.equal(seen[0].event, "EXPIRE");
-    assert.equal(seen[0].entry.actor, "ops-lead");
+    assert.equal(seen[0]!.event, "EXPIRE");
+    assert.equal(seen[0]!.entry.actor, "ops-lead");
   });
 });

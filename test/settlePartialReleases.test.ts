@@ -165,8 +165,8 @@ test("a second tranche exactly filling the remainder passes the boundary", () =>
   });
   assert.equal(batch.totalReleased, 1000);
   assert.equal(batch.remaining, 0);
-  assert.equal(batch.releases[1].released, 0.01);
-  assert.equal(batch.releases[1].net, 0.01);
+  assert.equal(batch.releases[1]!.released, 0.01);
+  assert.equal(batch.releases[1]!.net, 0.01);
 });
 
 test("a zero-amount tranche is a no-op in the ledger", () => {

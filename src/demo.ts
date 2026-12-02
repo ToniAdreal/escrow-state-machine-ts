@@ -6434,8 +6434,8 @@ export async function runDemo(): Promise<DemoResult> {
         `  parseMinorUnits(${JSON.stringify(input)}) = ${minor}`,
     ),
     `  golden deposit as text: parseMinorUnits("10630.00") = ${parseMinorUnitsGoldenDeposit} (the same ${centsFees.depositCents}¢ the integer-cents segment computed — the string and the cents paths agree)`,
-    `  parseMinorUnits("10.005") rejected: ${parseMinorUnitsRejected[0].error} (more than 2 decimal places is a caller error, not a rounded amount)`,
-    `  parseMinorUnits("abc") rejected: ${parseMinorUnitsRejected[1].error} (not a strict decimal amount at all)`,
+    `  parseMinorUnits("10.005") rejected: ${parseMinorUnitsRejected[0]!.error} (more than 2 decimal places is a caller error, not a rounded amount)`,
+    `  parseMinorUnits("abc") rejected: ${parseMinorUnitsRejected[1]!.error} (not a strict decimal amount at all)`,
   );
 
   for (const { event, actor, note, at, amount, evidence } of steps) {
@@ -6480,7 +6480,7 @@ export async function runDemo(): Promise<DemoResult> {
   // printing a plausible-looking but inconsistent export.
   const reportCsv = renderReportCsv(report);
   const reportCsvLines = reportCsv.split("\n");
-  const reportCsvTotal = reportCsvLines[reportCsvLines.length - 1].split(",");
+  const reportCsvTotal = reportCsvLines[reportCsvLines.length - 1]!.split(",");
   const reportCsvNetSum =
     Math.round(report.parties.reduce((sum, p) => sum + p.net, 0) * 100) / 100;
   if (
@@ -6627,7 +6627,7 @@ export async function runDemo(): Promise<DemoResult> {
   const importedReportCsv = parseSettlementReportCsv(reportCsv);
   const importedReportCsvText = renderReportCsv(importedReportCsv);
   const damagedCsvLines = reportCsv.split("\n");
-  const damagedCsvTotal = damagedCsvLines[damagedCsvLines.length - 1].split(",");
+  const damagedCsvTotal = damagedCsvLines[damagedCsvLines.length - 1]!.split(",");
   damagedCsvTotal[6] = "10631.00";
   damagedCsvLines[damagedCsvLines.length - 1] = damagedCsvTotal.join(",");
   const damagedReportCsv = damagedCsvLines.join("\n");
@@ -6642,10 +6642,10 @@ export async function runDemo(): Promise<DemoResult> {
     importedReportCsv.parties.length === report.parties.length &&
     importedReportCsv.parties.every(
       (p, i) =>
-        p.party === report.parties[i].party &&
-        p.inflow === report.parties[i].inflow &&
-        p.outflow === report.parties[i].outflow &&
-        p.net === report.parties[i].net,
+        p.party === report.parties[i]!.party &&
+        p.inflow === report.parties[i]!.inflow &&
+        p.outflow === report.parties[i]!.outflow &&
+        p.net === report.parties[i]!.net,
     );
   if (
     importedReportCsv.escrowId !== report.escrowId ||
@@ -7152,7 +7152,7 @@ export async function runDemo(): Promise<DemoResult> {
     );
   const dedupeSignedSnapshotTamperedEnvelope: SettlementEventDedupeSignedSnapshotEnvelope =
     JSON.parse(JSON.stringify(dedupeSignedSnapshot)) as SettlementEventDedupeSignedSnapshotEnvelope;
-  dedupeSignedSnapshotTamperedEnvelope.snapshot.entries[0][1] =
+  dedupeSignedSnapshotTamperedEnvelope.snapshot.entries[0]![1] =
     DEMO_DEDUPE_START_MS + 1;
   let dedupeSignedSnapshotTamperedError = "";
   try {
@@ -7319,7 +7319,7 @@ export async function runDemo(): Promise<DemoResult> {
       Date.parse(
         DEMO_QUORUM_APPROVAL_ATS[
           Math.min(approvalTick++, DEMO_QUORUM_APPROVAL_ATS.length - 1)
-        ],
+        ]!,
       ),
   };
   let disputeQuorum = createQuorum(quorumConfig);
@@ -7593,7 +7593,7 @@ export async function runDemo(): Promise<DemoResult> {
             signedQuorumApprovalTick++,
             DEMO_QUORUM_APPROVAL_ATS.length - 1,
           )
-        ],
+        ]!,
       ),
   };
   const signedQuorum = createQuorum(signedQuorumConfig);
@@ -7603,8 +7603,14 @@ export async function runDemo(): Promise<DemoResult> {
     signedQuorum,
     DEMO_QUORUM_SIGNED_SECRET,
   );
-  const signedFirstApprovalAt =
-    quorumSignedEnvelope.snapshot.approvals[0].at;
+  const signedFirstApproval =
+    quorumSignedEnvelope.snapshot.approvals[0];
+  if (signedFirstApproval === undefined) {
+    throw new Error(
+      "demo fixture broken: signed quorum snapshot segment expects at least one approval in the sealed snapshot",
+    );
+  }
+  const signedFirstApprovalAt = signedFirstApproval.at;
   if (!signedFirstApprovalAt.endsWith("0Z")) {
     throw new Error(
       "demo fixture broken: signed quorum snapshot segment expects the first approval timestamp to end in 0Z so the one-byte tamper is well-defined",
@@ -7617,7 +7623,7 @@ export async function runDemo(): Promise<DemoResult> {
       ...quorumSignedEnvelope.snapshot,
       approvals: [
         {
-          ...quorumSignedEnvelope.snapshot.approvals[0],
+          ...signedFirstApproval,
           at: signedTamperedApprovalAt,
         },
         ...quorumSignedEnvelope.snapshot.approvals.slice(1),
@@ -7747,7 +7753,7 @@ export async function runDemo(): Promise<DemoResult> {
             signedApprovalTick++,
             DEMO_QUORUM_APPROVAL_ATS.length - 1,
           )
-        ],
+        ]!,
       ),
     signerPublicKeys: {
       [DEMO_QUORUM_SIGNERS[0]]:
@@ -7815,7 +7821,7 @@ export async function runDemo(): Promise<DemoResult> {
   if (
     quorumSignedApprovalCountAfterFirst !== 1 ||
     quorumSignedApprovalLogAfterFirst.length !== 1 ||
-    quorumSignedApprovalLogAfterFirst[0].verified !== true ||
+    quorumSignedApprovalLogAfterFirst[0]!.verified !== true ||
     quorumSignedApprovalWrongKeyError !==
       DEMO_QUORUM_SIGNED_WRONG_KEY_ERROR ||
     quorumSignedApprovalCountAfterWrongKey !== 1 ||
@@ -8257,7 +8263,7 @@ export async function runDemo(): Promise<DemoResult> {
             unreconciledArbApprovalTick++,
             DEMO_UNRECONCILED_ARB_APPROVAL_ATS.length - 1,
           )
-        ],
+        ]!,
       ),
   });
   unreconciledArbQuorum.approve(DEMO_QUORUM_SIGNERS[0]);
@@ -8483,12 +8489,12 @@ export async function runDemo(): Promise<DemoResult> {
         !result.ok ||
         result.attempts !== 1 ||
         result.status !== 200 ||
-        result.url !== DEMO_FANOUT_ENDPOINTS[i].url,
+        result.url !== DEMO_FANOUT_ENDPOINTS[i]!.url,
     ) ||
     fanoutCalls.length !== 3 ||
-    fanoutCalls.some((call) => call.body !== fanoutCalls[0].body) ||
-    JSON.parse(fanoutCalls[0].body).eventId !== "evt_demo_fanout_001" ||
-    JSON.parse(fanoutCalls[0].body).at !== "2026-03-08T10:00:00.000Z" ||
+    fanoutCalls.some((call) => call.body !== fanoutCalls[0]!.body) ||
+    JSON.parse(fanoutCalls[0]!.body).eventId !== "evt_demo_fanout_001" ||
+    JSON.parse(fanoutCalls[0]!.body).at !== "2026-03-08T10:00:00.000Z" ||
     DEMO_FANOUT_ENDPOINTS.some((endpoint, i) => {
       const call = fanoutCalls.find((c) => c.url === endpoint.url);
       if (!call) return true;
@@ -8599,6 +8605,11 @@ export async function runDemo(): Promise<DemoResult> {
   for (const watchdogEscrow of watchdogEscrows) {
     const lastEntry =
       watchdogEscrow.history[watchdogEscrow.history.length - 1];
+    if (lastEntry === undefined) {
+      throw new Error(
+        "demo fixture broken: watchdog escrow has no history entry to measure dwell from",
+      );
+    }
     const dwellDays =
       (staleNowMs - Date.parse(lastEntry.at)) / DEMO_STALE_DAY_MS;
     lines.push(
@@ -8726,6 +8737,11 @@ export async function runDemo(): Promise<DemoResult> {
   for (const deadlineEscrow of deadlineEscrows) {
     const lastEntry =
       deadlineEscrow.history[deadlineEscrow.history.length - 1];
+    if (lastEntry === undefined) {
+      throw new Error(
+        "demo fixture broken: deadline escrow has no history entry to measure dwell from",
+      );
+    }
     const dwellDays =
       (staleNowMs - Date.parse(lastEntry.at)) / DEMO_STALE_DAY_MS;
     lines.push(
@@ -8796,6 +8812,7 @@ export async function runDemo(): Promise<DemoResult> {
     if (result.expired) {
       if (
         result.entry === undefined ||
+        lastEntry === undefined ||
         result.entry.seq !== lastEntry.seq ||
         result.entry.event !== "EXPIRE" ||
         result.entry.from !== lastEntry.from ||
@@ -9064,9 +9081,9 @@ export async function runDemo(): Promise<DemoResult> {
     patrolStaleSelected.length !== 1 ||
     patrolStaleSelected[0] !== patrolStaleEscrow ||
     patrolStaleActionResults.length !== 1 ||
-    patrolStaleActionResults[0].escrow !== patrolStaleEscrow ||
-    patrolStaleActionResults[0].acted !== true ||
-    patrolStaleActionResults[0].error !== undefined ||
+    patrolStaleActionResults[0]!.escrow !== patrolStaleEscrow ||
+    patrolStaleActionResults[0]!.acted !== true ||
+    patrolStaleActionResults[0]!.error !== undefined ||
     patrolStaleNotifiedIds.length !== 1 ||
     patrolStaleNotifiedIds[0] !== DEMO_PATROL_STALE_ESCROW_ID ||
     patrolStaleConfigError !== DEMO_PATROL_STALE_CONFIG_ERROR ||
@@ -9614,6 +9631,11 @@ export async function runDemo(): Promise<DemoResult> {
     );
   }
   const [topupFundOne, topupFundTwo] = topupEscrow.history;
+  if (topupFundOne === undefined || topupFundTwo === undefined) {
+    throw new Error(
+      "demo fixture broken: top-up escrow history does not carry the two pinned FUND entries",
+    );
+  }
   if (
     topupFundOne.event !== "FUND" ||
     topupFundOne.from !== "CREATED" ||
@@ -9707,7 +9729,7 @@ export async function runDemo(): Promise<DemoResult> {
   const historyNdjsonRoundTripped = historyFromNdjson(historyNdjson);
   const historyNdjsonLines = historyNdjson.replace(/\n$/, "").split("\n");
   const historyNdjsonLineCount = historyNdjsonLines.length;
-  const historyNdjsonFirstLine = historyNdjsonLines[0];
+  const historyNdjsonFirstLine = historyNdjsonLines[0]!;
   if (historyNdjsonRoundTripped.length !== escrow.history.length) {
     throw new Error("demo fixture broken: NDJSON round-trip entry count differs");
   }
@@ -9715,12 +9737,17 @@ export async function runDemo(): Promise<DemoResult> {
     if (entry.seq !== i + 1) {
       throw new Error("demo fixture broken: NDJSON round-trip seq chain is not continuous");
     }
-    if (i > 0 && entry.from !== historyNdjsonRoundTripped[i - 1].to) {
+    if (i > 0 && entry.from !== historyNdjsonRoundTripped[i - 1]!.to) {
       throw new Error("demo fixture broken: NDJSON round-trip from/to chain is not continuous");
     }
   }
   const ndjsonLastEntry =
     historyNdjsonRoundTripped[historyNdjsonRoundTripped.length - 1];
+  if (ndjsonLastEntry === undefined) {
+    throw new Error(
+      "demo fixture broken: NDJSON round-trip produced no entries",
+    );
+  }
   if (ndjsonLastEntry.to !== escrow.state) {
     throw new Error("demo fixture broken: NDJSON round-trip final state differs");
   }
@@ -9799,9 +9826,9 @@ export async function runDemo(): Promise<DemoResult> {
     "",
     "Overdue judgement (isOverdue on a funded escrow at three fixed instants):",
     `  escrow ${overdueCheckEscrow.id}: state ${overdueCheckEscrow.state}, deadline ${overdueCheckEscrow.getDeadline()} — isOverdue is advisory only (it reads the escrow, dispatches nothing)`,
-    `  before deadline (${overdueChecks[0].at}): isOverdue -> ${overdueChecks[0].overdue}`,
-    `  at deadline (${overdueChecks[1].at}): isOverdue -> ${overdueChecks[1].overdue} (boundary: now >= deadline counts as overdue)`,
-    `  after deadline (${overdueChecks[2].at}): isOverdue -> ${overdueChecks[2].overdue}`,
+    `  before deadline (${overdueChecks[0]!.at}): isOverdue -> ${overdueChecks[0]!.overdue}`,
+    `  at deadline (${overdueChecks[1]!.at}): isOverdue -> ${overdueChecks[1]!.overdue} (boundary: now >= deadline counts as overdue)`,
+    `  after deadline (${overdueChecks[2]!.at}): isOverdue -> ${overdueChecks[2]!.overdue}`,
     `  escrow unchanged after the three judgements: still ${overdueCheckEscrow.state} (${overdueCheckEscrow.history.length} history entry) — a watchdog dispatches EXPIRE explicitly`,
   );
 
@@ -9989,7 +10016,7 @@ export async function runDemo(): Promise<DemoResult> {
     parseEscrowHistory(
       JSON.parse(JSON.stringify(escrow.history)) as unknown,
     ).length !== escrow.history.length ||
-    escrow.history[DEMO_PARSED_HISTORY_TAMPERED_SEQ - 1].note ===
+    escrow.history[DEMO_PARSED_HISTORY_TAMPERED_SEQ - 1]!.note ===
       DEMO_PARSED_HISTORY_TAMPERED_NOTE
   ) {
     throw new Error(
@@ -10228,7 +10255,7 @@ export async function runDemo(): Promise<DemoResult> {
         JSON.stringify(Object.keys(edge)) !==
         JSON.stringify(["from", "event", "to"]),
     ) ||
-    transitionTableTriple(transitionTableEdges[0]) !==
+    transitionTableTriple(transitionTableEdges[0]!) !==
       "CREATED:FUND:FUNDED" ||
     transitionTableTriple(transitionTableEdges.at(-1)!) !==
       "DISPUTED:ARBITRATE_SPLIT:RELEASED"
@@ -10242,7 +10269,7 @@ export async function runDemo(): Promise<DemoResult> {
     "Machine-readable transition table (transitionTableJson from the transition table):",
     `  transitionTableJson(): ${transitionTableJsonBytes} bytes, ${transitionTableEdgeCount} edges (canonical JSON — the machine-readable form of the same table stateDiagram() renders for humans, byte-identical to the committed transition-table snapshot)`,
     `  parsed back: ${transitionTableEdges.length} edges, every (from, event, to) triple matches transitionTable() edge for edge`,
-    `  first edge: ${transitionTableEdges[0].from} --${transitionTableEdges[0].event}--> ${transitionTableEdges[0].to}`,
+    `  first edge: ${transitionTableEdges[0]!.from} --${transitionTableEdges[0]!.event}--> ${transitionTableEdges[0]!.to}`,
     `  last edge: ${transitionTableEdges.at(-1)!.from} --${transitionTableEdges.at(-1)!.event}--> ${transitionTableEdges.at(-1)!.to}`,
   );
 
@@ -11032,7 +11059,7 @@ export async function runDemo(): Promise<DemoResult> {
   ): boolean =>
     actual.length === expected.length &&
     actual.every(
-      (e, i) => e.signerId === expected[i].signerId && e.at === expected[i].at,
+      (e, i) => e.signerId === expected[i]!.signerId && e.at === expected[i]!.at,
     );
   if (
     !sameApprovalEntries(approvalLogEntries, DEMO_DISPUTE_APPROVAL_LOG_ENTRIES) ||
@@ -11129,9 +11156,9 @@ export async function runDemo(): Promise<DemoResult> {
     actual.length === expected.length &&
     actual.every(
       (e, i) =>
-        e.signerId === expected[i].signerId &&
-        e.at === expected[i].at &&
-        e.evidence === expected[i].evidence,
+        e.signerId === expected[i]!.signerId &&
+        e.at === expected[i]!.at &&
+        e.evidence === expected[i]!.evidence,
     );
   if (
     quorumEvidenceCountBefore !== 2 ||
@@ -11216,7 +11243,7 @@ export async function runDemo(): Promise<DemoResult> {
           singleDeliveryCalls.length - 1,
           DEMO_SINGLE_DELIVERY_SCRIPTED_STATUSES.length - 1,
         )
-      ];
+      ]!;
     return new Response(status === 200 ? "{}" : "boom", {
       status,
       headers: { "content-type": "application/json" },
@@ -11330,7 +11357,7 @@ export async function runDemo(): Promise<DemoResult> {
               eventIdHeaderRetryCalls.length,
               DEMO_EVENT_ID_HEADER_RETRY_STATUSES.length - 1,
             )
-          ];
+          ]!;
         eventIdHeaderRetryCalls.push({
           path: DEMO_EVENT_ID_HEADER_RETRY_PATH,
           status,
@@ -11435,7 +11462,7 @@ export async function runDemo(): Promise<DemoResult> {
         call.eventIdHeader !== DEMO_EVENT_ID_HEADER_FANOUT_EVENT_ID ||
         call.bodyEventId !== DEMO_EVENT_ID_HEADER_FANOUT_EVENT_ID,
     ) ||
-    eventIdHeaderFanoutCalls[0].body !== eventIdHeaderFanoutCalls[1].body
+    eventIdHeaderFanoutCalls[0]!.body !== eventIdHeaderFanoutCalls[1]!.body
   ) {
     throw new Error(
       "demo fixture broken: deliverSettlementWebhook X-Event-Id header does not match the pinned shape (loopback 500 then 200, result {status: 200, attempts: 2}, both attempts' X-Event-Id equal to the body eventId; fan-out 2 endpoints delivered / 0 failed, each endpoint's X-Event-Id equal to the shared body eventId, bodies byte-identical)",
@@ -11507,7 +11534,7 @@ export async function runDemo(): Promise<DemoResult> {
           retryAfterDeliveryCalls.length - 1,
           DEMO_RETRY_AFTER_DELIVERY_SCRIPTED_STATUSES.length - 1,
         )
-      ];
+      ]!;
     return new Response(status === 200 ? "{}" : "rate limited", {
       status,
       headers:
@@ -11639,8 +11666,8 @@ export async function runDemo(): Promise<DemoResult> {
       DEMO_DEDUPE_SNAPSHOT_ENTRIES.length ||
     dedupeSnapshot.entries.some(
       (entry, i) =>
-        entry[0] !== DEMO_DEDUPE_SNAPSHOT_ENTRIES[i][0] ||
-        entry[1] !== DEMO_DEDUPE_SNAPSHOT_ENTRIES[i][1],
+        entry[0] !== DEMO_DEDUPE_SNAPSHOT_ENTRIES[i]![0] ||
+        entry[1] !== DEMO_DEDUPE_SNAPSHOT_ENTRIES[i]![1],
     ) ||
     dedupeSnapshotStatsAfterRestore.size !== 2 ||
     dedupeSnapshotStatsAfterRestore.hits !== 0 ||
@@ -11923,6 +11950,7 @@ export async function runDemo(): Promise<DemoResult> {
       const expected = DEMO_ONERROR_EXPECTED_REPORTS[i];
       const entry = onErrorEscrow.history[i];
       return (
+        expected === undefined ||
         report.message !== expected.message ||
         report.event !== expected.event ||
         report.from !== expected.from ||
@@ -11949,7 +11977,7 @@ export async function runDemo(): Promise<DemoResult> {
     "",
     "Subscribe onError error routing (Escrow.subscribe(listener, { onError }) on a branch escrow):",
     `  escrow ${onErrorEscrow.id}: 1 throwing listener + 1 collecting onError — 3 fixed dispatches (FUND, SUBMIT_MILESTONE, VERIFY_PASS) all succeeded: state ${onErrorEscrow.state}, ${onErrorEscrow.history.length} history entries (a throwing listener never breaks dispatch or the audit trail)`,
-    `  onError received: ${onErrorReports.length} report(s) — first: "${onErrorReports[0].message}" on ${onErrorReports[0].event} ${onErrorReports[0].from} -> ${onErrorReports[0].to} (the error travels with its dispatch context)`,
+    `  onError received: ${onErrorReports.length} report(s) — first: "${onErrorReports[0]!.message}" on ${onErrorReports[0]!.event} ${onErrorReports[0]!.from} -> ${onErrorReports[0]!.to} (the error travels with its dispatch context)`,
     `  all contexts: ${onErrorReports.map((r) => `${r.event} ${r.from} -> ${r.to}`).join("; ")}`,
     `  probe escrow ${onErrorProbeEscrow.id}: an onError that itself throws is swallowed too — dispatch FUND still returned ${onErrorProbeState} (${onErrorProbeEscrow.history.length} history entry)`,
     `  non-function onError rejected at subscribe time: "${onErrorInvalidError}" — nothing was registered (listenerCount still ${onErrorEscrow.listenerCount})`,
@@ -12335,7 +12363,7 @@ export async function runDemo(): Promise<DemoResult> {
     },
   );
   const verifyEvidenceRecordedEvidence =
-    verifyEvidenceEscrow.history[verifyEvidenceEscrow.history.length - 1]
+    verifyEvidenceEscrow.history[verifyEvidenceEscrow.history.length - 1]!
       .evidence ?? "";
   const verifyEvidenceDefaultEscrow = new Escrow(
     DEMO_VERIFY_EVIDENCE_DEFAULT_ESCROW_ID,
@@ -12380,7 +12408,7 @@ export async function runDemo(): Promise<DemoResult> {
     "evidence" in
       verifyEvidenceDefaultEscrow.history[
         verifyEvidenceDefaultEscrow.history.length - 1
-      ]
+      ]!
   ) {
     throw new Error(
       "demo fixture broken: requireVerifyEvidence gate does not match the pinned shape (an evidence-free VERIFY_PASS on the strict escrow throws the pinned error and changes nothing, the same dispatch with evidence succeeds and records the reference verbatim, and a default escrow keeps the pre-gate behavior)",
@@ -12514,7 +12542,7 @@ export async function runDemo(): Promise<DemoResult> {
   const settlementRefGateRestoredRecordedRef =
     settlementRefGateRestoredEscrow.history[
       settlementRefGateRestoredEscrow.history.length - 1
-    ].settlementRef ?? "";
+    ]!.settlementRef ?? "";
   const settlementRefGateReleasedState = settlementRefGateEscrow.dispatch(
     "RELEASE",
     "Settlement released",
@@ -12528,7 +12556,7 @@ export async function runDemo(): Promise<DemoResult> {
   const settlementRefGateRecordedRef =
     settlementRefGateEscrow.history[
       settlementRefGateEscrow.history.length - 1
-    ].settlementRef ?? "";
+    ]!.settlementRef ?? "";
   const settlementRefGateDefaultEscrow = new Escrow(
     DEMO_SETTLEMENT_REF_GATE_DEFAULT_ESCROW_ID,
   );
@@ -12634,7 +12662,7 @@ export async function runDemo(): Promise<DemoResult> {
   const refundRefGateRestoredRecordedRef =
     refundRefGateRestoredEscrow.history[
       refundRefGateRestoredEscrow.history.length - 1
-    ].refundRef ?? "";
+    ]!.refundRef ?? "";
   const refundRefGateRefundedState = refundRefGateEscrow.dispatch(
     "ARBITRATE_REFUND",
     "Refund arbitrated",
@@ -12646,7 +12674,7 @@ export async function runDemo(): Promise<DemoResult> {
     },
   );
   const refundRefGateRecordedRef =
-    refundRefGateEscrow.history[refundRefGateEscrow.history.length - 1]
+    refundRefGateEscrow.history[refundRefGateEscrow.history.length - 1]!
       .refundRef ?? "";
   const refundRefGateDefaultEscrow = new Escrow(
     DEMO_REFUND_REF_GATE_DEFAULT_ESCROW_ID,
@@ -12691,7 +12719,7 @@ export async function runDemo(): Promise<DemoResult> {
     "settlementRef" in
       settlementRefGateDefaultEscrow.history[
         settlementRefGateDefaultEscrow.history.length - 1
-      ] ||
+      ]! ||
     refundRefGateError !== DEMO_REFUND_REF_GATE_ERROR ||
     refundRefGateStateAfterReject !== "DISPUTED" ||
     refundRefGateHistoryLengthAfterReject !== 2 ||
@@ -12709,7 +12737,7 @@ export async function runDemo(): Promise<DemoResult> {
     "refundRef" in
       refundRefGateDefaultEscrow.history[
         refundRefGateDefaultEscrow.history.length - 1
-      ]
+      ]!
   ) {
     throw new Error(
       "demo fixture broken: settlement/refund reference gates do not match the pinned shape (a reference-free RELEASE on the strict settlement escrow throws the pinned error and changes nothing, a snapshot restore of it throws the same error and then releases with the pinned reference, the original releases with the same reference, a default escrow releases without a reference, and the refund side mirrors all four shapes for ARBITRATE_REFUND)",
@@ -12837,11 +12865,11 @@ export async function runDemo(): Promise<DemoResult> {
     auditKeyTamperedVerified !== false ||
     auditKeyTamperedNote !== DEMO_AUDIT_KEY_TAMPERED_NOTE ||
     auditKeyRecheckVerified !== true ||
-    auditKeyEscrow.history[0].prevHash !== GENESIS_PREV_HASH ||
+    auditKeyEscrow.history[0]!.prevHash !== GENESIS_PREV_HASH ||
     auditKeyEscrow.history.some(
       (entry, i) =>
         i > 0 &&
-        entry.prevHash !== auditKeyEscrow.history[i - 1].hash,
+        entry.prevHash !== auditKeyEscrow.history[i - 1]!.hash,
     )
   ) {
     throw new Error(
@@ -13216,7 +13244,7 @@ export async function runDemo(): Promise<DemoResult> {
               idempotencyHeaderRetryCalls.length,
               DEMO_IDEMPOTENCY_HEADER_RETRY_STATUSES.length - 1,
             )
-          ];
+          ]!;
         idempotencyHeaderRetryCalls.push({
           path: DEMO_IDEMPOTENCY_HEADER_RETRY_PATH,
           status,
@@ -13442,16 +13470,16 @@ export async function runDemo(): Promise<DemoResult> {
     fanoutLimitDeadlineResult.delivered !== 1 ||
     fanoutLimitDeadlineResult.failed !== 1 ||
     fanoutLimitDeadlineResult.deadlineExceeded !== true ||
-    fanoutLimitDeadlineResult.results[0].url !==
+    fanoutLimitDeadlineResult.results[0]!.url !==
       `${fanoutLimitBase}${DEMO_FANOUT_LIMIT_FAST_A_PATH}` ||
-    fanoutLimitDeadlineResult.results[0].ok !== true ||
-    fanoutLimitDeadlineResult.results[0].attempts !== 1 ||
-    fanoutLimitDeadlineResult.results[0].status !== 200 ||
-    fanoutLimitDeadlineResult.results[1].url !==
+    fanoutLimitDeadlineResult.results[0]!.ok !== true ||
+    fanoutLimitDeadlineResult.results[0]!.attempts !== 1 ||
+    fanoutLimitDeadlineResult.results[0]!.status !== 200 ||
+    fanoutLimitDeadlineResult.results[1]!.url !==
       `${fanoutLimitBase}${DEMO_FANOUT_LIMIT_HANG_PATH}` ||
-    fanoutLimitDeadlineResult.results[1].ok !== false ||
-    fanoutLimitDeadlineResult.results[1].attempts !== 1 ||
-    fanoutLimitDeadlineResult.results[1].error !==
+    fanoutLimitDeadlineResult.results[1]!.ok !== false ||
+    fanoutLimitDeadlineResult.results[1]!.attempts !== 1 ||
+    fanoutLimitDeadlineResult.results[1]!.error !==
       DEMO_FANOUT_LIMIT_DEADLINE_ERROR
   ) {
     throw new Error(
@@ -13463,8 +13491,8 @@ export async function runDemo(): Promise<DemoResult> {
     "Settlement webhook fan-out limits (deliverSettlementWebhookToMany maxEndpoints / overallDeadlineMs over a loopback server):",
     `  over-cap: 3 endpoints under maxEndpoints ${DEMO_FANOUT_LIMIT_CAP} - throws "${fanoutLimitCapError}" before any request: loopback server recorded ${fanoutLimitCallsAfterCap} request(s)`,
     `  deadline: the same report fanned out as one logical event (eventId ${DEMO_FANOUT_LIMIT_EVENT_ID}, at ${DEMO_FANOUT_LIMIT_AT}) to ${DEMO_FANOUT_LIMIT_FAST_A_PATH} and ${DEMO_FANOUT_LIMIT_HANG_PATH} under overallDeadlineMs ${DEMO_FANOUT_LIMIT_DEADLINE_MS} ms, per-attempt timeoutMs ${DEMO_FANOUT_LIMIT_TIMEOUT_MS} ms, retries 0 - the deadline, not the per-attempt timeout, is what can stop the call`,
-    `  fast: ${DEMO_FANOUT_LIMIT_FAST_A_PATH} answered 200 - result: ok ${fanoutLimitDeadlineResult.results[0].ok}, attempts ${fanoutLimitDeadlineResult.results[0].attempts}, status ${fanoutLimitDeadlineResult.results[0].status} (the completed endpoint keeps its result)`,
-    `  hanging: ${DEMO_FANOUT_LIMIT_HANG_PATH} never answered - result: ok ${fanoutLimitDeadlineResult.results[1].ok}, attempts ${fanoutLimitDeadlineResult.results[1].attempts}, error "${fanoutLimitDeadlineResult.results[1].error}" (the deadline error, not the per-attempt timeout text and not the plain abort text)`,
+    `  fast: ${DEMO_FANOUT_LIMIT_FAST_A_PATH} answered 200 - result: ok ${fanoutLimitDeadlineResult.results[0]!.ok}, attempts ${fanoutLimitDeadlineResult.results[0]!.attempts}, status ${fanoutLimitDeadlineResult.results[0]!.status} (the completed endpoint keeps its result)`,
+    `  hanging: ${DEMO_FANOUT_LIMIT_HANG_PATH} never answered - result: ok ${fanoutLimitDeadlineResult.results[1]!.ok}, attempts ${fanoutLimitDeadlineResult.results[1]!.attempts}, error "${fanoutLimitDeadlineResult.results[1]!.error}" (the deadline error, not the per-attempt timeout text and not the plain abort text)`,
     `  aggregate: ${fanoutLimitDeadlineResult.delivered} delivered, ${fanoutLimitDeadlineResult.failed} failed, deadlineExceeded ${fanoutLimitDeadlineResult.deadlineExceeded} - the cap and the deadline are caller-side guards: the cap fails the call before any request, the deadline stops only the in-flight endpoints`,
   );
 
@@ -13513,7 +13541,7 @@ export async function runDemo(): Promise<DemoResult> {
         (jitterCounts[path] ?? 1) - 1,
         DEMO_JITTER_SCRIPTED_STATUSES.length - 1,
       );
-      res.writeHead(DEMO_JITTER_SCRIPTED_STATUSES[scriptIndex], {
+      res.writeHead(DEMO_JITTER_SCRIPTED_STATUSES[scriptIndex]!, {
         "content-type": "application/json",
       });
       res.end("{}");
@@ -13611,14 +13639,14 @@ export async function runDemo(): Promise<DemoResult> {
   const jitterBodyVerifies =
     jitterBodiesForPath.length > 0 &&
     verifySettlementWebhook(
-      jitterBodiesForPath[0],
+      jitterBodiesForPath[0]!,
       webhook.signature,
       DEMO_WEBHOOK_SECRET,
     );
   const jitterExactBodyVerifies =
     jitterExactBodiesForPath.length > 0 &&
     verifySettlementWebhook(
-      jitterExactBodiesForPath[0],
+      jitterExactBodiesForPath[0]!,
       webhook.signature,
       DEMO_WEBHOOK_SECRET,
     );
@@ -13628,10 +13656,10 @@ export async function runDemo(): Promise<DemoResult> {
     jitterExactResult.status !== 200 ||
     jitterExactResult.attempts !== 3 ||
     jitterSleeps.length !== 2 ||
-    jitterSleeps[0] < DEMO_JITTER_BACKOFF_MS ||
-    jitterSleeps[0] > DEMO_JITTER_BACKOFF_MS + DEMO_JITTER_MS ||
-    jitterSleeps[1] < 2 * DEMO_JITTER_BACKOFF_MS ||
-    jitterSleeps[1] >
+    jitterSleeps[0]! < DEMO_JITTER_BACKOFF_MS ||
+    jitterSleeps[0]! > DEMO_JITTER_BACKOFF_MS + DEMO_JITTER_MS ||
+    jitterSleeps[1]! < 2 * DEMO_JITTER_BACKOFF_MS ||
+    jitterSleeps[1]! >
       2 * DEMO_JITTER_BACKOFF_MS + DEMO_JITTER_MS ||
     jitterExactSleeps.length !== 2 ||
     jitterExactSleeps[0] !== DEMO_JITTER_BACKOFF_MS ||
@@ -13880,8 +13908,8 @@ export async function runDemo(): Promise<DemoResult> {
   );
   if (
     warningSelected.length !== 2 ||
-    warningSelected[0].id !== DEMO_WARN_IN_WINDOW_ID ||
-    warningSelected[1].id !== DEMO_WARN_EDGE_ID ||
+    warningSelected[0]!.id !== DEMO_WARN_IN_WINDOW_ID ||
+    warningSelected[1]!.id !== DEMO_WARN_EDGE_ID ||
     warningZeroWindow.length !== 0 ||
     warningEscrows.some(
       (e, i) =>
@@ -14438,25 +14466,35 @@ export async function runDemo(): Promise<DemoResult> {
     partialReleasesGuardError =
       error instanceof Error ? error.message : String(error);
   }
+  const partialReleaseBatchFirst = partialReleasesBatch.releases[0];
+  const partialReleaseBatchSecond = partialReleasesBatch.releases[1];
+  if (
+    partialReleaseBatchFirst === undefined ||
+    partialReleaseBatchSecond === undefined
+  ) {
+    throw new Error(
+      "demo fixture broken: settlePartialReleases batch does not carry the two pinned tranches",
+    );
+  }
   if (
     partialReleasesBatch.gross !== partialReleaseGross ||
     partialReleasesBatch.releases.length !== 2 ||
-    partialReleasesBatch.releases[0].released !==
+    partialReleaseBatchFirst.released !==
       partialReleaseFirst.released ||
-    partialReleasesBatch.releases[0].proFee !== partialReleaseFirst.proFee ||
-    partialReleasesBatch.releases[0].referralCredits !==
+    partialReleaseBatchFirst.proFee !== partialReleaseFirst.proFee ||
+    partialReleaseBatchFirst.referralCredits !==
       partialReleaseFirst.referralCredits ||
-    partialReleasesBatch.releases[0].net !== partialReleaseFirst.net ||
-    partialReleasesBatch.releases[0].remaining !==
+    partialReleaseBatchFirst.net !== partialReleaseFirst.net ||
+    partialReleaseBatchFirst.remaining !==
       partialReleaseFirst.remaining ||
-    partialReleasesBatch.releases[1].released !==
+    partialReleaseBatchSecond.released !==
       partialReleaseSecond.released ||
-    partialReleasesBatch.releases[1].proFee !==
+    partialReleaseBatchSecond.proFee !==
       partialReleaseSecond.proFee ||
-    partialReleasesBatch.releases[1].referralCredits !==
+    partialReleaseBatchSecond.referralCredits !==
       partialReleaseSecond.referralCredits ||
-    partialReleasesBatch.releases[1].net !== partialReleaseSecond.net ||
-    partialReleasesBatch.releases[1].remaining !==
+    partialReleaseBatchSecond.net !== partialReleaseSecond.net ||
+    partialReleaseBatchSecond.remaining !==
       partialReleaseSecond.remaining ||
     partialReleasesBatch.totalReleased !== partialReleaseGross ||
     partialReleasesBatch.totalProFee !== partialReleaseWhole.proFee ||
@@ -14467,7 +14505,7 @@ export async function runDemo(): Promise<DemoResult> {
       "cumulative released 1200 exceeds gross 1000 (release 2 of 2: 600 would bring the total to 1200)" ||
     partialReleasesGuardEscrow.state !== "FUNDED" ||
     partialReleasesGuardEscrow.history.length !== 1 ||
-    partialReleasesGuardEscrow.history[0].event !== "FUND"
+    partialReleasesGuardEscrow.history[0]!.event !== "FUND"
   ) {
     throw new Error(
       "demo fixture broken: settlePartialReleases segment does not match the pinned shape (batch [4252, 6378] of gross 10630 at 500 bps with per-tranche fees 212.6 + 318.9 and nets 4039.4 + 6059.1, remaining 0; guard [600, 600] against gross 1000 refused with the cumulative error and DEMO-ESC-036 left FUNDED with only its FUND entry)",
@@ -14476,7 +14514,7 @@ export async function runDemo(): Promise<DemoResult> {
   lines.push(
     "",
     "Cumulative partial release (settlePartialReleases on the golden deposit, in one batch):",
-    `  batch: releases [${partialReleasesBatch.releases.map((r) => r.released).join(", ")}] of gross ${partialReleasesBatch.gross} — proFee ${partialReleasesBatch.releases[0].proFee} + ${partialReleasesBatch.releases[1].proFee} = ${partialReleasesBatch.totalProFee}, net ${partialReleasesBatch.releases[0].net} + ${partialReleasesBatch.releases[1].net} = ${partialReleasesBatch.totalNet}, remaining ${partialReleasesBatch.remaining}`,
+    `  batch: releases [${partialReleasesBatch.releases.map((r) => r.released).join(", ")}] of gross ${partialReleasesBatch.gross} — proFee ${partialReleaseBatchFirst.proFee} + ${partialReleaseBatchSecond.proFee} = ${partialReleasesBatch.totalProFee}, net ${partialReleaseBatchFirst.net} + ${partialReleaseBatchSecond.net} = ${partialReleasesBatch.totalNet}, remaining ${partialReleasesBatch.remaining}`,
     `  identical to the two settlePartialRelease tranches above — the batch path cannot drift from the single path`,
     `  guard: releases [600, 600] against gross 1000 refused as a whole — ${partialReleasesGuardError}`,
     `  ${partialReleasesGuardEscrow.id} stays FUNDED with only its FUND entry — a refused batch settles nothing`,
@@ -14508,6 +14546,16 @@ export async function runDemo(): Promise<DemoResult> {
   const partialReleaseReportCreator = partialReleaseReport.parties[1];
   const partialReleaseReportPlatform = partialReleaseReport.parties[2];
   const partialReleaseReportReferrer = partialReleaseReport.parties[3];
+  if (
+    partialReleaseReportSponsor === undefined ||
+    partialReleaseReportCreator === undefined ||
+    partialReleaseReportPlatform === undefined ||
+    partialReleaseReportReferrer === undefined
+  ) {
+    throw new Error(
+      "demo fixture broken: partial-release settlement report does not carry the four pinned parties",
+    );
+  }
   if (
     partialReleaseReportEscrow.state !== "FUNDED" ||
     partialReleaseReport.outcome !== "partially-released" ||
@@ -14656,6 +14704,13 @@ export async function runDemo(): Promise<DemoResult> {
     },
   ];
   const reconcileResult = reconcileSettlements(reconcileReports, reconcileLedger);
+  const reconcileMismatch = reconcileResult.amountMismatch[0];
+  const reconcileReportOnly = reconcileResult.reportOnly[0];
+  if (reconcileMismatch === undefined || reconcileReportOnly === undefined) {
+    throw new Error(
+      "demo fixture broken: reconcileSettlements result does not carry the pinned mismatch and report-only entries",
+    );
+  }
   const reconcileMatchedTotalOutflow = reconcileResult.matched.reduce(
     (sum, report) => sum + report.totalOutflow,
     0,
@@ -14669,11 +14724,11 @@ export async function runDemo(): Promise<DemoResult> {
     reconcileResult.ledgerOnly.map((r) => r.escrowId).join(",") !==
       DEMO_RECONCILE_LEDGER_ONLY_ID ||
     reconcileResult.amountMismatch.length !== 1 ||
-    reconcileResult.amountMismatch[0].report.escrowId !== DEMO_RECONCILE_MISMATCH_ID ||
-    reconcileResult.amountMismatch[0].reportAmount !== 10630 ||
-    reconcileResult.amountMismatch[0].ledgerAmount !==
+    reconcileMismatch.report.escrowId !== DEMO_RECONCILE_MISMATCH_ID ||
+    reconcileMismatch.reportAmount !== 10630 ||
+    reconcileMismatch.ledgerAmount !==
       DEMO_RECONCILE_LEDGER_MISMATCH_AMOUNT ||
-    reconcileResult.reportOnly[0].totalOutflow !== 1100 ||
+    reconcileReportOnly.totalOutflow !== 1100 ||
     reconcileMatchedTotalOutflow !== 10630
   ) {
     throw new Error(
@@ -14737,7 +14792,7 @@ export async function runDemo(): Promise<DemoResult> {
     snapshotDiff.historyAppended?.fromSeq !== 2 ||
     snapshotDiff.historyAppended?.toSeq !== 2 ||
     snapshotDiff.historyAppended?.entries.length !== 1 ||
-    snapshotDiff.historyAppended?.entries[0].event !== "SUBMIT_MILESTONE" ||
+    snapshotDiff.historyAppended?.entries[0]!.event !== "SUBMIT_MILESTONE" ||
     Object.keys(snapshotDiffIdentical).length !== 0 ||
     snapshotDiffCrossIdError !==
       `snapshot diff failed: cannot diff snapshots of different escrows (${JSON.stringify(DEMO_SNAPSHOT_DIFF_ID)} vs ${JSON.stringify(DEMO_SNAPSHOT_DIFF_OTHER_ID)})`
@@ -14784,11 +14839,11 @@ export async function runDemo(): Promise<DemoResult> {
             quorumDiffBeforeTick++,
             DEMO_QUORUM_DIFF_APPROVAL_ATS.length - 1,
           )
-        ],
+        ]!,
       ),
   });
-  quorumDiffBefore.approve(DEMO_QUORUM_DIFF_SIGNERS_BEFORE[0]);
-  quorumDiffBefore.approve(DEMO_QUORUM_DIFF_SIGNERS_BEFORE[1]);
+  quorumDiffBefore.approve(DEMO_QUORUM_DIFF_SIGNERS_BEFORE[0]!);
+  quorumDiffBefore.approve(DEMO_QUORUM_DIFF_SIGNERS_BEFORE[1]!);
   const quorumDiffBeforeSnapshot = quorumDiffBefore.snapshot();
   let quorumDiffAfterTick = 0;
   const quorumDiffAfter = createQuorum({
@@ -14802,11 +14857,11 @@ export async function runDemo(): Promise<DemoResult> {
             quorumDiffAfterTick++,
             DEMO_QUORUM_DIFF_APPROVAL_ATS.length - 1,
           )
-        ],
+        ]!,
       ),
   });
-  quorumDiffAfter.approve(DEMO_QUORUM_DIFF_SIGNERS_AFTER[0]);
-  quorumDiffAfter.approve(DEMO_QUORUM_DIFF_SIGNERS_AFTER[1]);
+  quorumDiffAfter.approve(DEMO_QUORUM_DIFF_SIGNERS_AFTER[0]!);
+  quorumDiffAfter.approve(DEMO_QUORUM_DIFF_SIGNERS_AFTER[1]!);
   const quorumDiffAfterSnapshot = quorumDiffAfter.snapshot();
   const quorumSnapshotDiff = diffQuorumSnapshots(
     quorumDiffBeforeSnapshot,

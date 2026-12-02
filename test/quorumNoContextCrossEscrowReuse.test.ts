@@ -80,7 +80,7 @@ test("same no-context signature counts in two quorums (behavior pinned, not chan
   quorumA.approveSigned("dao-1", signature);
   assert.equal(quorumA.approvalCount(), 1);
   assert.equal(quorumA.hasQuorum(), true);
-  assert.equal(quorumA.approvalLog()[0].verified, true);
+  assert.equal(quorumA.approvalLog()[0]!.verified, true);
 
   // The identical bytes verify in the second quorum too: with no
   // context and no scope configured, the statement binds the signer
@@ -90,7 +90,7 @@ test("same no-context signature counts in two quorums (behavior pinned, not chan
   quorumB.approveSigned("dao-1", signature);
   assert.equal(quorumB.approvalCount(), 1);
   assert.equal(quorumB.hasQuorum(), true);
-  assert.equal(quorumB.approvalLog()[0].verified, true);
+  assert.equal(quorumB.approvalLog()[0]!.verified, true);
 });
 
 test("same no-context signature dispatches two escrows (end-to-end consequence)", () => {
