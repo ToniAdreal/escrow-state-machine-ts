@@ -51,6 +51,23 @@
  *   `priorTrancheSettlements` supplied, the creator row instead shows
  *   the tranches' net total and the platform row their pro-fee total
  *   (backlog #1421).
+ * - On ARBITRATE_SPLIT the still-locked balance is divided between
+ *   creator and sponsor per the `splitCents` recorded on the terminal
+ *   entry (backlog #1535): the creator leg settles exactly like a
+ *   single partial release of the creator share — fee on the creator
+ *   share only, per `settleArbitrationSplitCents` — and the sponsor
+ *   leg is refunded in full, so the report's `splitSettlement` is the
+ *   dollar twin of that cents settlement and the four party rows
+ *   conserve the deposit exactly (`balanced: true`). Prior
+ *   PARTIAL_RELEASE tranches are netted the same way the REFUNDED /
+ *   EXPIRED branch nets them: the split divides only the still-locked
+ *   remainder, and the released total is shown on the creator's row
+ *   (folded with its fee by default, or split into net + pro-fee +
+ *   credits with `priorTrancheSettlements`). The split amounts must
+ *   sum exactly to the still-locked remainder — a missing `splitCents`
+ *   or a sum that does not match fails closed, the same sum guard
+ *   `dispatch` enforces — so a split report can never restate a
+ *   different division than the one the quorum recorded.
  * - The oracle fee bundled into the deposit is NOT attributed to a separate
  *   party: this is an off-chain reproduction, not the on-chain contract, and
  *   splitting it would double-count. See README "Limitations (honest)".
@@ -67,9 +84,11 @@ import {
 } from "./stateMachine.js";
 import { formatMinorUnits, type FeeBreakdown } from "./feeCalculator.js";
 import {
+  settleArbitrationSplitCents,
   settlePartialRelease,
   settlePartialReleases,
   settleRelease,
+  type ArbitrationSplitSettlement,
   type PartialSettlement,
   type Settlement,
 } from "./settlement.js";
@@ -78,6 +97,7 @@ export type SettlementOutcome =
   | "released"
   | "refunded"
   | "expired"
+  | "split"
   | "partially-released";
 
 export type PartyRole = "sponsor" | "creator" | "platform" | "referrer";
@@ -196,9 +216,12 @@ export interface SettlementReportInputs {
    */
   currency?: string;
   /**
-   * Settlement parameters; used only when the outcome is `released`.
-   * `gross` is ignored and always taken from `deposit.deposit`, so the
-   * report can never disagree with the locked deposit.
+   * Settlement parameters; used only when the outcome is `released`
+   * or `split`. `gross` is ignored and always taken from
+   * `deposit.deposit`, so the report can never disagree with the
+   * locked deposit. For a `split` report the fee rate is charged on
+   * the creator leg only, per `settleArbitrationSplitCents` — the
+   * sponsor leg is refunded in full.
    */
   settlement?: { proFeeBps: number; referralCredits?: number };
   /**
@@ -278,17 +301,17 @@ export interface SettlementReport {
    * entry's `settlementRef` (backlog #1072) — the one pointer from
    * this audit report to the real-world payment (bank wire, chain
    * transaction, payout id) that settled the escrow. Present only
-   * for the `released` outcome, and only when that RELEASE entry
-   * carries a ref: a release without one keeps the previous shape
-   * exactly (no key emitted), and `refunded` / `expired` /
-   * `partially-released` reports never carry it — an
+   * for the `released` or `split` outcome, and only when that
+   * terminal entry carries a ref: a release without one keeps the
+   * previous shape exactly (no key emitted), and `refunded` /
+   * `expired` / `partially-released` reports never carry it — an
    * ARBITRATE_RELEASE never has a `settlementRef` either (the
-   * history parser only allows it on RELEASE), so a released-via-
-   * arbitration report has no key here. The value is copied verbatim
-   * from the history entry; its shape (non-empty string, at most
-   * `MAX_SETTLEMENT_REF_LENGTH` characters) is the same rule the
-   * history parser enforces, checked by the build path before the
-   * report is minted.
+   * history parser only allows it on RELEASE and ARBITRATE_SPLIT
+   * entries), so a released-via-arbitration report has no key here.
+   * The value is copied verbatim from the history entry; its shape
+   * (non-empty string, at most `MAX_SETTLEMENT_REF_LENGTH`
+   * characters) is the same rule the history parser enforces,
+   * checked by the build path before the report is minted.
    */
   settlementRef?: string;
   /**
@@ -316,6 +339,21 @@ export interface SettlementReport {
   deposit: FeeBreakdown;
   /** Present only for the `released` outcome. */
   settlement?: Settlement;
+  /**
+   * Present only for the `split` outcome: the
+   * `settleArbitrationSplitCents` result for the terminal split,
+   * converted to dollars (the report's units) — `gross` is the
+   * still-locked remainder the split divided (the full deposit when
+   * no tranche was released before it), `creator` / `sponsor` the
+   * two legs, `proFee` the fee on the creator leg only,
+   * `creatorNet` the creator's payout, `totalOutflow` the
+   * conservation sum. Computed in integer cents and converted, so
+   * the figures agree with `settleArbitrationSplitCents` at exactly
+   * ×100 — the dollar twin `settleArbitrationSplit` is not used
+   * here, because its float fee can flip a half-cent on cent-exact
+   * inputs.
+   */
+  splitSettlement?: ArbitrationSplitSettlement;
   /**
    * Present only for the `partially-released` outcome: the
    * `settlePartialRelease` result for the reported slice (`released`,
@@ -841,7 +879,15 @@ function sumPriorTrancheSettlements(
  * only the still-locked remainder, with the released total shown on the
  * creator's row — see the module header for the exact money model and
  * the stated limitation (the trail records amounts only, not the prior
- * tranches' fee splits).
+ * tranches' fee splits). A RELEASED escrow whose terminal event is
+ * ARBITRATE_SPLIT is a fourth terminal shape, not a release: it yields
+ * outcome `"split"` (backlog #1535), dividing only the still-locked
+ * remainder per the terminal entry's `splitCents` — the split amounts
+ * must sum exactly to that remainder, and a missing or mismatching
+ * `splitCents` fails closed — with the fee charged on the creator leg
+ * only, per `settleArbitrationSplitCents`. A split report is never a
+ * released report: the outcomes differ, and neither branch accepts
+ * the other's terminal event.
  *
  * A `released` report carries the terminal RELEASE entry's
  * `settlementRef` on `SettlementReport.settlementRef` when the entry
@@ -855,7 +901,11 @@ function sumPriorTrancheSettlements(
  * refunds: a `refunded` report carries the terminal ARBITRATE_REFUND
  * entry's `refundRef` on `SettlementReport.refundRef` when the entry
  * has one, and an illegal ref — or a ref on any other terminal entry
- * — fails the build the same way.
+ * — fails the build the same way. A `split` report carries the
+ * terminal ARBITRATE_SPLIT entry's `settlementRef` the same way a
+ * released report carries a RELEASE entry's (the parser allows the ref
+ * on both events); a `refundRef` on a split entry fails closed like
+ * anywhere else.
  */
 export function buildSettlementReport(
   inputs: SettlementReportInputs,
@@ -1039,6 +1089,203 @@ export function buildSettlementReport(
     // report serializes exactly as before.
     ...(anchor !== undefined ? anchor : {}),
   };
+
+  // A RELEASED escrow whose terminal event is ARBITRATE_SPLIT is a
+  // split, not a release (backlog #1535): the still-locked remainder
+  // is divided between creator and sponsor per the `splitCents`
+  // recorded on the terminal entry, the fee charged on the creator
+  // leg only. Checked before the RELEASED branch below, so a split
+  // history never reaches the release path and is never restated as
+  // a full release — the split amounts are the event, the same way
+  // the amount is the event on PARTIAL_RELEASE.
+  if (
+    finalState === "RELEASED" &&
+    history.length > 0 &&
+    history[history.length - 1]?.event === "ARBITRATE_SPLIT"
+  ) {
+    const lastEntry = history[history.length - 1];
+    if (lastEntry === undefined)
+      throw new Error(
+        `cannot build settlement report for ${escrowId}: split escrow has an empty audit history`,
+      );
+    if (!inputs.settlement)
+      throw new Error(
+        `cannot build settlement report for ${escrowId}: settlement parameters (proFeeBps) are required for a split escrow`,
+      );
+    // The split amounts are the event: a terminal entry without
+    // them, or with malformed shares, is not a split that can be
+    // reported — the history parser enforces the same shape on
+    // restore, so a live escrow can never produce this, and a
+    // hand-built history fails closed here instead of minting a
+    // report from invented legs.
+    const splitCents = lastEntry.splitCents;
+    if (splitCents === undefined) {
+      throw new Error(
+        `cannot build settlement report for ${escrowId}: ARBITRATE_SPLIT entry has no splitCents (the split amounts are the event)`,
+      );
+    }
+    for (const [key, value] of [
+      ["creatorCents", splitCents.creatorCents],
+      ["sponsorCents", splitCents.sponsorCents],
+    ] as const) {
+      if (
+        typeof value !== "number" ||
+        !Number.isSafeInteger(value) ||
+        value < 0
+      ) {
+        throw new Error(
+          `cannot build settlement report for ${escrowId}: split ${key} must be a non-negative safe integer number of cents, got ${JSON.stringify(value)}`,
+        );
+      }
+    }
+    // Prior partial releases are part of this settlement, not on top
+    // of it (backlog #1400, same as the release/refund branches):
+    // the split divides only the still-locked remainder — money
+    // already paid out in tranches stays paid out and is shown on
+    // the creator's row. By default the released total is shown
+    // folded with its fee (the trail records only the released
+    // amounts, not the fee split); with `priorTrancheSettlements`
+    // supplied it is split into the tranches' net + pro-fee +
+    // credits (backlog #1421), exactly like the REFUNDED branch.
+    const releasedTotal = releasedAmountFromHistory(history, escrowId);
+    const priorAmounts: number[] = [];
+    for (const entry of history) {
+      if (entry.event !== "PARTIAL_RELEASE") continue;
+      if (entry.amount === undefined) {
+        // Unreachable after `releasedAmountFromHistory` above, which
+        // throws on exactly this shape — kept so the scan never
+        // silently drops an amountless tranche.
+        throw new Error(
+          `settlement requires a PARTIAL_RELEASE amount for ${escrowId}: a PARTIAL_RELEASE event was recorded without an amount`,
+        );
+      }
+      priorAmounts.push(entry.amount);
+    }
+    const prior =
+      inputs.priorTrancheSettlements !== undefined
+        ? sumPriorTrancheSettlements(
+            priorAmounts,
+            inputs.priorTrancheSettlements,
+            depositAmount,
+            escrowId,
+          )
+        : undefined;
+    const remaining = round2(depositAmount - releasedTotal);
+    if (!Number.isFinite(remaining) || remaining < 0) {
+      throw new Error(
+        `cannot build settlement report for ${escrowId}: partial releases total ${releasedTotal} but the deposit is ${depositAmount} (the released total must not exceed the deposit)`,
+      );
+    }
+    // The split must divide the whole still-locked remainder — the
+    // same sum guard `dispatch` enforces (in BigInt, so shares whose
+    // sum overflows Number.MAX_SAFE_INTEGER are rejected as a
+    // mismatch instead of silently rounding). The locked remainder
+    // is cent-rounded dollars by the library's money model, so the
+    // cents conversion is exact for every legal input.
+    const lockedCents = Math.round(remaining * 100);
+    const splitTotal =
+      BigInt(splitCents.creatorCents) + BigInt(splitCents.sponsorCents);
+    if (splitTotal !== BigInt(lockedCents)) {
+      throw new Error(
+        `cannot build settlement report for ${escrowId}: split amounts must equal the locked balance: creator ${splitCents.creatorCents} + sponsor ${splitCents.sponsorCents} = ${splitTotal} cents but ${lockedCents} cents are still locked`,
+      );
+    }
+    // The settlement math is the cents function, not the dollar
+    // twin: its half-up BigInt fee rounding is exact on cent-exact
+    // inputs, while the dollar twin can flip a half-cent on float
+    // dust. Referral credits ride in dollars on `inputs.settlement`
+    // like every other branch, so they are converted the same way
+    // the remainder is — exact for cent-rounded credits.
+    const referralCreditsCents = Math.round(
+      (inputs.settlement.referralCredits ?? 0) * 100,
+    );
+    const split = settleArbitrationSplitCents({
+      grossCents: lockedCents,
+      creatorCents: splitCents.creatorCents,
+      proFeeBps: inputs.settlement.proFeeBps,
+      referralCreditsCents,
+    });
+    const splitSettlement: ArbitrationSplitSettlement = {
+      gross: remaining,
+      creator: split.creatorCents / 100,
+      sponsor: split.sponsorCents / 100,
+      proFee: split.proFeeCents / 100,
+      referralCredits: split.referralCreditsCents / 100,
+      creatorNet: split.creatorNetCents / 100,
+      totalOutflow: split.totalOutflowCents / 100,
+      balanced: split.balanced,
+    };
+    // The report keeps the pointer to the real-world split payment:
+    // the terminal ARBITRATE_SPLIT entry's `settlementRef`, when it
+    // carries one — the parser allows the ref on RELEASE and
+    // ARBITRATE_SPLIT alike, so a split ref is as legitimate as a
+    // release ref. A `refundRef` on the split entry is malformed
+    // history (the parser only allows it on ARBITRATE_REFUND) and
+    // fails closed instead of being silently dropped, the same rule
+    // as the other terminal branches.
+    if (lastEntry.settlementRef !== undefined) {
+      assertSettlementRef(lastEntry.settlementRef, escrowId);
+    }
+    if (lastEntry.refundRef !== undefined) {
+      assertRefundRef(lastEntry.refundRef, escrowId);
+      throw new Error(
+        `cannot build settlement report for ${escrowId}: refundRef is only allowed on ARBITRATE_REFUND entries, got it on ARBITRATE_SPLIT`,
+      );
+    }
+    // Ledger over the full deposit, so the report balances: the
+    // sponsor's outflow is the whole locked deposit, its inflow is
+    // the sponsor leg back; the creator row carries the split's
+    // creator net plus the prior tranches (folded, or split at their
+    // recorded rates with `priorTrancheSettlements`); the platform
+    // row the split fee plus the prior tranches' fees; the referrer
+    // row the split credits plus the prior tranches' credits. The
+    // four nets sum to zero by the split's own conservation plus the
+    // prior tranches' conservation (net + fee + credits = released
+    // per tranche).
+    const parties = [
+      ledger("sponsor", split.sponsorCents / 100, depositAmount),
+      ledger(
+        "creator",
+        round2(
+          (prior ? prior.totalNet : releasedTotal) +
+            split.creatorNetCents / 100,
+        ),
+        0,
+      ),
+      ledger(
+        "platform",
+        round2(
+          (prior ? prior.totalProFee : 0) + split.proFeeCents / 100,
+        ),
+        0,
+      ),
+      ledger(
+        "referrer",
+        round2(
+          (prior ? prior.totalReferralCredits : 0) +
+            split.referralCreditsCents / 100,
+        ),
+        0,
+      ),
+    ];
+    const totalInflow = round2(parties.reduce((s, p) => s + p.inflow, 0));
+    const totalOutflow = round2(parties.reduce((s, p) => s + p.outflow, 0));
+    return {
+      ...base,
+      outcome: "split",
+      ...(lastEntry.settlementRef !== undefined
+        ? { settlementRef: lastEntry.settlementRef }
+        : {}),
+      splitSettlement,
+      parties,
+      totalInflow,
+      totalOutflow,
+      // sponsor leg + creator net + fee + credits + prior tranches
+      // === deposit by the split's conservation (and the tranches'
+      // own), so both totals equal the deposit.
+      balanced: totalInflow === depositAmount && totalOutflow === depositAmount,
+    };
+  }
 
   if (finalState === "RELEASED") {
     if (history.length === 0)
@@ -1769,6 +2016,7 @@ export function summarizeSettlementReports(
     released: 0,
     refunded: 0,
     expired: 0,
+    split: 0,
     "partially-released": 0,
   };
   const partySums = new Map<PartyRole, { inflow: number; outflow: number }>(
@@ -2026,8 +2274,8 @@ export interface ReconcileSettlementsResult {
  * Pairing rules:
  * - A report pairs with the ledger row carrying the same `escrowId`;
  *   the report's amount is its `totalOutflow`, the figure that left
- *   escrow on the terminal outcomes (released, refunded, and expired
- *   alike). For a `partially-released` report `totalOutflow` is the full
+ *   escrow on the terminal outcomes (released, refunded, expired, and
+ *   split alike). For a `partially-released` report `totalOutflow` is the full
  *   locked deposit (the sponsor's outflow, with the still-locked remainder
  *   carried as the sponsor's inflow) — the amount that actually left
  *   escrow is `partialSettlement.released`, so a partial report is
@@ -2269,6 +2517,10 @@ export interface SettlementReportDiff {
     from: Settlement | undefined;
     to: Settlement | undefined;
   };
+  splitSettlementChanged?: {
+    from: ArbitrationSplitSettlement | undefined;
+    to: ArbitrationSplitSettlement | undefined;
+  };
   partialSettlementChanged?: {
     from: PartialSettlement | undefined;
     to: PartialSettlement | undefined;
@@ -2391,6 +2643,22 @@ function sameSettlement(a: Settlement, b: Settlement): boolean {
   );
 }
 
+function sameSplitSettlement(
+  a: ArbitrationSplitSettlement,
+  b: ArbitrationSplitSettlement,
+): boolean {
+  return (
+    sameMoney(a.gross, b.gross) &&
+    sameMoney(a.creator, b.creator) &&
+    sameMoney(a.sponsor, b.sponsor) &&
+    sameMoney(a.proFee, b.proFee) &&
+    sameMoney(a.referralCredits, b.referralCredits) &&
+    sameMoney(a.creatorNet, b.creatorNet) &&
+    sameMoney(a.totalOutflow, b.totalOutflow) &&
+    a.balanced === b.balanced
+  );
+}
+
 function samePartialSettlement(
   a: PartialSettlement,
   b: PartialSettlement,
@@ -2443,7 +2711,8 @@ function indexParties(
  * a new real-world refund is a change even when every figure agrees),
  * `outcome`, `releasePath`, the
  * `deposit` breakdown (every money field at integer-cent precision, the
- * complexity multiplier exactly), the `settlement` / `partialSettlement`
+ * complexity multiplier exactly), the `settlement` / `splitSettlement` /
+ * `partialSettlement`
  * figures (same cent rule; present on one side only is a change),
  * `remaining`, the party ledgers (aligned by role — a role present on
  * one side only is reported as added/removed, never silently dropped),
@@ -2532,6 +2801,24 @@ export function diffSettlementReports(
     diff.settlementChanged = {
       from: a.settlement === undefined ? undefined : { ...a.settlement },
       to: b.settlement === undefined ? undefined : { ...b.settlement },
+    };
+  }
+  if (
+    (a.splitSettlement === undefined) !==
+      (b.splitSettlement === undefined) ||
+    (a.splitSettlement !== undefined &&
+      b.splitSettlement !== undefined &&
+      !sameSplitSettlement(a.splitSettlement, b.splitSettlement))
+  ) {
+    diff.splitSettlementChanged = {
+      from:
+        a.splitSettlement === undefined
+          ? undefined
+          : { ...a.splitSettlement },
+      to:
+        b.splitSettlement === undefined
+          ? undefined
+          : { ...b.splitSettlement },
     };
   }
   if (
@@ -2675,7 +2962,7 @@ export interface SettlementReportsSummaryCurrenciesDiff {
  * integer-cent precision (see `toCents`) — figures that differ only
  * below a cent, the raw-float noise the rest of the library already
  * rounds away, are the same amount, and a one-cent difference is a
- * change. `outcomes` is one entry carrying the whole four-tier record
+ * change. `outcomes` is one entry carrying the whole five-tier record
  * (detached copies), so a single tier moving is visible without
  * hand-written per-tier compares; `balanced` flipping is its own
  * entry, so a summary that stopped balancing is visible even when no
@@ -2698,11 +2985,12 @@ export interface SettlementReportsSummaryDiff {
   balancedChanged?: { from: boolean; to: boolean };
 }
 
-/** The four outcome tiers, in the canonical order the summary uses. */
+/** The five outcome tiers, in the canonical order the summary uses. */
 const SETTLEMENT_OUTCOME_TIERS: readonly SettlementOutcome[] = [
   "released",
   "refunded",
   "expired",
+  "split",
   "partially-released",
 ];
 
@@ -3085,7 +3373,7 @@ export function renderReportCsv(
  * `balanced` is whether those two totals agree at cent precision.
  * For a report produced by `buildSettlementReport`, `totalOutflow` equals
  * `deposit.deposit` (the sponsor's outflow is the locked deposit in all
- * four outcomes — for `partially-released` the still-locked remainder is
+ * five outcomes — for `partially-released` the still-locked remainder is
  * the sponsor's inflow, so the totals still equal the deposit); for a
  * hand-built CSV it is simply the `TOTAL` outflow figure, not an
  * independently verified deposit.
@@ -3416,8 +3704,8 @@ export function parseSettlementReportCsv(text: string): SettlementReportCsv {
       `escrowId must be at most ${MAX_ESCROW_ID_LENGTH} characters, got ${escrowId.length}`,
     );
   }
-  if (outcome !== "released" && outcome !== "refunded" && outcome !== "expired" && outcome !== "partially-released") {
-    fail('outcome must be "released", "refunded", "expired", or "partially-released"');
+  if (outcome !== "released" && outcome !== "refunded" && outcome !== "expired" && outcome !== "split" && outcome !== "partially-released") {
+    fail('outcome must be "released", "refunded", "expired", "split", or "partially-released"');
   }
   if (currency === undefined) {
     fail("currency must be present (empty when the report carries none)");
@@ -3561,8 +3849,8 @@ function assertReportCsvFields(report: unknown, prefix: string): void {
     fail(
       `escrowId must be at most ${MAX_ESCROW_ID_LENGTH} characters, got ${r.escrowId.length}`,
     );
-  if (r.outcome !== "released" && r.outcome !== "refunded" && r.outcome !== "expired" && r.outcome !== "partially-released")
-    fail('outcome must be "released", "refunded", "expired", or "partially-released"');
+  if (r.outcome !== "released" && r.outcome !== "refunded" && r.outcome !== "expired" && r.outcome !== "split" && r.outcome !== "partially-released")
+    fail('outcome must be "released", "refunded", "expired", "split", or "partially-released"');
   if (
     r.currency !== undefined &&
     (typeof r.currency !== "string" || !ISO_4217_ALPHA3.test(r.currency))
@@ -3671,6 +3959,20 @@ function assertReportShape(
         fail(`settlement.${key} must be a finite number`);
     }
   }
+  if (r.splitSettlement !== undefined) {
+    if (typeof r.splitSettlement !== "object" || r.splitSettlement === null || Array.isArray(r.splitSettlement))
+      fail("splitSettlement must be an ArbitrationSplitSettlement object when present");
+    for (const [key, value] of Object.entries(r.splitSettlement as Record<string, unknown>)) {
+      // Every split figure is a money figure except `balanced`:
+      // same null rule as deposit for the numbers, boolean for the flag.
+      if (key === "balanced") {
+        if (typeof value !== "boolean")
+          fail("splitSettlement.balanced must be a boolean");
+      } else if (typeof value !== "number" || !Number.isFinite(value)) {
+        fail(`splitSettlement.${key} must be a finite number`);
+      }
+    }
+  }
   if (r.partialSettlement !== undefined) {
     if (typeof r.partialSettlement !== "object" || r.partialSettlement === null || Array.isArray(r.partialSettlement))
       fail("partialSettlement must be a PartialSettlement object when present");
@@ -3715,6 +4017,7 @@ function assertReportShape(
  * carries exactly the {@link SettlementReport} fields (escrowId, outcome,
  * releasePath when present, `settlementRef` when present, `refundRef`
  * when present, deposit breakdown, settlement when present,
+ * splitSettlement when present,
  * partialSettlement and remaining when present, the four party ledgers,
  * totals, balanced flag, and audit window) with no field added, renamed,
  * or dropped.
@@ -3833,6 +4136,12 @@ export function renderReport(report: SettlementReport): string {
       `Partial release: ${money(p.released)} of ${money(report.deposit.deposit)} released (fee ${money(p.proFee)}, net ${money(p.net)}), ${money(p.remaining)} remains locked.`,
     );
   }
+  if (report.outcome === "split" && report.splitSettlement !== undefined) {
+    const s = report.splitSettlement;
+    lines.push(
+      `Arbitrated split: ${money(s.gross)} divided ${money(s.creator)} to the creator / ${money(s.sponsor)} to the sponsor (fee ${money(s.proFee)} on the creator leg, net ${money(s.creatorNet)}), nothing remains locked.`,
+    );
+  }
   return lines.join("\n");
 }
 
@@ -3870,6 +4179,7 @@ const SUMMARY_OUTCOME_ORDER: SettlementOutcome[] = [
   "released",
   "refunded",
   "expired",
+  "split",
   "partially-released",
 ];
 
@@ -4103,7 +4413,7 @@ function assertSettlementReportsSummaryShape(
  * summary carries — the check that turns a structurally valid object
  * into one the renderers can stand behind. The identities are the
  * ones {@link summarizeSettlementReports} guarantees by construction:
- * `total` is `reports + errors`; the four outcome counts sum to
+ * `total` is `reports + errors`; the five outcome counts sum to
  * `reports`; the party ledgers sum to the top-level inflow/outflow
  * and each party's `net` is its `inflow − outflow` at cent precision;
  * the currency buckets sum to the top-level totals (report count and
@@ -4237,6 +4547,7 @@ function canonicalSettlementReportsSummary(
       released: summary.outcomes.released,
       refunded: summary.outcomes.refunded,
       expired: summary.outcomes.expired,
+      split: summary.outcomes.split,
       "partially-released": summary.outcomes["partially-released"],
     },
     totalDeposit: summary.totalDeposit,
@@ -4282,9 +4593,9 @@ function canonicalSettlementReportsSummary(
  * - Header: `section,key,count,total,reports,errors,totalDeposit,totalInflow,totalOutflow,totalRemaining,net,balanced`.
  * - One `summary` row carrying the batch totals (`total`, `reports`,
  *   `errors`, the four money totals, `balanced`).
- * - Four `outcome` rows, one per outcome in fixed order
- *   (`released`, `refunded`, `expired`, `partially-released`), each
- *   carrying that outcome's report count.
+ * - Five `outcome` rows, one per outcome in fixed order
+ *   (`released`, `refunded`, `expired`, `split`, `partially-released`),
+ *   each carrying that outcome's report count.
  * - Four `party` rows in canonical role order (`sponsor`, `creator`,
  *   `platform`, `referrer`), each carrying that party's summed
  *   inflow/outflow/net over the batch.
@@ -4409,7 +4720,7 @@ export function renderSettlementReportsSummaryCsv(
  * hand-writing a parser for each row.
  *
  * The check is strict: the header must match exactly; there must be
- * exactly one `summary` row, four `outcome` rows in fixed order, four
+ * exactly one `summary` row, five `outcome` rows in fixed order, four
  * `party` rows in canonical role order, then zero or more `currency`
  * rows in strictly alphabetical key order; every row must have exactly
  * 12 columns; cells a row does not own must be empty; every count
@@ -4474,9 +4785,9 @@ export function parseSettlementReportsSummaryCsv(
     if (value !== "")
       fail(`${where} must be empty, got ${JSON.stringify(value)}`);
   };
-  if (records.length < 10) {
+  if (records.length < 11) {
     fail(
-      `expected at least 10 records (header + summary + 4 outcome rows + 4 party rows), got ${records.length}`,
+      `expected at least 11 records (header + summary + 5 outcome rows + 4 party rows), got ${records.length}`,
     );
   }
   const header = records[0];
@@ -4517,14 +4828,14 @@ export function parseSettlementReportsSummaryCsv(
     if (value < 0) fail(`${where} must not be negative, got ${value}`);
   }
   const outcomes = {} as Record<SettlementOutcome, number>;
-  for (let r = 0; r < 4; r += 1) {
+  for (let r = 0; r < SUMMARY_OUTCOME_ORDER.length; r += 1) {
     const row = records[2 + r];
-    if (row === undefined) fail(`missing outcome row ${r + 1}`); // Unreachable: the record count was just checked to be at least 10.
+    if (row === undefined) fail(`missing outcome row ${r + 1}`); // Unreachable: the record count was just checked to be at least 11.
     const where = `outcome row ${r + 1}`;
     if (row[0] !== "outcome")
       fail(`${where} section must be "outcome", got ${JSON.stringify(row[0])}`);
     const outcome = SUMMARY_OUTCOME_ORDER[r];
-    if (outcome === undefined) fail(`${where} has no expected outcome`); // Unreachable: `r` stays in range of the 4-outcome order.
+    if (outcome === undefined) fail(`${where} has no expected outcome`); // Unreachable: `r` stays in range of the 5-outcome order.
     if (row[1] !== outcome)
       fail(`${where} key must be ${JSON.stringify(outcome)}, got ${JSON.stringify(row[1])}`);
     outcomes[outcome] = parseSummaryCsvInteger(row[2], `${where} count`);
@@ -4533,7 +4844,7 @@ export function parseSettlementReportsSummaryCsv(
   }
   const parties: PartyLedger[] = [];
   for (let r = 0; r < 4; r += 1) {
-    const row = records[6 + r];
+    const row = records[2 + SUMMARY_OUTCOME_ORDER.length + r];
     if (row === undefined) fail(`missing party row ${r + 1}`); // Unreachable: the record count was just checked to be at least 10.
     const where = `party row ${r + 1}`;
     if (row[0] !== "party")
@@ -4559,10 +4870,11 @@ export function parseSettlementReportsSummaryCsv(
   }
   const byCurrency: Record<string, SettlementCurrencySummary> = {};
   let prevCode: string | undefined;
-  for (let r = 10; r < records.length; r += 1) {
+  const currencyStart = 2 + SUMMARY_OUTCOME_ORDER.length + SUMMARY_PARTY_ORDER.length;
+  for (let r = currencyStart; r < records.length; r += 1) {
     const row = records[r];
-    if (row === undefined) fail(`missing currency row ${r - 9}`); // Unreachable: `r` stays in range.
-    const where = `currency row ${r - 9}`;
+    if (row === undefined) fail(`missing currency row ${r - currencyStart + 1}`); // Unreachable: `r` stays in range.
+    const where = `currency row ${r - currencyStart + 1}`;
     if (row[0] !== "currency")
       fail(`${where} section must be "currency", got ${JSON.stringify(row[0])}`);
     const code = row[1];
@@ -4611,6 +4923,7 @@ export function parseSettlementReportsSummaryCsv(
       released: outcomes.released,
       refunded: outcomes.refunded,
       expired: outcomes.expired,
+      split: outcomes.split,
       "partially-released": outcomes["partially-released"],
     },
     totalDeposit,
@@ -4749,7 +5062,7 @@ function summaryMoney(n: number): string {
  *
  * The layout follows the dataquest-side `renderTaskSettlements`
  * (backlog #1096) and this file's single-report {@link renderReport}:
- * a title line, a counts line, the four outcome rows in fixed order,
+ * a title line, a counts line, the five outcome rows in fixed order,
  * the four money lines, one row per party in canonical role order,
  * one row per currency bucket in alphabetical order, a `balanced`
  * line, and a units line, in that fixed order — so the same summary

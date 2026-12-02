@@ -591,33 +591,41 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
     );
   });
 
-  it("buildSettlementReport refuses a split history fail-closed", () => {
-    // No split branch exists yet: a split escrow must not be
-    // restated as a full release. The report refuses instead of
-    // misstating the settlement; use settleArbitrationSplitCents
-    // directly until the report gains a split branch.
+  it("buildSettlementReport reports a split history with outcome \"split\"", () => {
+    // Backlog #1535 added the split branch: a split escrow is no
+    // longer refused fail-closed, and it is never restated as a
+    // full release — the report carries outcome "split" with the
+    // cents settlement's figures at exactly x100.
     const escrow = disputedEscrow();
     dispatchArbitration(escrow, quorumWith(5), "split", undefined, {
       split: SPLIT_70_30,
     });
 
-    assert.throws(
-      () =>
-        buildSettlementReport({
-          escrowId: "esc-1",
-          history: escrow.history,
-          finalState: "RELEASED",
-          deposit: calculateDeposit({
-            creatorPool: 10000,
-            baseFee: 600,
-            complexityMultiplier: 1.0,
-            loyaltyDiscount: 30,
-            oracleFee: 60,
-          }),
-          settlement: { proFeeBps: 500 },
-        }),
-      /cannot build settlement report for esc-1: state is RELEASED but the last audit event is ARBITRATE_SPLIT/,
-    );
+    const report = buildSettlementReport({
+      escrowId: "esc-1",
+      history: escrow.history,
+      finalState: "RELEASED",
+      deposit: calculateDeposit({
+        creatorPool: 10000,
+        baseFee: 600,
+        complexityMultiplier: 1.0,
+        loyaltyDiscount: 30,
+        oracleFee: 60,
+      }),
+      settlement: { proFeeBps: 500 },
+    });
+    assert.equal(report.outcome, "split");
+    assert.deepEqual(report.splitSettlement, {
+      gross: 10630,
+      creator: 7441,
+      sponsor: 3189,
+      proFee: 372.05,
+      referralCredits: 0,
+      creatorNet: 7068.95,
+      totalOutflow: 10630,
+      balanced: true,
+    });
+    assert.equal(report.balanced, true);
   });
 });
 

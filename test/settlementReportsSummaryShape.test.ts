@@ -129,7 +129,7 @@ test("unknown outcome throws and yields no summary", () => {
   });
   assertShapeError(
     () => summarizeSettlementReports([bad]),
-    'outcome must be "released", "refunded", "expired", or "partially-released"',
+    'outcome must be "released", "refunded", "expired", "split", or "partially-released"',
   );
 });
 
@@ -276,6 +276,7 @@ test("legal mixed batch (released/refunded/expired/partially-released) is unchan
     released: 1,
     refunded: 1,
     expired: 1,
+    split: 0,
     "partially-released": 1,
   });
   // Four escrows, each locking the golden deposit 10630.

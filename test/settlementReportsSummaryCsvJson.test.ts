@@ -128,6 +128,7 @@ const GOLDEN_CSV = [
   "outcome,released,1,,,,,,,,,",
   "outcome,refunded,1,,,,,,,,,",
   "outcome,expired,0,,,,,,,,,",
+  "outcome,split,0,,,,,,,,,",
   "outcome,partially-released,1,,,,,,,,,",
   "party,sponsor,,,,,,17008.00,31890.00,,-14882.00,",
   "party,creator,,,,,,14137.90,0.00,,14137.90,",
@@ -138,7 +139,7 @@ const GOLDEN_CSV = [
 ].join("\n");
 
 const GOLDEN_JSON =
-  '{"total":4,"reports":3,"errors":1,"outcomes":{"released":1,"refunded":1,"expired":0,"partially-released":1},"totalDeposit":31890,"totalInflow":31890,"totalOutflow":31890,"totalRemaining":6378,"parties":[{"party":"sponsor","label":"Sponsor (depositor)","inflow":17008,"outflow":31890,"net":-14882},{"party":"creator","label":"Creator (payee)","inflow":14137.9,"outflow":0,"net":14137.9},{"party":"platform","label":"Platform (pro fee)","inflow":744.1,"outflow":0,"net":744.1},{"party":"referrer","label":"Referrer (referral credits)","inflow":0,"outflow":0,"net":0}],"byCurrency":{"EUR":{"reports":1,"totalDeposit":10630,"totalInflow":10630,"totalOutflow":10630,"totalRemaining":0},"USD":{"reports":2,"totalDeposit":21260,"totalInflow":21260,"totalOutflow":21260,"totalRemaining":6378}},"balanced":true}';
+  '{"total":4,"reports":3,"errors":1,"outcomes":{"released":1,"refunded":1,"expired":0,"split":0,"partially-released":1},"totalDeposit":31890,"totalInflow":31890,"totalOutflow":31890,"totalRemaining":6378,"parties":[{"party":"sponsor","label":"Sponsor (depositor)","inflow":17008,"outflow":31890,"net":-14882},{"party":"creator","label":"Creator (payee)","inflow":14137.9,"outflow":0,"net":14137.9},{"party":"platform","label":"Platform (pro fee)","inflow":744.1,"outflow":0,"net":744.1},{"party":"referrer","label":"Referrer (referral credits)","inflow":0,"outflow":0,"net":0}],"byCurrency":{"EUR":{"reports":1,"totalDeposit":10630,"totalInflow":10630,"totalOutflow":10630,"totalRemaining":0},"USD":{"reports":2,"totalDeposit":21260,"totalInflow":21260,"totalOutflow":21260,"totalRemaining":6378}},"balanced":true}';
 
 test("golden batch: summary fields match hand-computed expectations", () => {
   const s = goldenSummary();
@@ -149,6 +150,7 @@ test("golden batch: summary fields match hand-computed expectations", () => {
     released: 1,
     refunded: 1,
     expired: 0,
+    split: 0,
     "partially-released": 1,
   });
   assert.equal(s.totalDeposit, 31890);
@@ -256,6 +258,7 @@ test("empty batch: golden CSV/JSON and round-trip", () => {
     "outcome,released,0,,,,,,,,,",
     "outcome,refunded,0,,,,,,,,,",
     "outcome,expired,0,,,,,,,,,",
+    "outcome,split,0,,,,,,,,,",
     "outcome,partially-released,0,,,,,,,,,",
     "party,sponsor,,,,,,0.00,0.00,,0.00,",
     "party,creator,,,,,,0.00,0.00,,0.00,",
@@ -263,7 +266,7 @@ test("empty batch: golden CSV/JSON and round-trip", () => {
     "party,referrer,,,,,,0.00,0.00,,0.00,",
   ].join("\n");
   const expectedJson =
-    '{"total":0,"reports":0,"errors":0,"outcomes":{"released":0,"refunded":0,"expired":0,"partially-released":0},"totalDeposit":0,"totalInflow":0,"totalOutflow":0,"totalRemaining":0,"parties":[{"party":"sponsor","label":"Sponsor (depositor)","inflow":0,"outflow":0,"net":0},{"party":"creator","label":"Creator (payee)","inflow":0,"outflow":0,"net":0},{"party":"platform","label":"Platform (pro fee)","inflow":0,"outflow":0,"net":0},{"party":"referrer","label":"Referrer (referral credits)","inflow":0,"outflow":0,"net":0}],"byCurrency":{},"balanced":true}';
+    '{"total":0,"reports":0,"errors":0,"outcomes":{"released":0,"refunded":0,"expired":0,"split":0,"partially-released":0},"totalDeposit":0,"totalInflow":0,"totalOutflow":0,"totalRemaining":0,"parties":[{"party":"sponsor","label":"Sponsor (depositor)","inflow":0,"outflow":0,"net":0},{"party":"creator","label":"Creator (payee)","inflow":0,"outflow":0,"net":0},{"party":"platform","label":"Platform (pro fee)","inflow":0,"outflow":0,"net":0},{"party":"referrer","label":"Referrer (referral credits)","inflow":0,"outflow":0,"net":0}],"byCurrency":{},"balanced":true}';
   assert.equal(renderSettlementReportsSummaryCsv(s), expectedCsv);
   assert.equal(renderSettlementReportsSummaryJson(s), expectedJson);
   assert.deepEqual(parseSettlementReportsSummaryCsv(expectedCsv), s);
@@ -284,7 +287,7 @@ test("all-error batch: no currency rows, balanced vacuously true", () => {
   assert.deepEqual(s.byCurrency, {});
   assert.equal(s.balanced, true);
   const csv = renderSettlementReportsSummaryCsv(s);
-  assert.equal(csv.split("\n").length, 10);
+  assert.equal(csv.split("\n").length, 11);
   assert.ok(!csv.includes("currency,"));
   assert.deepEqual(parseSettlementReportsSummaryCsv(csv), s);
   assert.deepEqual(
@@ -349,6 +352,7 @@ test("JSON accepts arbitrary key order and re-renders canonical", () => {
     totalDeposit: s.totalDeposit,
     outcomes: {
       "partially-released": 1,
+      split: 0,
       expired: 0,
       refunded: 1,
       released: 1,
@@ -490,6 +494,7 @@ test("CSV rejects a balanced:true claim over disagreeing totals", () => {
     "outcome,released,1,,,,,,,,,",
     "outcome,refunded,0,,,,,,,,,",
     "outcome,expired,0,,,,,,,,,",
+    "outcome,split,0,,,,,,,,,",
     "outcome,partially-released,0,,,,,,,,,",
     "party,sponsor,,,,,,0.00,10631.00,,-10631.00,",
     "party,creator,,,,,,10098.50,0.00,,10098.50,",
@@ -590,7 +595,7 @@ test("JSON rejects malformed documents", () => {
         parties[0]!.net = -14881;
       }),
     ],
-    ["Infinity money", '{"total":1,"reports":1,"errors":0,"outcomes":{"released":1,"refunded":0,"expired":0,"partially-released":0},"totalDeposit":1e999,"totalInflow":0,"totalOutflow":0,"totalRemaining":0,"parties":[{"party":"sponsor","label":"Sponsor (depositor)","inflow":0,"outflow":0,"net":0},{"party":"creator","label":"Creator (payee)","inflow":0,"outflow":0,"net":0},{"party":"platform","label":"Platform (pro fee)","inflow":0,"outflow":0,"net":0},{"party":"referrer","label":"Referrer (referral credits)","inflow":0,"outflow":0,"net":0}],"byCurrency":{},"balanced":true}'],
+    ["Infinity money", '{"total":1,"reports":1,"errors":0,"outcomes":{"released":1,"refunded":0,"expired":0,"split":0,"partially-released":0},"totalDeposit":1e999,"totalInflow":0,"totalOutflow":0,"totalRemaining":0,"parties":[{"party":"sponsor","label":"Sponsor (depositor)","inflow":0,"outflow":0,"net":0},{"party":"creator","label":"Creator (payee)","inflow":0,"outflow":0,"net":0},{"party":"platform","label":"Platform (pro fee)","inflow":0,"outflow":0,"net":0},{"party":"referrer","label":"Referrer (referral credits)","inflow":0,"outflow":0,"net":0}],"byCurrency":{},"balanced":true}'],
   ];
   for (const [name, bad] of cases) {
     assert.throws(

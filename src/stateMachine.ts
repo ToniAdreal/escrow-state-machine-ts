@@ -92,9 +92,9 @@ const TRANSITIONS: Record<
     // and the sponsor leg is a refund of the remainder. The split
     // amounts live on the audit entry, so a RELEASED escrow whose
     // terminal event is ARBITRATE_SPLIT is distinguishable from a
-    // full release; `buildSettlementReport` has no split branch yet
-    // and refuses such a history fail-closed (see its RELEASED
-    // branch) instead of restating the split as a full release.
+    // full release; `buildSettlementReport` reports it with outcome
+    // "split" (backlog #1535) instead of restating the split as a
+    // full release.
     ARBITRATE_SPLIT: "RELEASED",
   },
   RELEASED: {},

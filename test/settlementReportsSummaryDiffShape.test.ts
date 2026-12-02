@@ -90,6 +90,7 @@ function fakeSummary(
       released: 1,
       refunded: 1,
       expired: 0,
+      split: 0,
       "partially-released": 0,
     },
     totalDeposit: 21260,
@@ -162,7 +163,7 @@ test("a wrong-type count throws the exact shape error", () => {
   );
   throwsShape(
     fakeSummary({
-      outcomes: { released: 1.5, refunded: 1, expired: 0, "partially-released": 0 },
+      outcomes: { released: 1.5, refunded: 1, expired: 0, split: 0, "partially-released": 0 },
     }),
     fakeSummary(),
     "outcomes.released must be a non-negative safe integer, got 1.5",
@@ -189,6 +190,7 @@ test("an unknown outcome tier throws, naming the key", () => {
         released: 1,
         refunded: 1,
         expired: 0,
+        split: 0,
         "partially-released": 0,
         voided: 0,
       } as never,

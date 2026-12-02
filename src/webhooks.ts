@@ -324,6 +324,7 @@ function assertSettlementReportShape(report: SettlementReport): void {
     "released",
     "refunded",
     "expired",
+    "split",
     "partially-released",
   ];
   if (
@@ -335,7 +336,7 @@ function assertSettlementReportShape(report: SettlementReport): void {
         ? JSON.stringify(report.outcome)
         : String(report.outcome);
     throw new Error(
-      `cannot build settlement webhook: invalid settlement outcome for ${escrowId}: ${shown} must be one of "released", "refunded", "expired", "partially-released"`,
+      `cannot build settlement webhook: invalid settlement outcome for ${escrowId}: ${shown} must be one of "released", "refunded", "expired", "split", "partially-released"`,
     );
   }
   if (

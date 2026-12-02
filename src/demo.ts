@@ -4166,15 +4166,16 @@ export interface DemoResult {
    */
   arbitrationSplitSettlement: ArbitrationSplitSettlementCents;
   /**
-   * The pinned refusal when a settlement report is built over the
-   * split escrow: `buildSettlementReport` has no split branch and
-   * refuses a split-terminal history fail-closed (`cannot build
-   * settlement report for DEMO-ESC-045: state is RELEASED but the
-   * last audit event is ARBITRATE_SPLIT`) instead of restating the
-   * split as a full release — so the split result above, carried
-   * on the audit entry, is the settlement record.
+   * The settlement report built over the split escrow (backlog
+   * #1535): outcome `"split"`, `splitSettlement` the dollar twin of
+   * the cents split above (gross 10,630, creator 7,441, sponsor
+   * 3,189, proFee 372.05, referralCredits 0, creatorNet 7,068.95,
+   * totalOutflow 10,630, balanced true), party rows sponsor
+   * 3,189 in / 10,630 out, creator 7,068.95 in, platform 372.05 in,
+   * referrer 0 — the report, not a restated full release, is the
+   * settlement record.
    */
-  arbitrationSplitReportError: string;
+  arbitrationSplitReport: SettlementReport;
   /**
    * NDJSON export of the main escrow's audit history by
    * `historyToNdjson`: 4 lines, one JSON entry per line in seq
@@ -9404,17 +9405,16 @@ export async function runDemo(): Promise<DemoResult> {
   //     sponsor 318,900 (70/30, sums to the locked balance)
   //   creator leg at 500 bps -> proFee 37,205, net 706,895
   //   conservation: 706,895 + 37,205 + 0 + 318,900 = 1,063,000
-  // The settlement report cannot cross-check this split the way it
-  // does the release split above: `buildSettlementReport` has no
-  // split branch yet and refuses a split-terminal history
-  // fail-closed (pinned in test/arbitrationSplit.test.ts), so the
-  // demo shows that refusal verbatim instead of a party-row match —
-  // restating the split as a full release would credit the creator
-  // with the sponsor's 30%. The party rows below are therefore
-  // assembled from the split result itself and checked against the
-  // same conservation the report enforces (inflows == outflows ==
-  // gross, nets sum to zero). All dispatches carry fixed `at`
-  // literals; the quorum clock is the fixed
+  // The settlement report cross-checks this split the way it does
+  // the release split above (backlog #1535): `buildSettlementReport`
+  // reports a split-terminal history with outcome "split", dividing
+  // only the still-locked remainder per the entry's `splitCents`
+  // with the fee on the creator leg only — restating the split as a
+  // full release would credit the creator with the sponsor's 30%.
+  // The party rows below are therefore the report's own rows,
+  // checked against the same conservation the report enforces
+  // (inflows == outflows == gross, nets sum to zero). All dispatches
+  // carry fixed `at` literals; the quorum clock is the fixed
   // DEMO_ARB_SPLIT_QUORUM_NOW_MS — no wall clock, no randomness,
   // no network.
   const arbitrationSplitEscrow = new Escrow(DEMO_ARB_SPLIT_ESCROW_ID);
@@ -9463,19 +9463,13 @@ export async function runDemo(): Promise<DemoResult> {
   });
   const arbitrationSplitLastEntry =
     arbitrationSplitEscrow.history[arbitrationSplitEscrow.history.length - 1];
-  let arbitrationSplitReportError = "";
-  try {
-    buildSettlementReport({
-      escrowId: arbitrationSplitEscrow.id,
-      history: arbitrationSplitEscrow.history,
-      finalState: arbitrationSplitEscrow.state,
-      deposit: fees,
-      settlement: { proFeeBps: DEMO_PRO_FEE_BPS },
-    });
-  } catch (err) {
-    arbitrationSplitReportError =
-      err instanceof Error ? err.message : String(err);
-  }
+  const arbitrationSplitReport = buildSettlementReport({
+    escrowId: arbitrationSplitEscrow.id,
+    history: arbitrationSplitEscrow.history,
+    finalState: arbitrationSplitEscrow.state,
+    deposit: fees,
+    settlement: { proFeeBps: DEMO_PRO_FEE_BPS },
+  });
   if (
     arbitrationSplitEscrow.state !== "RELEASED" ||
     arbitrationSplitTo !== "RELEASED" ||
@@ -9500,11 +9494,38 @@ export async function runDemo(): Promise<DemoResult> {
       arbitrationSplitSettlement.referralCreditsCents +
       arbitrationSplitSettlement.sponsorCents !==
       DEMO_ARB_SPLIT_GROSS_CENTS ||
-    arbitrationSplitReportError !==
-      `cannot build settlement report for ${DEMO_ARB_SPLIT_ESCROW_ID}: state is RELEASED but the last audit event is ARBITRATE_SPLIT`
+    arbitrationSplitReport.outcome !== "split" ||
+    arbitrationSplitReport.splitSettlement?.gross !== 10630 ||
+    arbitrationSplitReport.splitSettlement?.creator !== 7441 ||
+    arbitrationSplitReport.splitSettlement?.sponsor !== 3189 ||
+    arbitrationSplitReport.splitSettlement?.proFee !== 372.05 ||
+    arbitrationSplitReport.splitSettlement?.referralCredits !== 0 ||
+    arbitrationSplitReport.splitSettlement?.creatorNet !== 7068.95 ||
+    arbitrationSplitReport.splitSettlement?.totalOutflow !== 10630 ||
+    arbitrationSplitReport.splitSettlement?.balanced !== true ||
+    arbitrationSplitReport.totalInflow !== 10630 ||
+    arbitrationSplitReport.totalOutflow !== 10630 ||
+    arbitrationSplitReport.balanced !== true ||
+    arbitrationSplitReport.parties.length !== 4 ||
+    arbitrationSplitReport.parties[0]?.party !== "sponsor" ||
+    arbitrationSplitReport.parties[0]?.inflow !== 3189 ||
+    arbitrationSplitReport.parties[0]?.outflow !== 10630 ||
+    arbitrationSplitReport.parties[0]?.net !== -7441 ||
+    arbitrationSplitReport.parties[1]?.party !== "creator" ||
+    arbitrationSplitReport.parties[1]?.inflow !== 7068.95 ||
+    arbitrationSplitReport.parties[1]?.outflow !== 0 ||
+    arbitrationSplitReport.parties[1]?.net !== 7068.95 ||
+    arbitrationSplitReport.parties[2]?.party !== "platform" ||
+    arbitrationSplitReport.parties[2]?.inflow !== 372.05 ||
+    arbitrationSplitReport.parties[2]?.outflow !== 0 ||
+    arbitrationSplitReport.parties[2]?.net !== 372.05 ||
+    arbitrationSplitReport.parties[3]?.party !== "referrer" ||
+    arbitrationSplitReport.parties[3]?.inflow !== 0 ||
+    arbitrationSplitReport.parties[3]?.outflow !== 0 ||
+    arbitrationSplitReport.parties[3]?.net !== 0
   ) {
     throw new Error(
-      "demo fixture broken: arbitrated-split segment does not match the pinned shape (escrow RELEASED via ARBITRATE_SPLIT with 4 audit entries and the 70/30 split on the entry; settleArbitrationSplitCents proFee 37205 / creator net 706895 / sponsor 318900 with conservation; the settlement report refuses the split-terminal history with the pinned error)",
+      "demo fixture broken: arbitrated-split segment does not match the pinned shape (escrow RELEASED via ARBITRATE_SPLIT with 4 audit entries and the 70/30 split on the entry; settleArbitrationSplitCents proFee 37205 / creator net 706895 / sponsor 318900 with conservation; the settlement report reports the split with outcome \"split\", splitSettlement gross 10630 / creator 7441 / sponsor 3189 / proFee 372.05 / creator net 7068.95, balanced, party rows sponsor 3189 in / 10630 out, creator 7068.95 in, platform 372.05 in, referrer 0)",
     );
   }
   const arbitrationSplitPartyNets = {
@@ -9536,7 +9557,7 @@ export async function runDemo(): Promise<DemoResult> {
     `  settleArbitrationSplitCents(grossCents ${arbitrationSplitSettlement.grossCents}, creatorCents ${arbitrationSplitSettlement.creatorCents}, proFeeBps ${DEMO_PRO_FEE_BPS}) -> creatorNetCents ${arbitrationSplitSettlement.creatorNetCents}, proFeeCents ${arbitrationSplitSettlement.proFeeCents}, sponsorCents ${arbitrationSplitSettlement.sponsorCents}`,
     `  conservation: creatorNetCents ${arbitrationSplitSettlement.creatorNetCents} + proFeeCents ${arbitrationSplitSettlement.proFeeCents} + referralCreditsCents ${arbitrationSplitSettlement.referralCreditsCents} + sponsorCents ${arbitrationSplitSettlement.sponsorCents} = ${arbitrationSplitSettlement.totalOutflowCents} — equals grossCents ${arbitrationSplitSettlement.grossCents} (every cent of the deposit is accounted for)`,
     `  party rows (same conservation the settlement report enforces): sponsor ${arbitrationSplitPartyNets.sponsor} / creator ${arbitrationSplitPartyNets.creator} / platform ${arbitrationSplitPartyNets.platform} / referrer ${arbitrationSplitPartyNets.referrer} — inflows ${DEMO_ARB_SPLIT_GROSS_CENTS}, outflows ${DEMO_ARB_SPLIT_GROSS_CENTS}, nets sum to 0, balanced ${arbitrationSplitSettlement.balanced}`,
-    `  settlement report: buildSettlementReport refuses a split-terminal escrow — ${arbitrationSplitReportError} (no split branch yet; the split result above is the settlement record, carried on the audit entry)`,
+    `  settlement report: buildSettlementReport reports the split-terminal escrow — outcome "split", split gross ${arbitrationSplitReport.splitSettlement?.gross} / creator ${arbitrationSplitReport.splitSettlement?.creator} / sponsor ${arbitrationSplitReport.splitSettlement?.sponsor}, proFee ${arbitrationSplitReport.splitSettlement?.proFee}, creator net ${arbitrationSplitReport.splitSettlement?.creatorNet} — balanced ${arbitrationSplitReport.balanced} (the split result above, in dollars, is the settlement record)`,
   );
 
   // --- Staged top-up: two FUND instalments, then the happy path (closing) ---
@@ -16075,7 +16096,7 @@ export async function runDemo(): Promise<DemoResult> {
     topupReport,
     arbitrationSplitEscrow,
     arbitrationSplitSettlement,
-    arbitrationSplitReportError,
+    arbitrationSplitReport,
     historyNdjson,
     historyNdjsonLineCount,
     historyNdjsonFirstLine,

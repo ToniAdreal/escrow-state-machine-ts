@@ -136,7 +136,7 @@ test("bogus outcome throws the outcome error naming the valid set", () => {
   report.outcome = "bogus-outcome";
   assert.throws(() => build(report), {
     message:
-      'cannot build settlement webhook: invalid settlement outcome for esc-shape-released: "bogus-outcome" must be one of "released", "refunded", "expired", "partially-released"',
+      'cannot build settlement webhook: invalid settlement outcome for esc-shape-released: "bogus-outcome" must be one of "released", "refunded", "expired", "split", "partially-released"',
   });
 });
 
@@ -145,7 +145,7 @@ test("missing outcome throws the outcome error with got undefined", () => {
   delete report.outcome;
   assert.throws(() => build(report), {
     message:
-      'cannot build settlement webhook: invalid settlement outcome for esc-shape-released: undefined must be one of "released", "refunded", "expired", "partially-released"',
+      'cannot build settlement webhook: invalid settlement outcome for esc-shape-released: undefined must be one of "released", "refunded", "expired", "split", "partially-released"',
   });
 });
 

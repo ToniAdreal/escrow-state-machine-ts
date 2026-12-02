@@ -203,12 +203,12 @@ test("an unknown outcome value throws the exact shape error", () => {
   throwsShape(
     badOutcome,
     releasedReport(),
-    'outcome must be "released", "refunded", "expired", or "partially-released"',
+    'outcome must be "released", "refunded", "expired", "split", or "partially-released"',
   );
   throwsShape(
     releasedReport(),
     badOutcome,
-    'outcome must be "released", "refunded", "expired", or "partially-released"',
+    'outcome must be "released", "refunded", "expired", "split", or "partially-released"',
   );
 });
 
@@ -216,7 +216,7 @@ test("a record-shaped but field-missing input throws, never a bare TypeError", (
   throwsShape(
     { escrowId: "esc-10630" },
     releasedReport(),
-    'outcome must be "released", "refunded", "expired", or "partially-released"',
+    'outcome must be "released", "refunded", "expired", "split", or "partially-released"',
   );
   throwsShape({}, releasedReport(), "escrowId must be a non-empty string");
 });

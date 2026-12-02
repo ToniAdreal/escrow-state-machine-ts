@@ -71,6 +71,7 @@ function fakeSummary(
       released: 1,
       refunded: 1,
       expired: 0,
+      split: 0,
       "partially-released": 0,
     },
     totalDeposit: 21260,
@@ -210,6 +211,7 @@ test("one outcome tier moving reports the whole outcomes record", () => {
       released: 2,
       refunded: 0,
       expired: 0,
+      split: 0,
       "partially-released": 0,
     },
   });
@@ -221,12 +223,14 @@ test("one outcome tier moving reports the whole outcomes record", () => {
           released: 1,
           refunded: 1,
           expired: 0,
+          split: 0,
           "partially-released": 0,
         },
         to: {
           released: 2,
           refunded: 0,
           expired: 0,
+          split: 0,
           "partially-released": 0,
         },
       },
@@ -389,8 +393,8 @@ test("empty batch against empty batch diffs to {}; against a settled batch every
   assert.deepEqual(diff.totalChanged, { from: 0, to: 1 });
   assert.deepEqual(diff.reportsChanged, { from: 0, to: 1 });
   assert.deepEqual(diff.outcomesChanged, {
-    from: { released: 0, refunded: 0, expired: 0, "partially-released": 0 },
-    to: { released: 1, refunded: 0, expired: 0, "partially-released": 0 },
+    from: { released: 0, refunded: 0, expired: 0, split: 0, "partially-released": 0 },
+    to: { released: 1, refunded: 0, expired: 0, split: 0, "partially-released": 0 },
   });
   assert.deepEqual(diff.totalDepositChanged, { from: 0, to: 10630 });
   assert.deepEqual(diff.totalInflowChanged, { from: 0, to: 10630 });
@@ -444,6 +448,7 @@ test("pure: inputs are untouched and every diff is a fresh object", () => {
       released: 2,
       refunded: 0,
       expired: 0,
+      split: 0,
       "partially-released": 0,
     },
   });

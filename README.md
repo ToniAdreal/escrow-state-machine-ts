@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3194 tests, all local
+npm test   # 3210 tests, all local
 ```
 
 ## Quickstart
@@ -268,9 +268,12 @@ walks the third arbitration outcome: a disputed escrow split
 70/30 by a 2-of-3 quorum, settled in whole cents by
 `settleArbitrationSplitCents` — creator net 706,895 cents,
 platform fee 37,205 cents, sponsor refund 318,900 cents,
-conserving the 1,063,000-cent gross — and shows
-`buildSettlementReport` refusing the split-terminal history
-fail-closed, since the report has no split branch yet. For a partial release, `settlePartialRelease`
+conserving the 1,063,000-cent gross — and the demo now reports that
+split through `buildSettlementReport` (outcome `split`,
+`splitSettlement` the dollar twin of the cents split — gross 10,630,
+creator 7,441, sponsor 3,189, proFee 372.05, creator net 7,068.95,
+balanced — party rows sponsor 3,189 in / 10,630 out, creator 7,068.95
+in, platform 372.05 in, referrer 0). For a partial release, `settlePartialRelease`
 charges the fee on the released amount only and returns the
 remaining locked balance; it is pure arithmetic and does not
 change escrow state — state advancement still goes through
@@ -1084,9 +1087,12 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   balance — fee on the creator leg per `settleArbitrationSplit`
   (float dollars) or its exact-cents twin
   `settleArbitrationSplitCents`) and
-  lands in `RELEASED`; `buildSettlementReport` has no split branch yet and
-  refuses a split history fail-closed, so report a split with
-  `settleArbitrationSplit` / `settleArbitrationSplitCents` directly.
+  lands in `RELEASED`; `buildSettlementReport` reports it with outcome
+  `split`, reusing the `settleArbitrationSplitCents` math (fee on the
+  creator leg only, sponsor leg refunded in full) and reading
+  `splitCents` from the `ARBITRATE_SPLIT` audit entry — a missing or
+  mismatched `splitCents` still refuses fail-closed, so a split escrow
+  is never restated as a full release.
   `approve()` also accepts an optional `evidence` reference — a
   vote-record link, governance proposal id, or attestation reference —
   carried on the log entry and the snapshot. Evidence is a caller
@@ -2466,7 +2472,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3194 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3210 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

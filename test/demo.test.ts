@@ -2580,6 +2580,7 @@ test("demo batch summary aggregates only the successful reports (hand-computed t
     released: 1,
     refunded: 1,
     expired: 0,
+    split: 0,
     "partially-released": 0,
   });
   assert.equal(batchSummary.totalDeposit, 21260);
@@ -2714,6 +2715,7 @@ test("demo batch summary exports round-trip through CSV/JSON and diffs against a
     released: 2,
     refunded: 1,
     expired: 0,
+    split: 0,
     "partially-released": 0,
   });
   assert.equal(batchSummaryAfter.totalDeposit, 31890);
@@ -4507,7 +4509,7 @@ test("demo shows arbitrated split: disputed escrow split 70/30 by quorum, settle
   const {
     arbitrationSplitEscrow,
     arbitrationSplitSettlement,
-    arbitrationSplitReportError,
+    arbitrationSplitReport,
     depositBreakdown,
     lines,
   } = await runDemo();
@@ -4577,10 +4579,9 @@ test("demo shows arbitrated split: disputed escrow split 70/30 by quorum, settle
     { creatorCents: 744100, sponsorCents: 318900 },
   );
   // Independent cross-checks: a fresh call on the pinned inputs
-  // reproduces the demo's split, and the settlement report refuses
-  // the split-terminal history with the same pinned error the demo
-  // records — the report has no split branch, so it fails closed
-  // instead of restating the split as a full release.
+  // reproduces the demo's split, and the settlement report reports
+  // the split-terminal history with outcome "split" — never restated
+  // as a full release.
   assert.deepEqual(
     settleArbitrationSplitCents({
       grossCents: 1063000,
@@ -4589,20 +4590,29 @@ test("demo shows arbitrated split: disputed escrow split 70/30 by quorum, settle
     }),
     arbitrationSplitSettlement,
   );
-  assert.equal(
-    arbitrationSplitReportError,
-    `cannot build settlement report for ${DEMO_ARB_SPLIT_ESCROW_ID}: state is RELEASED but the last audit event is ARBITRATE_SPLIT`,
-  );
-  assert.throws(
-    () =>
-      buildSettlementReport({
-        escrowId: arbitrationSplitEscrow.id,
-        history: arbitrationSplitEscrow.history,
-        finalState: arbitrationSplitEscrow.state,
-        deposit: depositBreakdown,
-        settlement: { proFeeBps: DEMO_PRO_FEE_BPS },
-      }),
-    /state is RELEASED but the last audit event is ARBITRATE_SPLIT/,
+  assert.equal(arbitrationSplitReport.outcome, "split");
+  assert.deepEqual(arbitrationSplitReport.splitSettlement, {
+    gross: 10630,
+    creator: 7441,
+    sponsor: 3189,
+    proFee: 372.05,
+    referralCredits: 0,
+    creatorNet: 7068.95,
+    totalOutflow: 10630,
+    balanced: true,
+  });
+  assert.equal(arbitrationSplitReport.balanced, true);
+  assert.equal(arbitrationSplitReport.totalInflow, 10630);
+  assert.equal(arbitrationSplitReport.totalOutflow, 10630);
+  assert.deepEqual(
+    buildSettlementReport({
+      escrowId: arbitrationSplitEscrow.id,
+      history: arbitrationSplitEscrow.history,
+      finalState: arbitrationSplitEscrow.state,
+      deposit: depositBreakdown,
+      settlement: { proFeeBps: DEMO_PRO_FEE_BPS },
+    }),
+    arbitrationSplitReport,
   );
   // The party rows assembled from the split result satisfy the same
   // conservation the report enforces: nets sum to zero — the
@@ -4657,7 +4667,7 @@ test("demo shows arbitrated split: disputed escrow split 70/30 by quorum, settle
   );
   assert.ok(
     text.includes(
-      `  settlement report: buildSettlementReport refuses a split-terminal escrow — cannot build settlement report for ${DEMO_ARB_SPLIT_ESCROW_ID}: state is RELEASED but the last audit event is ARBITRATE_SPLIT (no split branch yet; the split result above is the settlement record, carried on the audit entry)`,
+      `  settlement report: buildSettlementReport reports the split-terminal escrow — outcome "split", split gross 10630 / creator 7441 / sponsor 3189, proFee 372.05, creator net 7068.95 — balanced true (the split result above, in dollars, is the settlement record)`,
     ),
   );
 });
@@ -4678,7 +4688,7 @@ test("demo arbitrated-split segment is deterministic: two runs print byte-identi
     a.arbitrationSplitSettlement,
     b.arbitrationSplitSettlement,
   );
-  assert.equal(a.arbitrationSplitReportError, b.arbitrationSplitReportError);
+  assert.deepEqual(a.arbitrationSplitReport, b.arbitrationSplitReport);
 });
 
 test("compiled demo script prints the arbitrated-split section", async () => {
@@ -9753,6 +9763,7 @@ test("demo shows batch settlement reports over keyed audit chains: the correct-k
     released: 2,
     refunded: 0,
     expired: 0,
+    split: 0,
     "partially-released": 0,
   });
   assert.equal(keyedBatchSummary.totalDeposit, 21260);
