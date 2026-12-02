@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3210 tests, all local
+npm test   # 3213 tests, all local
 ```
 
 ## Quickstart
@@ -141,7 +141,15 @@ marks the log entry `verified: true`, a signature made with the wrong
 key is refused and records nothing, and the signer with no registered
 key cannot use `approveSigned()` at all; the key pairs are generated
 fresh on every run and only the verdicts are printed, never a key or
-a signature. A time-travel segment then walks a
+a signature. A verified-only arbitration segment then shows what that
+proof is for: a fresh disputed escrow (DEMO-ESC-046) with a mixed
+quorum — one Ed25519-verified vote and one plain claim — reaches the
+plain threshold 2/2 while the verified count reads 1/2, so
+`dispatchArbitration(..., { requireVerifiedApprovals: true })` refuses
+with the pinned `arbitration requires quorum: 1/2 verified approvals`
+error and leaves the escrow untouched, and after the plain claim
+upgrades in place to verified the same call releases it, the audit
+note recording only the verified signers. A time-travel segment then walks a
 fresh escrow through `FUND` → `SUBMIT_MILESTONE` → `PARTIAL_RELEASE` on
 fixed timestamps and asks `stateAt` what state it was in at five fixed
 moments — before the first entry (`CREATED`), exactly on the `FUND` entry
@@ -2472,7 +2480,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3210 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3213 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

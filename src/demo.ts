@@ -912,6 +912,47 @@ export const DEMO_QUORUM_SIGNED_NO_KEY_ERROR =
   `quorum approveSigned: no public key registered for signer ${JSON.stringify(DEMO_QUORUM_SIGNERS[2])}`;
 
 /**
+ * Fixed fixtures for the verified-only arbitration segment (backlog
+ * #1538): a fresh escrow (DEMO-ESC-046, the next free DEMO-ESC
+ * number) walks FUND -> SUBMIT_MILESTONE -> VERIFY_FAIL on fixed
+ * timestamps, so it sits DISPUTED with a 3-entry history when the
+ * arbitration gate is exercised. Its quorum is a fresh 2-of-3 with
+ * Ed25519 public keys registered for arb-1 and arb-2 (arb-3 has
+ * none), on its own injected clock over the approval timestamps
+ * below — one verified vote and one plain claim, then an in-place
+ * upgrade of the plain claim.
+ */
+export const DEMO_VERIFIED_ARBITRATION_ESCROW_ID = "DEMO-ESC-046";
+export const DEMO_VERIFIED_ARBITRATION_FUND_AT = "2026-03-12T09:00:00.000Z";
+export const DEMO_VERIFIED_ARBITRATION_SUBMIT_AT =
+  "2026-03-12T10:00:00.000Z";
+export const DEMO_VERIFIED_ARBITRATION_VERIFY_FAIL_AT =
+  "2026-03-12T11:00:00.000Z";
+export const DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS = [
+  "2026-03-12T12:00:00.000Z",
+  "2026-03-12T13:00:00.000Z",
+] as const;
+/** Fixed `at` for the below-verified-threshold attempt and the release. */
+export const DEMO_VERIFIED_ARBITRATION_ATTEMPT_AT =
+  "2026-03-12T12:30:00.000Z";
+export const DEMO_VERIFIED_ARBITRATION_RELEASE_AT =
+  "2026-03-12T13:30:00.000Z";
+/** The caller note for both arbitration attempts (the same call twice). */
+export const DEMO_VERIFIED_ARBITRATION_NOTE =
+  "Release the creator — verified votes only";
+/**
+ * Error message of the verified-only arbitration attempt while only
+ * one of the two counted votes is signature-verified: the gate
+ * re-counts on verified votes only, so the plain claim never counts
+ * toward it — hand-pinned from the `arbitration requires quorum:
+ * <verified>/<threshold> verified approvals` wording in
+ * `src/arbitration.ts` and cross-checked against
+ * `test/arbitrationRequireVerifiedApprovals.test.ts`.
+ */
+export const DEMO_VERIFIED_ARBITRATION_REJECTION =
+  "arbitration requires quorum: 1/2 verified approvals";
+
+/**
  * Fixed fixtures for the time-travel segment (backlog #1148): a
  * fresh escrow (DEMO-ESC-039) walks FUND -> SUBMIT_MILESTONE ->
  * PARTIAL_RELEASE on three fixed timestamps, and `stateAt` is asked
@@ -2948,6 +2989,41 @@ const disputeSteps: Array<{
 ];
 
 /**
+ * Verified-only arbitration steps for DEMO-ESC-046 (backlog #1538):
+ * the same golden deposit and the same failed-verification route into
+ * DISPUTED as the dispute branch, on the segment's own fixed
+ * timestamps — the arbitration itself is not a plain step, it is
+ * gated on the verified-only quorum (see runDemo).
+ */
+const verifiedArbitrationSteps: Array<{
+  event: EscrowEvent;
+  actor: string;
+  note: string;
+  at: string;
+  amount?: number;
+}> = [
+  {
+    event: "FUND",
+    actor: "sponsor",
+    note: "Deposit locked (wire received)",
+    at: DEMO_VERIFIED_ARBITRATION_FUND_AT,
+    amount: 10630,
+  },
+  {
+    event: "SUBMIT_MILESTONE",
+    actor: "creator",
+    note: "Deliverable URLs + IPFS metadata hash",
+    at: DEMO_VERIFIED_ARBITRATION_SUBMIT_AT,
+  },
+  {
+    event: "VERIFY_FAIL",
+    actor: "oracle",
+    note: "KPIs missed — verification failed, dispute opened",
+    at: DEMO_VERIFIED_ARBITRATION_VERIFY_FAIL_AT,
+  },
+];
+
+/**
  * Refund-settlement fixtures (backlog #866): a further escrow that
  * walks the REFUNDED path on its own — funded with the same golden
  * deposit, milestone submitted, verification failed, then refunded
@@ -3730,6 +3806,57 @@ export interface DemoResult {
    * refused before any verification is attempted.
    */
   quorumSignedApprovalNoKeyError: string;
+  /**
+   * The verified-only arbitration segment's escrow
+   * ({@link DEMO_VERIFIED_ARBITRATION_ESCROW_ID}): FUND ->
+   * SUBMIT_MILESTONE -> VERIFY_FAIL, then ARBITRATE_RELEASE under
+   * the verified-only gate — ending RELEASED with 4 history entries.
+   */
+  verifiedArbitrationEscrow: Escrow;
+  /**
+   * Error message of the first verified-only arbitration attempt:
+   * exactly {@link DEMO_VERIFIED_ARBITRATION_REJECTION} — the
+   * plain count had already reached threshold (2/2), but only one
+   * of the two votes was signature-verified, so the verified-only
+   * gate refused and the escrow was left untouched.
+   */
+  verifiedArbitrationRejection: string;
+  /**
+   * Verified-only count at the refused attempt (`1`) and after the
+   * in-place upgrade (`2`): the upgrade moves the signer into the
+   * verified view without a fresh timestamp or a second log entry.
+   */
+  verifiedArbitrationVerifiedCountBefore: number;
+  verifiedArbitrationVerifiedCountAfter: number;
+  /**
+   * Plain count at the refused attempt (`2`): the gate counts
+   * verified votes only, so a plain claim that reaches the plain
+   * threshold still reads 2/2 here while the verified count reads
+   * 1/2 — the visible split between the two views.
+   */
+  verifiedArbitrationPlainCount: number;
+  /**
+   * History length before and after the refused attempt (`3` both):
+   * the rejection is a pure refusal — no entry appended, no state
+   * change, no key consumed.
+   */
+  verifiedArbitrationHistoryBeforeAttempt: number;
+  verifiedArbitrationHistoryAfterAttempt: number;
+  /**
+   * That quorum's approval log, in record order: both entries carry
+   * `verified: true` at the fixed approval timestamps after the
+   * upgrade — arb-2's entry keeps the timestamp its plain claim
+   * stamped, only the flag flips.
+   */
+  verifiedArbitrationLog: ApprovalLogEntry[];
+  /**
+   * The audit note on the segment's ARBITRATE_RELEASE entry: the
+   * caller note plus the library-appended verified quorum suffix —
+   * `Release the creator — verified votes only [quorum 2/2 [arb-1,
+   * arb-2]]` — so a plain claim never appears in the arbitration
+   * note.
+   */
+  verifiedArbitrationReleaseNote: string;
   /**
    * The time-travel segment's escrow ({@link DEMO_STATE_AT_ESCROW_ID}):
    * FUND -> SUBMIT_MILESTONE -> PARTIAL_RELEASE at the fixed
@@ -7856,6 +7983,190 @@ export async function runDemo(): Promise<DemoResult> {
     `  approveSigned ${DEMO_QUORUM_SIGNERS[1]} (wrong key) rejected: ${quorumSignedApprovalWrongKeyError} — no vote recorded (quorum still ${quorumSignedApprovalCountAfterWrongKey}/${DEMO_QUORUM_THRESHOLD}, log still ${quorumSignedApprovalLogAfterWrongKey.length} entry)`,
     `  approveSigned ${DEMO_QUORUM_SIGNERS[2]} (no key) rejected: ${quorumSignedApprovalNoKeyError}`,
     `  approveSigned ${DEMO_QUORUM_SIGNERS[1]} quorum ${quorumSignedApprovalCount}/${DEMO_QUORUM_THRESHOLD} — hasQuorum: ${quorumSignedApprovalHasQuorum}, log verified: [${quorumSignedApprovalLog.map((entry) => String(entry.verified)).join(", ")}]`,
+  );
+
+  // --- Verified-only arbitration: requireVerifiedApprovals gates on verified votes ---
+  // The signed-approvals segment proved a vote counts only after its
+  // signature verifies; this segment shows what that proof is *for*.
+  // A FRESH escrow (DEMO-ESC-046, its own fixed timestamps) is funded
+  // with the golden deposit, its milestone fails verification, and it
+  // sits DISPUTED. A fresh 2-of-3 quorum (same signer ids, its own
+  // injected clock on the segment's fixed approval timestamps,
+  // Ed25519 keys registered for arb-1 and arb-2) collects a MIXED
+  // quorum: arb-1 votes with a valid signature (verified), arb-2
+  // votes with a plain `approve()` claim (unverified). The plain
+  // count reaches threshold (2/2) and `hasQuorum()` reads true — but
+  // the verified-only count reads 1/2, so `dispatchArbitration(...,
+  // { requireVerifiedApprovals: true })` refuses with the pinned
+  // `arbitration requires quorum: 1/2 verified approvals` error and
+  // leaves the escrow untouched: same state, same history length.
+  // arb-2 then upgrades the same vote in place with
+  // `approveSigned()` — the log entry keeps its timestamp, only the
+  // `verified` flag flips — and the *same* arbitration call now
+  // releases the escrow: the audit note records the verified count
+  // and verified signers only, so the plain claim never appears in
+  // it. The key pairs are generated fresh on every run (Ed25519,
+  // demo-only, outside any timing) — only the verdicts are printed,
+  // never a key or a signature, so the segment prints byte-identical
+  // lines on every run. Hand-pinned expectations, asserted HERE,
+  // outside the printing: a plain claim that passed the verified
+  // gate, a refusal that mutated the escrow, or an upgrade that
+  // appended a second log entry would fail the demo itself, not just
+  // a test. The clock never advances past the fixed fixtures, so zero
+  // network, zero randomness, and no wall clock enter the segment.
+  const verifiedArbitrationEscrow = new Escrow(
+    DEMO_VERIFIED_ARBITRATION_ESCROW_ID,
+  );
+  for (const { event, actor, note, at, amount } of verifiedArbitrationSteps) {
+    verifiedArbitrationEscrow.dispatch(event, note, amount, { actor, at });
+  }
+  let verifiedArbitrationTick = 0;
+  const verifiedArbitrationKeyPairs = {
+    [DEMO_QUORUM_SIGNERS[0]]: generateKeyPairSync("ed25519"),
+    [DEMO_QUORUM_SIGNERS[1]]: generateKeyPairSync("ed25519"),
+  };
+  const verifiedArbitrationConfig: QuorumConfig = {
+    threshold: DEMO_QUORUM_THRESHOLD,
+    signers: [...DEMO_QUORUM_SIGNERS],
+    now: () =>
+      Date.parse(
+        DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS[
+          Math.min(
+            verifiedArbitrationTick++,
+            DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS.length - 1,
+          )
+        ]!,
+      ),
+    signerPublicKeys: {
+      [DEMO_QUORUM_SIGNERS[0]]:
+        verifiedArbitrationKeyPairs[DEMO_QUORUM_SIGNERS[0]].publicKey,
+      [DEMO_QUORUM_SIGNERS[1]]:
+        verifiedArbitrationKeyPairs[DEMO_QUORUM_SIGNERS[1]].publicKey,
+    },
+  };
+  const verifiedArbitrationQuorum = createQuorum(
+    verifiedArbitrationConfig,
+  );
+  verifiedArbitrationQuorum.approveSigned(
+    DEMO_QUORUM_SIGNERS[0],
+    sign(
+      null,
+      approvalStatement(DEMO_QUORUM_SIGNERS[0]),
+      verifiedArbitrationKeyPairs[DEMO_QUORUM_SIGNERS[0]].privateKey,
+    ),
+  );
+  const verifiedArbitrationPlainCountAfterFirst =
+    verifiedArbitrationQuorum.approvalCount();
+  const verifiedArbitrationHasQuorumAfterFirst =
+    verifiedArbitrationQuorum.hasQuorum();
+  // The plain claim: arb-2 votes without a signature. It counts
+  // toward the plain threshold and toward `hasQuorum()`, and toward
+  // nothing in the verified-only view.
+  verifiedArbitrationQuorum.approve(DEMO_QUORUM_SIGNERS[1]);
+  const verifiedArbitrationVerifiedCountBefore =
+    verifiedArbitrationQuorum.verifiedApprovalCount();
+  const verifiedArbitrationPlainCount =
+    verifiedArbitrationQuorum.approvalCount();
+  const verifiedArbitrationHasQuorum =
+    verifiedArbitrationQuorum.hasQuorum();
+  const verifiedArbitrationHistoryBeforeAttempt =
+    verifiedArbitrationEscrow.history.length;
+  let verifiedArbitrationRejection = "";
+  try {
+    dispatchArbitration(
+      verifiedArbitrationEscrow,
+      verifiedArbitrationQuorum,
+      "release",
+      DEMO_VERIFIED_ARBITRATION_NOTE,
+      {
+        actor: DEMO_QUORUM_SIGNERS[0],
+        at: DEMO_VERIFIED_ARBITRATION_ATTEMPT_AT,
+        requireVerifiedApprovals: true,
+      },
+    );
+  } catch (err) {
+    verifiedArbitrationRejection =
+      err instanceof Error ? err.message : String(err);
+  }
+  const verifiedArbitrationHistoryAfterAttempt =
+    verifiedArbitrationEscrow.history.length;
+  // The same signer upgrades the same vote in place: the entry keeps
+  // the timestamp its plain claim stamped, only `verified` flips.
+  verifiedArbitrationQuorum.approveSigned(
+    DEMO_QUORUM_SIGNERS[1],
+    sign(
+      null,
+      approvalStatement(DEMO_QUORUM_SIGNERS[1]),
+      verifiedArbitrationKeyPairs[DEMO_QUORUM_SIGNERS[1]].privateKey,
+    ),
+  );
+  const verifiedArbitrationVerifiedCountAfter =
+    verifiedArbitrationQuorum.verifiedApprovalCount();
+  const verifiedArbitrationLog = [
+    ...verifiedArbitrationQuorum.approvalLog(),
+  ];
+  const verifiedArbitrationFrom = verifiedArbitrationEscrow.state;
+  const verifiedArbitrationTo = dispatchArbitration(
+    verifiedArbitrationEscrow,
+    verifiedArbitrationQuorum,
+    "release",
+    DEMO_VERIFIED_ARBITRATION_NOTE,
+    {
+      actor: DEMO_QUORUM_SIGNERS[0],
+      at: DEMO_VERIFIED_ARBITRATION_RELEASE_AT,
+      requireVerifiedApprovals: true,
+    },
+  );
+  const verifiedArbitrationReleaseNote =
+    verifiedArbitrationEscrow.history[
+      verifiedArbitrationEscrow.history.length - 1
+    ]!.note ?? "";
+  if (
+    verifiedArbitrationPlainCountAfterFirst !== 1 ||
+    verifiedArbitrationHasQuorumAfterFirst !== false ||
+    verifiedArbitrationVerifiedCountBefore !== 1 ||
+    verifiedArbitrationPlainCount !== DEMO_QUORUM_THRESHOLD ||
+    verifiedArbitrationHasQuorum !== true ||
+    verifiedArbitrationRejection !==
+      DEMO_VERIFIED_ARBITRATION_REJECTION ||
+    verifiedArbitrationHistoryBeforeAttempt !== 3 ||
+    verifiedArbitrationHistoryAfterAttempt !== 3 ||
+    verifiedArbitrationVerifiedCountAfter !== DEMO_QUORUM_THRESHOLD ||
+    JSON.stringify(verifiedArbitrationLog) !==
+      JSON.stringify([
+        {
+          signerId: DEMO_QUORUM_SIGNERS[0],
+          at: DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS[0],
+          verified: true,
+        },
+        {
+          signerId: DEMO_QUORUM_SIGNERS[1],
+          at: DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS[1],
+          verified: true,
+        },
+      ]) ||
+    verifiedArbitrationFrom !== "DISPUTED" ||
+    verifiedArbitrationTo !== "RELEASED" ||
+    verifiedArbitrationEscrow.history.length !== 4 ||
+    verifiedArbitrationEscrow.history[
+      verifiedArbitrationEscrow.history.length - 1
+    ]!.event !== "ARBITRATE_RELEASE" ||
+    verifiedArbitrationReleaseNote !==
+      `${DEMO_VERIFIED_ARBITRATION_NOTE} [quorum 2/2 [${DEMO_QUORUM_SIGNERS[0]}, ${DEMO_QUORUM_SIGNERS[1]}]]`
+  ) {
+    throw new Error(
+      "demo fixture broken: verified-only arbitration segment does not match the pinned shape (fresh DISPUTED escrow DEMO-ESC-046 with a 3-entry history; mixed quorum of one verified vote and one plain claim reaches the plain threshold 2/2 while the verified count reads 1/2; the verified-only arbitration attempt is refused with the pinned error and leaves state and history untouched; the plain claim upgrades in place to verified with the same timestamp; the same call then releases the escrow and the audit note records only the verified signers)",
+    );
+  }
+  lines.push(
+    "",
+    "Verified-only arbitration (requireVerifiedApprovals — only Ed25519-verified votes count toward the quorum):",
+    `  Escrow ${verifiedArbitrationEscrow.id}: ${verifiedArbitrationFrom} (funded 10630, milestone failed verification)`,
+    `  approveSigned ${DEMO_QUORUM_SIGNERS[0]} quorum ${verifiedArbitrationPlainCountAfterFirst}/${DEMO_QUORUM_THRESHOLD} — verified ${verifiedArbitrationVerifiedCountBefore}/${DEMO_QUORUM_THRESHOLD}, hasQuorum: ${verifiedArbitrationHasQuorumAfterFirst}`,
+    `  approve ${DEMO_QUORUM_SIGNERS[1]} (unverified claim) quorum ${verifiedArbitrationPlainCount}/${DEMO_QUORUM_THRESHOLD} — verified ${verifiedArbitrationVerifiedCountBefore}/${DEMO_QUORUM_THRESHOLD}, hasQuorum: ${verifiedArbitrationHasQuorum}`,
+    `  dispatchArbitration("release", requireVerifiedApprovals: true) rejected: ${verifiedArbitrationRejection} — escrow unchanged at ${verifiedArbitrationFrom} (history ${verifiedArbitrationHistoryBeforeAttempt} -> ${verifiedArbitrationHistoryAfterAttempt} entries)`,
+    `  approveSigned ${DEMO_QUORUM_SIGNERS[1]} (in-place upgrade) quorum ${verifiedArbitrationVerifiedCountAfter}/${DEMO_QUORUM_THRESHOLD} — verified ${verifiedArbitrationVerifiedCountAfter}/${DEMO_QUORUM_THRESHOLD}, hasQuorum: ${verifiedArbitrationQuorum.hasQuorum()}`,
+    `  dispatchArbitration("release", requireVerifiedApprovals: true) released: ${"ARBITRATE_RELEASE".padEnd(18)} ${verifiedArbitrationFrom.padEnd(19)} -> ${verifiedArbitrationTo}  (${DEMO_QUORUM_SIGNERS[0]}) — note "${verifiedArbitrationReleaseNote}"`,
   );
 
   // --- Time travel: Escrow.stateAt(time) over a fixed audit history ---
@@ -16025,6 +16336,15 @@ export async function runDemo(): Promise<DemoResult> {
     quorumSignedApprovalLog,
     quorumSignedApprovalWrongKeyError,
     quorumSignedApprovalNoKeyError,
+    verifiedArbitrationEscrow,
+    verifiedArbitrationRejection,
+    verifiedArbitrationVerifiedCountBefore,
+    verifiedArbitrationVerifiedCountAfter,
+    verifiedArbitrationPlainCount,
+    verifiedArbitrationHistoryBeforeAttempt,
+    verifiedArbitrationHistoryAfterAttempt,
+    verifiedArbitrationLog,
+    verifiedArbitrationReleaseNote,
     stateAtEscrow,
     stateAtBeforeFund,
     stateAtAtFund,

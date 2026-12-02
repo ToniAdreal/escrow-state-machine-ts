@@ -266,6 +266,15 @@ import {
   DEMO_UNRECONCILED_ARB_ID,
   DEMO_UNRECONCILED_REF_ID,
   DEMO_UNRECONCILED_REF_SETTLEMENT_REF,
+  DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS,
+  DEMO_VERIFIED_ARBITRATION_ATTEMPT_AT,
+  DEMO_VERIFIED_ARBITRATION_ESCROW_ID,
+  DEMO_VERIFIED_ARBITRATION_FUND_AT,
+  DEMO_VERIFIED_ARBITRATION_NOTE,
+  DEMO_VERIFIED_ARBITRATION_REJECTION,
+  DEMO_VERIFIED_ARBITRATION_RELEASE_AT,
+  DEMO_VERIFIED_ARBITRATION_SUBMIT_AT,
+  DEMO_VERIFIED_ARBITRATION_VERIFY_FAIL_AT,
   DEMO_SNAPSHOT_DIFF_FUND_AT,
   DEMO_SNAPSHOT_DIFF_ID,
   DEMO_SNAPSHOT_DIFF_OTHER_ID,
@@ -472,6 +481,7 @@ import {
   deliverSettlementWebhookToMany,
   depositAmountFromHistory,
   diffSettlementReportsSummaries,
+  dispatchArbitration,
   historyFromNdjson,
   historyToNdjson,
   isOverdue,
@@ -2227,7 +2237,7 @@ test("demo signed quorum approvals segment is deterministic: two runs print byte
         "Signed quorum approvals (approveSigned — a vote counts only after its Ed25519 signature verifies):",
       ),
       ls.indexOf(
-        "Time travel (Escrow.stateAt — the state an escrow was in at a moment, read off the append-only audit history):",
+        "Verified-only arbitration (requireVerifiedApprovals — only Ed25519-verified votes count toward the quorum):",
       ) - 1,
     );
   const a = await runDemo();
@@ -2241,6 +2251,248 @@ test("demo signed quorum approvals segment is deterministic: two runs print byte
   assert.deepEqual(
     a.quorumSignedApprovalLog,
     b.quorumSignedApprovalLog,
+  );
+});
+
+test("demo verified-only arbitration refuses a plain-claim quorum, then releases after an in-place upgrade", async () => {
+  const {
+    verifiedArbitrationEscrow,
+    verifiedArbitrationRejection,
+    verifiedArbitrationVerifiedCountBefore,
+    verifiedArbitrationVerifiedCountAfter,
+    verifiedArbitrationPlainCount,
+    verifiedArbitrationHistoryBeforeAttempt,
+    verifiedArbitrationHistoryAfterAttempt,
+    verifiedArbitrationLog,
+    verifiedArbitrationReleaseNote,
+  } = await runDemo();
+
+  // The plain count had already reached threshold, but only one of
+  // the two votes was signature-verified, so the verified-only gate
+  // refused with the pinned error — and the refusal left the escrow
+  // untouched: same state, same 3-entry history.
+  assert.equal(
+    verifiedArbitrationRejection,
+    DEMO_VERIFIED_ARBITRATION_REJECTION,
+  );
+  assert.equal(verifiedArbitrationVerifiedCountBefore, 1);
+  assert.equal(verifiedArbitrationPlainCount, 2);
+  assert.equal(verifiedArbitrationHistoryBeforeAttempt, 3);
+  assert.equal(verifiedArbitrationHistoryAfterAttempt, 3);
+  // After the in-place upgrade both votes are verified, the same
+  // call releases the escrow, and the audit note records only the
+  // verified signers — the plain claim never appears in it.
+  assert.equal(verifiedArbitrationVerifiedCountAfter, 2);
+  assert.deepEqual(verifiedArbitrationLog, [
+    {
+      signerId: DEMO_QUORUM_SIGNERS[0],
+      at: DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS[0],
+      verified: true,
+    },
+    {
+      signerId: DEMO_QUORUM_SIGNERS[1],
+      at: DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS[1],
+      verified: true,
+    },
+  ]);
+  assert.equal(verifiedArbitrationEscrow.state, "RELEASED");
+  assert.equal(verifiedArbitrationEscrow.history.length, 4);
+  assert.equal(
+    verifiedArbitrationEscrow.history[3]!.event,
+    "ARBITRATE_RELEASE",
+  );
+  assert.equal(
+    verifiedArbitrationReleaseNote,
+    `${DEMO_VERIFIED_ARBITRATION_NOTE} [quorum 2/2 [${DEMO_QUORUM_SIGNERS[0]}, ${DEMO_QUORUM_SIGNERS[1]}]]`,
+  );
+  // Independent cross-check: the same mixed quorum against a fresh
+  // DISPUTED escrow built directly from the library — the pinned
+  // error is the library's own words, not the demo's, and the
+  // upgrade-then-release path is the library's own behavior.
+  const keyPairs = {
+    [DEMO_QUORUM_SIGNERS[0]]: generateKeyPairSync("ed25519"),
+    [DEMO_QUORUM_SIGNERS[1]]: generateKeyPairSync("ed25519"),
+  };
+  let tick = 0;
+  const quorum = createQuorum({
+    threshold: DEMO_QUORUM_THRESHOLD,
+    signers: [...DEMO_QUORUM_SIGNERS],
+    now: () =>
+      Date.parse(
+        DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS[
+          Math.min(
+            tick++,
+            DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS.length - 1,
+          )
+        ]!,
+      ),
+    signerPublicKeys: {
+      [DEMO_QUORUM_SIGNERS[0]]: keyPairs[DEMO_QUORUM_SIGNERS[0]].publicKey,
+      [DEMO_QUORUM_SIGNERS[1]]: keyPairs[DEMO_QUORUM_SIGNERS[1]].publicKey,
+    },
+  });
+  const escrow = new Escrow(DEMO_VERIFIED_ARBITRATION_ESCROW_ID);
+  escrow.dispatch("FUND", "Deposit locked (wire received)", 10630, {
+    actor: "sponsor",
+    at: DEMO_VERIFIED_ARBITRATION_FUND_AT,
+  });
+  escrow.dispatch("SUBMIT_MILESTONE", "Deliverable URLs + IPFS metadata hash", undefined, {
+    actor: "creator",
+    at: DEMO_VERIFIED_ARBITRATION_SUBMIT_AT,
+  });
+  escrow.dispatch(
+    "VERIFY_FAIL",
+    "KPIs missed — verification failed, dispute opened",
+    undefined,
+    { actor: "oracle", at: DEMO_VERIFIED_ARBITRATION_VERIFY_FAIL_AT },
+  );
+  quorum.approveSigned(
+    DEMO_QUORUM_SIGNERS[0],
+    sign(
+      null,
+      approvalStatement(DEMO_QUORUM_SIGNERS[0]),
+      keyPairs[DEMO_QUORUM_SIGNERS[0]].privateKey,
+    ),
+  );
+  quorum.approve(DEMO_QUORUM_SIGNERS[1]);
+  assert.equal(quorum.verifiedApprovalCount(), 1);
+  assert.equal(quorum.approvalCount(), 2);
+  assert.equal(quorum.hasQuorum(), true);
+  assert.throws(
+    () =>
+      dispatchArbitration(
+        escrow,
+        quorum,
+        "release",
+        DEMO_VERIFIED_ARBITRATION_NOTE,
+        {
+          actor: DEMO_QUORUM_SIGNERS[0],
+          at: DEMO_VERIFIED_ARBITRATION_ATTEMPT_AT,
+          requireVerifiedApprovals: true,
+        },
+      ),
+    /arbitration requires quorum: 1\/2 verified approvals/,
+  );
+  assert.equal(escrow.state, "DISPUTED");
+  assert.equal(escrow.history.length, 3);
+  quorum.approveSigned(
+    DEMO_QUORUM_SIGNERS[1],
+    sign(
+      null,
+      approvalStatement(DEMO_QUORUM_SIGNERS[1]),
+      keyPairs[DEMO_QUORUM_SIGNERS[1]].privateKey,
+    ),
+  );
+  assert.equal(quorum.verifiedApprovalCount(), 2);
+  assert.deepEqual(quorum.approvalLog(), [
+    {
+      signerId: DEMO_QUORUM_SIGNERS[0],
+      at: DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS[0],
+      verified: true,
+    },
+    {
+      signerId: DEMO_QUORUM_SIGNERS[1],
+      at: DEMO_VERIFIED_ARBITRATION_APPROVAL_ATS[1],
+      verified: true,
+    },
+  ]);
+  assert.equal(
+    dispatchArbitration(
+      escrow,
+      quorum,
+      "release",
+      DEMO_VERIFIED_ARBITRATION_NOTE,
+      {
+        actor: DEMO_QUORUM_SIGNERS[0],
+        at: DEMO_VERIFIED_ARBITRATION_RELEASE_AT,
+        requireVerifiedApprovals: true,
+      },
+    ),
+    "RELEASED",
+  );
+  assert.equal(escrow.history.length, 4);
+});
+
+test("demo lines print the verified-only arbitration segment after the signed quorum approvals segment", async () => {
+  const { lines } = await runDemo();
+  const text = lines.join("\n");
+
+  assert.ok(
+    text.includes(
+      "Verified-only arbitration (requireVerifiedApprovals — only Ed25519-verified votes count toward the quorum):",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  Escrow ${DEMO_VERIFIED_ARBITRATION_ESCROW_ID}: DISPUTED (funded 10630, milestone failed verification)`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  approveSigned ${DEMO_QUORUM_SIGNERS[0]} quorum 1/${DEMO_QUORUM_THRESHOLD} — verified 1/${DEMO_QUORUM_THRESHOLD}, hasQuorum: false`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  approve ${DEMO_QUORUM_SIGNERS[1]} (unverified claim) quorum 2/${DEMO_QUORUM_THRESHOLD} — verified 1/${DEMO_QUORUM_THRESHOLD}, hasQuorum: true`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  dispatchArbitration("release", requireVerifiedApprovals: true) rejected: ${DEMO_VERIFIED_ARBITRATION_REJECTION} — escrow unchanged at DISPUTED (history 3 -> 3 entries)`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  approveSigned ${DEMO_QUORUM_SIGNERS[1]} (in-place upgrade) quorum 2/${DEMO_QUORUM_THRESHOLD} — verified 2/${DEMO_QUORUM_THRESHOLD}, hasQuorum: true`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  dispatchArbitration("release", requireVerifiedApprovals: true) released: ${"ARBITRATE_RELEASE".padEnd(18)} ${"DISPUTED".padEnd(19)} -> RELEASED  (${DEMO_QUORUM_SIGNERS[0]}) — note "${DEMO_VERIFIED_ARBITRATION_NOTE} [quorum 2/2 [${DEMO_QUORUM_SIGNERS[0]}, ${DEMO_QUORUM_SIGNERS[1]}]]"`,
+    ),
+  );
+  // Position: after the signed quorum approvals segment, before the
+  // time-travel segment.
+  const signedApprovalsAt = text.indexOf(
+    "Signed quorum approvals (approveSigned",
+  );
+  const verifiedArbitrationAt = text.indexOf(
+    "Verified-only arbitration (requireVerifiedApprovals",
+  );
+  const stateAtAt = text.indexOf("Time travel (Escrow.stateAt");
+  assert.ok(
+    signedApprovalsAt < verifiedArbitrationAt &&
+      verifiedArbitrationAt < stateAtAt,
+  );
+});
+
+test("demo verified-only arbitration segment is deterministic: two runs print byte-identical lines", async () => {
+  const segment = (ls: string[]) =>
+    ls.slice(
+      ls.indexOf(
+        "Verified-only arbitration (requireVerifiedApprovals — only Ed25519-verified votes count toward the quorum):",
+      ),
+      ls.indexOf(
+        "Time travel (Escrow.stateAt — the state an escrow was in at a moment, read off the append-only audit history):",
+      ) - 1,
+    );
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  // Header + escrow line + verified-vote line + plain-claim line +
+  // refused-attempt line + upgrade line + release line; the key pairs
+  // are fresh on every run but never printed, so no normalization is
+  // needed.
+  assert.equal(segA.length, 7);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(
+    a.verifiedArbitrationEscrow.history,
+    b.verifiedArbitrationEscrow.history,
+  );
+  assert.deepEqual(
+    a.verifiedArbitrationLog,
+    b.verifiedArbitrationLog,
   );
 });
 
