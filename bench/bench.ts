@@ -1958,6 +1958,23 @@
  *      the same twin is pinned to pass the plain gate — proving
  *      the refusal came from the verified gate, not the plain
  *      count.
+ * 108. still-locked remainder summation —
+ *      `lockedBalanceFromHistory(history, escrowId)` over a fixed
+ *      2-shape corpus (a mid-settlement history — FUND of the
+ *      golden 10,630, one PARTIAL_RELEASE tranche of 4,252 — and
+ *      the same history carried through SUBMIT_MILESTONE /
+ *      VERIFY_PASS / RELEASE to the terminal state; composition
+ *      and hand-pinned expectations in the fixture comment
+ *      below). This is the audit-trail scan every settlement
+ *      report pays per escrow to establish what a terminal
+ *      settlement must still cover, previously visible only
+ *      inside the `buildSettlementReport` numbers. Every timed
+ *      iteration re-checks each returned balance against its
+ *      hand-written expectation and the mid-settlement remainder
+ *      against the independent `settlePartialRelease` helper's
+ *      `remaining` for the same tranche — and pins the terminal
+ *      divergence: the reader reports 0 after release while the
+ *      tranche helper still reports 6,378 remaining.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2013,6 +2030,7 @@ import {
   historyFromNdjson,
   historyToNdjson,
   isOverdue,
+  lockedBalanceFromHistory,
   MAX_OUTBOX_ERROR_LENGTH,
   nextEscrowDeadline,
   parseEscrowHistory,
@@ -9983,6 +10001,94 @@ function checkReleasedCorpus(): void {
 checkReleasedCorpus();
 
 // ---------------------------------------------------------------------
+// lockedBalanceFromHistory fixture: a fixed 2-shape corpus of audit
+// histories, built once outside the timed loop by driving real
+// escrows on the shared fixed clock (BASE_MS plus per-step offsets)
+// and detaching plain copies — exactly what a persisted audit log
+// looks like. Hand-pinned expectations, written out here from the
+// documented semantics (the locked balance is the FUND total minus
+// every PARTIAL_RELEASE tranche while the escrow is open, and 0
+// once a terminal settlement event has landed — the terminal leg
+// moves the remainder out, so a plain `deposit - released` would
+// overstate it after a full release), never derived by calling
+// lockedBalanceFromHistory itself:
+//   1. mid-settlement — FUND of the golden 10,630, then
+//      PARTIAL_RELEASE 4,252 (BENCH-LOCKED-PARTIAL, the
+//      settlePartialRelease shape) -> locked 6,378.
+//   2. terminal release — the same FUND and tranche, then
+//      SUBMIT_MILESTONE / VERIFY_PASS / RELEASE
+//      (BENCH-LOCKED-RELEASED) -> locked 0, even though the
+//      tranche still reports 6,378 remaining.
+// One bench iteration runs both shapes: the mid-settlement total
+// is the steady-state scan cost, and the terminal shape pins the
+// reader's own semantics — the zero after release — on every
+// iteration at the same time.
+// ---------------------------------------------------------------------
+const LOCKED_BALANCE_CASES: ReadonlyArray<{
+  escrowId: string;
+  history: EscrowHistoryEntry[];
+  locked: number;
+}> = [
+  {
+    escrowId: "BENCH-LOCKED-PARTIAL",
+    history: depositCorpusEscrow("BENCH-LOCKED-PARTIAL", [
+      { event: "FUND", amount: 10630 },
+      { event: "PARTIAL_RELEASE", amount: 4252 },
+    ]),
+    locked: 6378,
+  },
+  {
+    escrowId: "BENCH-LOCKED-RELEASED",
+    history: depositCorpusEscrow("BENCH-LOCKED-RELEASED", [
+      { event: "FUND", amount: 10630 },
+      { event: "PARTIAL_RELEASE", amount: 4252 },
+      { event: "SUBMIT_MILESTONE" },
+      { event: "VERIFY_PASS" },
+      { event: "RELEASE" },
+    ]),
+    locked: 0,
+  },
+];
+
+function checkLockedBalanceCorpus(): void {
+  for (const c of LOCKED_BALANCE_CASES) {
+    if (lockedBalanceFromHistory(c.history, c.escrowId) !== c.locked) {
+      throw new Error(
+        "benchmark self-check failed: lockedBalanceFromHistory total",
+      );
+    }
+  }
+  // Cross-check against the independent settlePartialRelease helper:
+  // the mid-settlement remainder is exactly the helper's `remaining`
+  // for the same 4,252-of-10,630 tranche at 500 bps, while the
+  // terminal history still reads 0 even though that tranche reports
+  // 6,378 remaining — the terminal leg moved the remainder out, so
+  // the reader is not a plain `deposit - released`.
+  const leg = settlePartialRelease({
+    gross: 10630,
+    released: 4252,
+    proFeeBps: 500,
+  });
+  if (leg.remaining !== LOCKED_BALANCE_CASES[0]!.locked) {
+    throw new Error(
+      "benchmark self-check failed: lockedBalanceFromHistory leg cross-check",
+    );
+  }
+  const released = LOCKED_BALANCE_CASES[1]!;
+  if (
+    lockedBalanceFromHistory(released.history, released.escrowId) !== 0 ||
+    leg.remaining === 0
+  ) {
+    throw new Error(
+      "benchmark self-check failed: lockedBalanceFromHistory terminal cross-check",
+    );
+  }
+}
+// Pre-check outside the timed loop: both shapes read to their
+// hand-pinned expectations before any number is reported.
+checkLockedBalanceCorpus();
+
+// ---------------------------------------------------------------------
 // renderReport fixture: the module-scope `report` above, built once
 // outside the timed loop — the fixed golden released report
 // (escrow BENCH-001, 4-entry history, deposit 10,630 = pool 10,000 +
@@ -12967,6 +13073,12 @@ function benchDepositAmountFromHistory(): number {
 function benchReleasedAmountFromHistory(): number {
   return measure(() => {
     checkReleasedCorpus();
+  }, ITERATIONS);
+}
+
+function benchLockedBalanceFromHistory(): number {
+  return measure(() => {
+    checkLockedBalanceCorpus();
   }, ITERATIONS);
 }
 
@@ -18718,6 +18830,7 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "truncateOutboxError (3-case corpus, short/at-cap/10 KB)", ops: benchTruncateOutboxError() },
   { path: "history getter (defensive copy, 64 entries)", ops: benchHistoryGetter() },
   { path: "releasedAmountFromHistory (4-shape corpus)", ops: benchReleasedAmountFromHistory() },
+  { path: "lockedBalanceFromHistory (2-shape corpus)", ops: benchLockedBalanceFromHistory() },
 ];
 
 console.log("path                                              throughput");
