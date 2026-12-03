@@ -997,8 +997,7 @@ export function verifySettlementWebhook(
         maxAgeMs,
       )}`,
     );
-  }
-  const maxFutureSkewMs = isOptionsForm
+  }  const maxFutureSkewMs = isOptionsForm
     ? (secretOrOptions as VerifyWebhookOptions).maxFutureSkewMs
     : undefined;
   if (
@@ -1034,6 +1033,12 @@ export function verifySettlementWebhook(
     );
   }
 
+  // A non-string signature can never match `sha256=<64 hex>`: fail
+  // closed without coercing it — `RegExp.exec` would call `toString()`
+  // on the value, so a hostile object with a throwing `toString`
+  // would escape as an unhandled exception instead of `false`
+  // (backlog #1552 fuzz probe: `{ toString() { throw … } }` threw).
+  if (typeof signature !== "string") return false;
   const match = /^sha256=([0-9a-f]{64})$/.exec(signature);
   if (!match) return false;
   // The capture group is guaranteed by the regex above, but fail
@@ -1051,11 +1056,21 @@ export function verifySettlementWebhook(
   if (typeof body === "string") {
     bodyString = body;
   } else {
+    let serialized: unknown;
     try {
-      bodyString = canonicalJson(body);
+      serialized = canonicalJson(body);
     } catch {
       return false;
     }
+    // `JSON.stringify` returns `undefined` — not a string — for an
+    // `undefined`/function/symbol body, or an object whose `toJSON`
+    // returns `undefined`: such a body can never have produced a
+    // matching signature, and feeding `undefined` to `createHmac`
+    // would throw a bare `TypeError` instead of failing closed
+    // (backlog #1552 fuzz probe: `undefined`, `Symbol`, function and
+    // `toJSON() → undefined` bodies all threw).
+    if (typeof serialized !== "string") return false;
+    bodyString = serialized;
   }
   const actual = Buffer.from(hex, "hex");
   let signatureMatches = false;
@@ -1220,7 +1235,11 @@ function payloadHasEventId(
     // it before anything else. Same for null/numbers.
     eventId = (parsed as { eventId?: unknown } | null)?.eventId;
   } else {
-    eventId = body.eventId;
+    // A `null` body is not a string, so it reaches this branch: read
+    // through `?.` instead of dereferencing it — `null.eventId` threw
+    // a bare TypeError once a re-signed `"null"` body reached this
+    // gate (backlog #1552 fuzz probe).
+    eventId = (body as { eventId?: unknown } | null)?.eventId;
   }
   return typeof eventId === "string" && eventId.length > 0;
 }
@@ -1255,7 +1274,10 @@ function payloadFreshEnough(
     // rejects it before Date.parse ever sees it. Same for null/numbers.
     at = (parsed as { at?: unknown } | null)?.at;
   } else {
-    at = body.at;
+    // Same `null`-body guard as `payloadHasEventId` (#1552 fuzz
+    // probe): `null.at` threw a bare TypeError once a re-signed
+    // `"null"` body reached this gate.
+    at = (body as { at?: unknown } | null)?.at;
   }
   const atMs = typeof at === "string" ? Date.parse(at) : Number.NaN;
   if (Number.isNaN(atMs)) return false;
