@@ -315,8 +315,14 @@ export function calculateDepositCents(inputs: FeeInputsCents): FeeBreakdownCents
  * through here, not hand-roll `toFixed` or `/100`.
  *
  * The input must be an integer — a fractional "minor unit" is a caller
- * error, not a representable amount — so anything else throws. The
- * split is done in integer arithmetic
+ * error, not a representable amount — so anything else throws. It must
+ * also be a safe integer: past `Number.MAX_SAFE_INTEGER` the input's
+ * own bits are already rounded (a caller meaning 9007199254740993
+ * hands us 9007199254740992), so such a value throws instead of
+ * printing float dust — `formatMinorUnits(1e23)` used to print
+ * `"999999999999999900000.92"`, a string `parseMinorUnits` then
+ * refused, so the round-trip only ever held inside the safe range.
+ * The split is done in integer arithmetic
  * (`whole = (abs - cents) / 100`), never through a float division
  * followed by rounding, so large amounts (including
  * `Number.MAX_SAFE_INTEGER`) format exactly, with no precision drift.
@@ -325,6 +331,11 @@ export function formatMinorUnits(minorUnits: number): string {
   if (!Number.isInteger(minorUnits)) {
     throw new Error(
       `minor units must be an integer, got ${String(minorUnits)}`,
+    );
+  }
+  if (!Number.isSafeInteger(minorUnits)) {
+    throw new Error(
+      `minor units must be a safe integer, got ${String(minorUnits)}`,
     );
   }
   const sign = minorUnits < 0 ? "-" : "";
@@ -357,9 +368,43 @@ export function formatMinorUnits(minorUnits: number): string {
  * returning a rounded-off integer. A zero result is always `0`,
  * never `-0`, so `parseMinorUnits("-0.00") === 0`.
  *
+ * Bounded-input guard: no representable amount carries more than 16
+ * digits (14 whole + 2 fraction — the largest safe integer is
+ * 9007199254740991), so an input with more than 19 digits is rejected
+ * before any regex or `BigInt` work, with a short fixed message that
+ * never echoes the input — a 200,000-digit string used to pay for the
+ * whole `BigInt` conversion and come back with a ~200,000-character
+ * error message. The two remaining rejection paths quote at most the
+ * first 32 characters of the input for the same reason, so an error
+ * message can never embed an unbounded caller-supplied string; short
+ * inputs still render verbatim, so existing messages are
+ * byte-identical.
+ *
  * Round-trip: `parseMinorUnits(formatMinorUnits(n)) === n` for every
  * integer `n` in the safe range, including negatives.
  */
+
+/**
+ * Longest digit string `parseMinorUnits` will inspect before rejecting
+ * it outright: 19 leaves slack above the 16 digits any representable
+ * amount can carry (14 whole + 2 fraction), so the cap can never reject
+ * a valid input, while keeping pre-parse work trivial.
+ */
+const MAX_MINOR_UNITS_DIGITS = 19;
+
+/**
+ * Longest input prefix an error message may quote verbatim. Short
+ * inputs render in full, so existing messages stay byte-identical;
+ * longer ones are cut to a fixed prefix with their length noted, so an
+ * error can never embed an unbounded caller-supplied string.
+ */
+const MAX_AMOUNT_PREVIEW_CHARS = 32;
+
+function previewAmountText(text: string): string {
+  if (text.length <= MAX_AMOUNT_PREVIEW_CHARS) return JSON.stringify(text);
+  return `${JSON.stringify(text.slice(0, MAX_AMOUNT_PREVIEW_CHARS))}... (truncated, ${text.length} characters)`;
+}
+
 export function parseMinorUnits(text: string): number {
   if (typeof text !== "string") {
     throw new Error(
@@ -367,10 +412,22 @@ export function parseMinorUnits(text: string): number {
     );
   }
   const trimmed = text.trim();
+  let digitCount = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      digitCount += 1;
+      if (digitCount > MAX_MINOR_UNITS_DIGITS) {
+        throw new Error(
+          `invalid minor units amount: too many digits (at most ${MAX_MINOR_UNITS_DIGITS} digits)`,
+        );
+      }
+    }
+  }
   const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(trimmed);
   if (match === null) {
     throw new Error(
-      `invalid minor units amount: ${JSON.stringify(text)} is not a strict decimal amount (optional minus, at most 2 decimal places, no thousands separator, no scientific notation)`,
+      `invalid minor units amount: ${previewAmountText(text)} is not a strict decimal amount (optional minus, at most 2 decimal places, no thousands separator, no scientific notation)`,
     );
   }
   const fraction = (match[3] ?? "").padEnd(2, "0");
@@ -378,7 +435,7 @@ export function parseMinorUnits(text: string): number {
     BigInt(match[2] ?? "0") * 100n + BigInt(fraction === "" ? "0" : fraction);
   if (total > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new Error(
-      `minor units conversion overflowed: ${JSON.stringify(text)} is too large to represent in minor units`,
+      `minor units conversion overflowed: ${previewAmountText(text)} is too large to represent in minor units`,
     );
   }
   const minorUnits = Number(total);

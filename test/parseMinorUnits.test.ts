@@ -109,9 +109,12 @@ test("parseMinorUnits rejects amounts beyond the safe-integer range", () => {
     () => parseMinorUnits("90071992547409.92"),
     /too large to represent in minor units/,
   );
+  // A 20-digit whole part (22 digits total) never reaches the overflow
+  // gate: the 19-digit cap rejects it first, with a fixed message that
+  // never echoes the input (backlog #1564).
   assert.throws(
     () => parseMinorUnits("99999999999999999999.99"),
-    /too large to represent in minor units/,
+    /invalid minor units amount: too many digits \(at most 19 digits\)/,
   );
   // Just inside the boundary still parses exactly.
   assert.equal(

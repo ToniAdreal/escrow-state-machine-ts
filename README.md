@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3233 tests, all local
+npm test   # 3244 tests, all local
 ```
 
 ## Quickstart
@@ -1327,7 +1327,12 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   separators or scientific notation; `BigInt` arithmetic, so values
   past `Number.MAX_SAFE_INTEGER` throw instead of rounding, and
   `parseMinorUnits(formatMinorUnits(n)) === n` round-trips, including
-  negatives). Both mirror the dataquest sibling's helpers.
+  negatives). Both fail loudly outside the safe range: `formatMinorUnits`
+  throws on a non-safe integer instead of printing float dust, and
+  `parseMinorUnits` rejects an input carrying more than 19 digits before
+  any parsing work, with a short fixed message; the other rejection
+  messages quote at most the first 32 characters of the input, so an
+  error can never embed an unbounded caller-supplied string. Both mirror the dataquest sibling's helpers.
   The settlement path has the same integer-cents form:
   `settleReleaseCents` / `settlePartialReleaseCents` /
   `settlePartialReleasesCents` / `settleRefundCents` take and return
@@ -2491,7 +2496,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3233 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3244 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
