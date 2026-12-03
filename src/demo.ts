@@ -562,6 +562,7 @@ import {
   historyFromNdjson,
   historyToNdjson,
   isOverdue,
+  lockedBalanceFromHistory,
   MAX_ACTOR_LENGTH,
   MAX_ESCROW_ID_LENGTH,
   MAX_EVENT_ID_LENGTH,
@@ -951,6 +952,34 @@ export const DEMO_VERIFIED_ARBITRATION_NOTE =
  */
 export const DEMO_VERIFIED_ARBITRATION_REJECTION =
   "arbitration requires quorum: 1/2 verified approvals";
+
+/**
+ * Fixed fixtures for the locked-balance segment (backlog #1546): a
+ * fresh escrow (DEMO-ESC-047, the next free DEMO-ESC number) walks
+ * FUND -> PARTIAL_RELEASE -> SUBMIT_MILESTONE -> VERIFY_PASS ->
+ * RELEASE on fixed timestamps, so `lockedBalanceFromHistory` is
+ * read twice on the same escrow: 6,378 while FUNDED (the golden
+ * 10,630 minus the 4,252 tranche — the same pair the bench corpus
+ * pins in #1543) and 0 once the terminal RELEASE has landed.
+ */
+export const DEMO_LOCKED_BALANCE_ESCROW_ID = "DEMO-ESC-047";
+export const DEMO_LOCKED_BALANCE_FUND_AT = "2026-03-15T10:00:00.000Z";
+export const DEMO_LOCKED_BALANCE_PARTIAL_RELEASE_AT =
+  "2026-03-15T11:00:00.000Z";
+export const DEMO_LOCKED_BALANCE_SUBMIT_AT = "2026-03-15T12:00:00.000Z";
+export const DEMO_LOCKED_BALANCE_VERIFY_PASS_AT =
+  "2026-03-15T13:00:00.000Z";
+export const DEMO_LOCKED_BALANCE_RELEASE_AT = "2026-03-15T14:00:00.000Z";
+/** The golden deposit and the single partial-release tranche. */
+export const DEMO_LOCKED_BALANCE_DEPOSIT = 10630;
+export const DEMO_LOCKED_BALANCE_TRANCHE = 4252;
+/**
+ * Hand-pinned locked balances: 10630 - 4252 mid-settlement, 0 after
+ * the terminal release (the naive subtraction still reads 6378
+ * there — see the segment).
+ */
+export const DEMO_LOCKED_BALANCE_AFTER_PARTIAL_RELEASE = 6378;
+export const DEMO_LOCKED_BALANCE_AFTER_RELEASE = 0;
 
 /**
  * Fixed fixtures for the time-travel segment (backlog #1148): a
@@ -4194,6 +4223,35 @@ export interface DemoResult {
    * and the escrow's own history is untouched by the copy.
    */
   noFundDepositError: string;
+  /**
+   * The fresh escrow of the locked-balance segment (DEMO-ESC-047):
+   * funded with the golden 10,630, one PARTIAL_RELEASE tranche of
+   * 4,252, then SUBMIT_MILESTONE / VERIFY_PASS / RELEASE to the
+   * terminal state — the same shape the `lockedBalanceFromHistory`
+   * bench corpus pins (backlog #1543).
+   */
+  lockedBalanceEscrow: Escrow;
+  /**
+   * `lockedBalanceFromHistory` on that escrow while it is still
+   * FUNDED: 6,378 — the golden deposit 10,630 minus the 4,252
+   * tranche, exactly the plain `deposit - released` figure while
+   * the escrow is open.
+   */
+  lockedBalanceAfterPartialRelease: number;
+  /**
+   * `lockedBalanceFromHistory` on that escrow after the terminal
+   * RELEASE: 0 — the terminal leg moves the whole remainder out,
+   * so the reader reports nothing still locked.
+   */
+  lockedBalanceAfterRelease: number;
+  /**
+   * The plain `depositAmountFromHistory - releasedAmountFromHistory`
+   * subtraction on the same released history: still 6,378 — the
+   * RELEASE entry carries no amount, so the naive figure overstates
+   * the balance after a terminal settlement, which is why the
+   * reader exists.
+   */
+  lockedBalanceNaiveAfterRelease: number;
   /**
    * Pure settlement split of the main escrow's golden deposit by
    * `settleRelease` at {@link DEMO_PRO_FEE_BPS} with no referral
@@ -9528,6 +9586,111 @@ export async function runDemo(): Promise<DemoResult> {
     "Deposit provenance (depositAmountFromHistory on the main escrow history):",
     `  main escrow ${escrow.id}: depositAmountFromHistory -> ${tracedDepositAmount} (the sum of every FUND amount in the audit trail — matches the settlement report deposit 10630)`,
     `  no-FUND copy (${noFundHistory.length} entries, every FUND entry removed): depositAmountFromHistory FAILED — ${noFundDepositError} (a history with no FUND event cannot corroborate a deposit, so settlement refuses rather than guessing)`,
+  );
+
+  // --- Locked balance: lockedBalanceFromHistory (closing) ---
+  // The deposit-provenance segment traces the locked deposit out of
+  // the audit history, and the released reader traces the paid-out
+  // tranches — but neither answers "how much is still locked" on
+  // its own, and hand-subtracting them gets the terminal case
+  // wrong: a RELEASE entry carries no amount, so after a full
+  // release the naive `deposit - released` still reads the
+  // pre-release remainder. `lockedBalanceFromHistory` is the third
+  // history reader — `deposit - released` while the escrow is open,
+  // 0 once a terminal settlement event has landed. A fresh escrow
+  // (DEMO-ESC-047) walks the same shape the bench corpus pins
+  // (#1543): FUND the golden 10,630, PARTIAL_RELEASE one 4,252
+  // tranche, then SUBMIT_MILESTONE / VERIFY_PASS / RELEASE to the
+  // terminal state. Hand-pinned expectations — written out here
+  // from the fixed steps above, never derived by calling the
+  // function itself (the demo tests cross-check the printed
+  // balances against `lockedBalanceFromHistory.test.ts`'s pinned
+  // vectors and against the bench fixture, which pins this same
+  // pair independently):
+  //   mid-settlement: 10630 - 4252 = 6378 (naive agrees: 6378)
+  //   after RELEASE: locked 0, naive still 6378 (overstates)
+  // Pure: no dispatch beyond the fixed steps, no network, no
+  // randomness, no wall clock.
+  const lockedBalanceEscrow = new Escrow(DEMO_LOCKED_BALANCE_ESCROW_ID);
+  lockedBalanceEscrow.dispatch(
+    "FUND",
+    "Deposit locked (wire received)",
+    DEMO_LOCKED_BALANCE_DEPOSIT,
+    { actor: "sponsor", at: DEMO_LOCKED_BALANCE_FUND_AT },
+  );
+  lockedBalanceEscrow.dispatch(
+    "PARTIAL_RELEASE",
+    "First tranche released",
+    DEMO_LOCKED_BALANCE_TRANCHE,
+    { actor: "sponsor", at: DEMO_LOCKED_BALANCE_PARTIAL_RELEASE_AT },
+  );
+  const lockedBalanceAfterPartialRelease = lockedBalanceFromHistory(
+    lockedBalanceEscrow.history,
+    lockedBalanceEscrow.id,
+  );
+  const lockedBalanceNaiveAfterPartialRelease =
+    depositAmountFromHistory(
+      lockedBalanceEscrow.history,
+      lockedBalanceEscrow.id,
+    ) -
+    releasedAmountFromHistory(
+      lockedBalanceEscrow.history,
+      lockedBalanceEscrow.id,
+    );
+  lockedBalanceEscrow.dispatch(
+    "SUBMIT_MILESTONE",
+    "Deliverable URLs + IPFS metadata hash",
+    undefined,
+    {
+      actor: "creator",
+      at: DEMO_LOCKED_BALANCE_SUBMIT_AT,
+    },
+  );
+  lockedBalanceEscrow.dispatch("VERIFY_PASS", "Milestone verified", undefined, {
+    actor: "oracle",
+    at: DEMO_LOCKED_BALANCE_VERIFY_PASS_AT,
+  });
+  const lockedBalanceFrom = lockedBalanceEscrow.state;
+  const lockedBalanceTo = lockedBalanceEscrow.dispatch(
+    "RELEASE",
+    "Final release",
+    undefined,
+    { actor: "sponsor", at: DEMO_LOCKED_BALANCE_RELEASE_AT },
+  );
+  const lockedBalanceAfterRelease = lockedBalanceFromHistory(
+    lockedBalanceEscrow.history,
+    lockedBalanceEscrow.id,
+  );
+  const lockedBalanceNaiveAfterRelease =
+    depositAmountFromHistory(
+      lockedBalanceEscrow.history,
+      lockedBalanceEscrow.id,
+    ) -
+    releasedAmountFromHistory(
+      lockedBalanceEscrow.history,
+      lockedBalanceEscrow.id,
+    );
+  if (
+    lockedBalanceAfterPartialRelease !==
+      DEMO_LOCKED_BALANCE_AFTER_PARTIAL_RELEASE ||
+    lockedBalanceNaiveAfterPartialRelease !==
+      DEMO_LOCKED_BALANCE_AFTER_PARTIAL_RELEASE ||
+    lockedBalanceFrom !== "VERIFIED" ||
+    lockedBalanceTo !== "RELEASED" ||
+    lockedBalanceEscrow.history.length !== 5 ||
+    lockedBalanceAfterRelease !== DEMO_LOCKED_BALANCE_AFTER_RELEASE ||
+    lockedBalanceNaiveAfterRelease !==
+      DEMO_LOCKED_BALANCE_AFTER_PARTIAL_RELEASE
+  ) {
+    throw new Error(
+      "demo fixture broken: locked-balance segment does not match the pinned shape (fresh escrow DEMO-ESC-047 funded 10630, one PARTIAL_RELEASE tranche of 4252, then SUBMIT_MILESTONE / VERIFY_PASS / RELEASE; lockedBalanceFromHistory reads 6378 while FUNDED and 0 after the terminal RELEASE, while the plain deposit - released subtraction still reads 6378 after release)",
+    );
+  }
+  lines.push(
+    "",
+    "Locked balance (lockedBalanceFromHistory — the still-locked remainder straight from the audit history):",
+    `  Escrow ${lockedBalanceEscrow.id}: funded ${DEMO_LOCKED_BALANCE_DEPOSIT}, PARTIAL_RELEASE ${DEMO_LOCKED_BALANCE_TRANCHE} -> lockedBalanceFromHistory ${lockedBalanceAfterPartialRelease} (deposit ${DEMO_LOCKED_BALANCE_DEPOSIT} - released ${DEMO_LOCKED_BALANCE_TRANCHE}, still FUNDED)`,
+    `  after RELEASE: lockedBalanceFromHistory -> ${lockedBalanceAfterRelease} (the terminal leg moves the whole remainder out — a plain deposit - released still reads ${lockedBalanceNaiveAfterRelease}, overstating the balance, which is why the reader exists)`,
   );
 
   // --- Settlement split: settleRelease (closing) ---
@@ -16402,6 +16565,10 @@ export async function runDemo(): Promise<DemoResult> {
     mainEscrowAllowedEvents,
     tracedDepositAmount,
     noFundDepositError,
+    lockedBalanceEscrow,
+    lockedBalanceAfterPartialRelease,
+    lockedBalanceAfterRelease,
+    lockedBalanceNaiveAfterRelease,
     releaseSettlement,
     releaseSettlementCents,
     dustReleaseCents,

@@ -318,6 +318,7 @@ import {
   DEMO_LIMITS_OVERLONG_EVIDENCE,
   DEMO_LIMITS_OVERLONG_IDEMPOTENCY_KEY,
   DEMO_LIMITS_QUORUM_AT,
+  DEMO_LOCKED_BALANCE_ESCROW_ID,
   DEMO_RETRY_AFTER_DELIVERY_HINT,
   DEMO_RETRY_AFTER_DELIVERY_HINT_MS,
   DEMO_RETRY_AFTER_DELIVERY_SCRIPTED_STATUSES,
@@ -485,12 +486,14 @@ import {
   historyFromNdjson,
   historyToNdjson,
   isOverdue,
+  lockedBalanceFromHistory,
   parseEscrowHistory,
   parseRetryAfter,
   parseSettlementReportCsv,
   parseSettlementReportJson,
   parseSettlementReportsSummaryCsv,
   parseSettlementReportsSummaryJson,
+  releasedAmountFromHistory,
   renderReportCsv,
   renderReportJson,
   renderSettlementReportsSummary,
@@ -4432,6 +4435,115 @@ test("demo deposit-provenance segment is deterministic: two runs print byte-iden
   assert.deepEqual(segA, segment(b.lines));
   assert.equal(a.tracedDepositAmount, b.tracedDepositAmount);
   assert.equal(a.noFundDepositError, b.noFundDepositError);
+});
+
+test("demo shows locked balance: 6378 while FUNDED, 0 after RELEASE, naive subtraction overstates", async () => {
+  const {
+    lockedBalanceEscrow,
+    lockedBalanceAfterPartialRelease,
+    lockedBalanceAfterRelease,
+    lockedBalanceNaiveAfterRelease,
+    lines,
+  } = await runDemo();
+  const text = lines.join("\n");
+
+  // Hand-pinned expectations — written out here from the segment's
+  // fixed steps (FUND 10630, one PARTIAL_RELEASE tranche of 4252,
+  // then SUBMIT_MILESTONE / VERIFY_PASS / RELEASE) and from
+  // settlementReport.ts's documented terminal-zeroing rule, never
+  // derived by calling lockedBalanceFromHistory itself.
+  assert.equal(lockedBalanceAfterPartialRelease, 6378);
+  assert.equal(lockedBalanceAfterRelease, 0);
+  assert.equal(lockedBalanceNaiveAfterRelease, 6378);
+  // The escrow itself: terminal RELEASED, 5-entry history, the
+  // tranche and the terminal event both on the trail.
+  assert.equal(lockedBalanceEscrow.id, DEMO_LOCKED_BALANCE_ESCROW_ID);
+  assert.equal(lockedBalanceEscrow.state, "RELEASED");
+  assert.equal(lockedBalanceEscrow.history.length, 5);
+  assert.equal(
+    lockedBalanceEscrow.history.find(
+      (entry) => entry.event === "PARTIAL_RELEASE",
+    )?.amount,
+    4252,
+  );
+  assert.equal(lockedBalanceEscrow.history[4]!.event, "RELEASE");
+  // Independent cross-checks: fresh library calls on the escrow's
+  // own history read the same balances, and the naive subtraction
+  // agrees mid-settlement but overstates after the terminal event.
+  assert.equal(
+    lockedBalanceFromHistory(
+      lockedBalanceEscrow.history,
+      lockedBalanceEscrow.id,
+    ),
+    0,
+  );
+  assert.equal(
+    depositAmountFromHistory(
+      lockedBalanceEscrow.history,
+      lockedBalanceEscrow.id,
+    ) -
+      releasedAmountFromHistory(
+        lockedBalanceEscrow.history,
+        lockedBalanceEscrow.id,
+      ),
+    6378,
+  );
+  // The segment follows the deposit-provenance segment and precedes
+  // the closing settlement-split segment, printing both lines
+  // verbatim.
+  const lockedAt = text.indexOf(
+    "Locked balance (lockedBalanceFromHistory — the still-locked remainder straight from the audit history):",
+  );
+  assert.ok(
+    lockedAt >
+      text.indexOf(
+        "Deposit provenance (depositAmountFromHistory on the main escrow history):",
+      ),
+    "locked-balance segment must follow the deposit-provenance segment",
+  );
+  assert.ok(
+    lockedAt <
+      text.indexOf(
+        "Settlement split (settleRelease on the main escrow deposit):",
+      ),
+    "locked-balance segment must precede the settlement-split segment",
+  );
+  assert.ok(
+    text.includes(
+      "  Escrow DEMO-ESC-047: funded 10630, PARTIAL_RELEASE 4252 -> lockedBalanceFromHistory 6378 (deposit 10630 - released 4252, still FUNDED)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  after RELEASE: lockedBalanceFromHistory -> 0 (the terminal leg moves the whole remainder out — a plain deposit - released still reads 6378, overstating the balance, which is why the reader exists)",
+    ),
+  );
+});
+
+test("demo locked-balance segment is deterministic: two runs print byte-identical locked-balance lines", async () => {
+  const segment = (ls: string[]) => {
+    const start = ls.indexOf(
+      "Locked balance (lockedBalanceFromHistory — the still-locked remainder straight from the audit history):",
+    );
+    return ls.slice(start, start + 3);
+  };
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  // Header + the mid-settlement line + the after-RELEASE line; every
+  // value is derived from the fixed segment history alone, so no
+  // normalization is needed.
+  assert.equal(segA.length, 3);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.equal(
+    a.lockedBalanceAfterPartialRelease,
+    b.lockedBalanceAfterPartialRelease,
+  );
+  assert.equal(a.lockedBalanceAfterRelease, b.lockedBalanceAfterRelease);
+  assert.equal(
+    a.lockedBalanceNaiveAfterRelease,
+    b.lockedBalanceNaiveAfterRelease,
+  );
 });
 
 test("demo shows settlement split: settleRelease on the golden deposit conserves every part and matches the report", async () => {

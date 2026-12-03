@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3213 tests, all local
+npm test   # 3215 tests, all local
 ```
 
 ## Quickstart
@@ -253,7 +253,14 @@ the settlement report's deposit — and a fixed copy of that
 history with every FUND entry removed fails with the explicit
 `settlement requires a FUND amount` error, shown on one FAILED
 line (a history that cannot corroborate a deposit settles
-nothing, rather than guessing). The demo finally closes with a
+nothing, rather than guessing). A locked-balance segment then
+reads the still-locked remainder straight from a fresh escrow's
+audit history (DEMO-ESC-047): `lockedBalanceFromHistory` reads
+6,378 after one 4,252 tranche of the golden 10,630 deposit, and
+0 after the terminal RELEASE — while a plain `deposit -
+released` subtraction still reads 6,378, overstating the
+balance, because the RELEASE entry carries no amount. The demo
+finally closes with a
 settlement-split segment: `settleRelease` splits that same
 golden deposit in isolation — gross 10,630 at the main escrow's
 500 bps pro fee yields a 531.50 platform fee and a 10,098.50
@@ -2480,7 +2487,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3213 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3215 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
