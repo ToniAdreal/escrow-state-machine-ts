@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3230 tests, all local
+npm test   # 3233 tests, all local
 ```
 
 ## Quickstart
@@ -1107,7 +1107,11 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   creator leg only, sponsor leg refunded in full) and reading
   `splitCents` from the `ARBITRATE_SPLIT` audit entry — a missing or
   mismatched `splitCents` still refuses fail-closed, so a split escrow
-  is never restated as a full release.
+  is never restated as a full release. The division itself is
+  caller-asserted, not quorum-endorsed: the quorum endorses only the
+  outcome `"split"` — a split-scoped quorum dispatches a 99/1 split as
+  readily as 70/30 — and the report's sum check is an arithmetic
+  guardrail, not approval of the division (see SECURITY.md).
   `approve()` also accepts an optional `evidence` reference — a
   vote-record link, governance proposal id, or attestation reference —
   carried on the log entry and the snapshot. Evidence is a caller
@@ -2487,7 +2491,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3230 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3233 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

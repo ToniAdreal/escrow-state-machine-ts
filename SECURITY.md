@@ -87,6 +87,25 @@ quorum approvals (`approveSigned()`).
   reads 0 verified votes until its signers re-earn the flag with a fresh
   `approveSigned()`. A duck-typed quorum without the verified views fails
   closed under the option instead of being trusted on its plain count.
+- **Split amounts are caller-asserted, not quorum-endorsed.**
+  `QuorumStatementScope` binds only the escrow id and the outcome
+  (`"split"`) — it has no amount field — so a quorum scoped to a split
+  endorses the *outcome* "split" and never a particular division: the
+  same 5/9 vote that dispatches a 70/30 split dispatches a 99/1 split.
+  `dispatchArbitration(..., { split })` forwards `opts.split` verbatim
+  to the dispatch (`src/arbitration.ts`); the dispatch only checks that
+  the two shares sum exactly to the still-locked balance. A caller with
+  dispatch rights can therefore take a quorum that voted "split" and
+  settle 99/1 — the vote says the arbitrators chose a split, not that
+  they chose *this* split. `buildSettlementReport` likewise trusts the
+  `splitCents` recorded on the `ARBITRATE_SPLIT` entry: its sum check
+  is an arithmetic guardrail (the legs must add up to the locked
+  remainder), not an endorsement of the division. Obtain the division
+  from the arbitration decision record out of band before dispatching,
+  and never read a balanced report as approval of the split.
+  `test/splitAmountsCallerAsserted.test.ts` pins both sides: a
+  split-scoped quorum dispatches 99/1 and 1/99 alike, and the report
+  accepts any legs that sum to the locked remainder.
 - **`VERIFY_PASS` is a caller trust decision.** Dispatching it verifies no
   oracle signatures, zero-knowledge proofs, or TEE attestations
   (README FAQ: "Where is that here?" — it isn't, deliberately).
