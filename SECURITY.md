@@ -9,8 +9,10 @@
 state transitions, fee math, settlement reporting, quorum counting, and
 webhook signing. It holds no real money, runs no on-chain code, and its
 cryptography is HMAC (webhook signatures, and the optional keyed audit
-hash chain described below) plus Ed25519 verification for opt-in signed
-quorum approvals (`approveSigned()`).
+hash chain described below) plus Ed25519 for opt-in signed quorum
+approvals (`approveSigned()`) and opt-in webhook signing/verification
+(`buildSettlementWebhook` / `verifySettlementWebhook` with a
+`signingKey` / `publicKey` or `keyResolver`, backlog #1567).
 
 ## Trust model
 
@@ -152,15 +154,20 @@ quorum approvals (`approveSigned()`).
   Illegal money fails fast instead of silently poisoning downstream
   accounting.
 - **Webhook verification is constant-time and fail-closed.**
-  `verifySettlementWebhook` compares with `timingSafeEqual`; malformed
-  signatures (anything not matching `sha256=<64 hex>`) return `false`
-  rather than throwing, so hostile input cannot turn verification into an
+  `verifySettlementWebhook` compares HMAC signatures with
+  `timingSafeEqual`; malformed signatures (anything matching neither
+  `sha256=<64 hex>` nor `ed25519=<base64>`, or an `ed25519=` value that
+  does not decode to exactly 64 bytes) return `false` rather than
+  throwing, so hostile input cannot turn verification into an
   unhandled exception. Verify over the raw body bytes — the object overload
   re-stringifies with a fixed key order for in-process convenience, but raw
   bytes are the transport-safe path (documented in `src/webhooks.ts`).
-  Note the one throwing case: an empty `secrets` array (or an empty secret
-  inside it) is a caller configuration error and throws
-  `cannot verify settlement webhook: …` — it never silently passes.
+  Configuration errors still throw rather than silently passing: an empty
+  `secrets` array (or an empty secret inside it) throws
+  `cannot verify settlement webhook: …`, as does a caller-supplied
+  `publicKey` that is not an Ed25519 public key. A bad `keyResolver`
+  return, by contrast, fails closed as `false` — the resolver is
+  untrusted input, not caller configuration.
   **Signatures don't expire on their own:** without the opt-in
   `maxAgeMs`, a legitimately-signed payload from a year ago still verifies.
   Pass `VerifyWebhookOptions.maxAgeMs` to fail-closed reject payloads older
