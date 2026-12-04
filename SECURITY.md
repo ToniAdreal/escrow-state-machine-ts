@@ -427,8 +427,17 @@ expires.
 ## Deliberately NOT here (production would need it)
 
 - Real oracle/Chainlink/zk-SNARK/TEE verification behind `VERIFY_PASS`
-- Cryptographic multi-sig (this repo *counts* approvals; it does not verify
-  signatures)
+- Cryptographic multi-sig (a threshold signature scheme, or an on-chain
+  multi-sig contract). What this repo *does* have is per-signer Ed25519
+  approval verification: `approveSigned()` verifies each vote's signature
+  over the canonical statement `escrow-quorum:approve:<signerId>` against
+  a public key registered in `QuorumConfig.signerPublicKeys`, marks the
+  entry `verified: true`, and `dispatchArbitration` can gate on verified
+  votes only (`requireVerifiedApprovals: true`). That is still not
+  multi-sig: votes are verified one signer at a time, there is no joint
+  key or on-chain contract, and a plain `approve()` claim still counts
+  unless the verified-only gate is opted into — see the Trust model
+  section above for the exact semantics and the unsigned-snapshot caveat
 - Secret management, storage, or distribution for webhook secrets
   (rotation-window *verification* accepts multiple candidate secrets, but
   the library never generates, stores, or schedules the rotation itself)

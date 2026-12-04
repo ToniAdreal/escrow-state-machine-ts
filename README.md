@@ -1100,7 +1100,10 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   models the *counting rule* of an M-of-N quorum (`createQuorum({ threshold,
   signers })`, idempotent `approve()`, `revoke()` before the threshold is
   reached, `hasQuorum()` — see the usage example
-  in its JSDoc). `approvalLog()` records who approved and when
+  in its JSDoc). Per-signer Ed25519 signature verification is opt-in (see
+  below); that is verification of individual votes, not a threshold
+  signature scheme or an on-chain multi-sig contract.
+  `approvalLog()` records who approved and when
   (timestamps injectable via `QuorumConfig.now` for deterministic tests).
   The arbitration audit entry itself also carries the counted signer list
   (`quorum 5/9 [dao-1, dao-2, dao-3, dao-4, dao-5]`), so the history alone
