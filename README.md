@@ -2606,8 +2606,8 @@ cost inside the timed region because dispatch mutates the
 escrow; every iteration checks the one-step advance
 FUNDED → MILESTONE_SUBMITTED, exactly one appended entry, and a
 gap-free seq continuation, and outside the timed loop an
-exhaustive pure-`transition()` check pins all 8 states × 10
-events — the 16 legal edges returning their hand-pinned targets
+exhaustive pure-`transition()` check pins all 8 states × 11
+events — the 18 legal edges returning their hand-pinned targets
 and every other pair throwing the exact
 `invalid transition: <event> from <state>` message, including
 the illegal RELEASE dispatch from FUNDED),
@@ -3176,15 +3176,15 @@ transition-table JSON export (`transitionTableJson` with no
 arguments — the canonical JSON form in declaration order with
 2-space indent and a single trailing newline — parsed back on
 every iteration and checked against hand-pinned expectations:
-16 edges, the first edge CREATED → FUNDED via FUND, the release
+18 edges, the first edge CREATED → FUNDED via FUND, the release
 edge VERIFIED → RELEASED via RELEASE at index 12, the last edge
-DISPUTED → REFUNDED via ARBITRATE_REFUND, and every edge's keys
+DISPUTED → RELEASED via ARBITRATE_SPLIT, and every edge's keys
 in from / event / to order), and
 transition-table pure object construction (`transitionTable` with
 no arguments — the plain-object edge list in declaration order,
 without any serialization, that the JSON export and the diagram
 both derive from — checked on every iteration against hand-pinned
-expectations: all 16 edges written out in full in declaration
+expectations: all 18 edges written out in full in declaration
 order with every edge's keys in from / event / to order,
 spot-checked against the `transitionTableJson` edge set through
 the shared pinned first / release (index 12) / last edges, and
@@ -3194,7 +3194,7 @@ CREATED → RELEASED via RELEASE confirmed absent from both), and
 state diagram generation (`stateDiagram` with no arguments —
 the fenced Mermaid stateDiagram-v2 block the README embeds
 verbatim — checked on every iteration against hand-pinned
-expectations: 23 lines in total, all 16 edge lines written out
+expectations: 25 lines in total, all 18 edge lines written out
 in full in declaration order, the start line pinning CREATED,
 the 3 terminal lines RELEASED / REFUNDED / EXPIRED, and all 8
 declared states present as an edge source or target), and
@@ -3758,155 +3758,155 @@ returned snapshot are pinned to throw, a detached copy mutated
 off-timer leaves the internal history untouched, and the escrow's
 own hash chain still verifies — the same assertions the
 historyFreeze unit tests pin.
-The new `dispatchArbitration` requireVerifiedApprovals row measures the #1540 verified-only arbitration gate as a cost path: every timed iteration rebuilds a DISPUTED escrow via `Escrow.fromHistory` from its fixed 2-entry prefix plus a mixed 5/9 quorum — dao-1..dao-5 voting with pre-signed Ed25519 votes, dao-6..dao-7 voting with plain `approve()` claims, so the plain count reads 7/5 while the verified count reads exactly 5/5 — then pins the mixed shape before the gate and the dispatch outcome (REFUNDED, exactly one appended ARBITRATE_REFUND entry, the note listing only the verified signers). Outside the timed loop, a verified-short twin (4 verified, plain still 6/5) is pinned to the exact `arbitration requires quorum: 4/5 verified approvals` error with the escrow untouched, and the same twin is pinned to pass the plain gate, proving the refusal came from the verified gate. The row is far slower than the plain arbitration row (27,734 ops/sec on the same run) because each iteration rebuilds the mixed quorum with five Ed25519 verifications — the `approveSigned` row measured 1,307 ops/sec on the same run, so the gate itself costs little beyond the signatures the verified votes require.
-One real run on 2026-11-04:
+The new `dispatchArbitration` requireVerifiedApprovals row measures the #1540 verified-only arbitration gate as a cost path: every timed iteration rebuilds a DISPUTED escrow via `Escrow.fromHistory` from its fixed 2-entry prefix plus a mixed 5/9 quorum — dao-1..dao-5 voting with pre-signed Ed25519 votes, dao-6..dao-7 voting with plain `approve()` claims, so the plain count reads 7/5 while the verified count reads exactly 5/5 — then pins the mixed shape before the gate and the dispatch outcome (REFUNDED, exactly one appended ARBITRATE_REFUND entry, the note listing only the verified signers). Outside the timed loop, a verified-short twin (4 verified, plain still 6/5) is pinned to the exact `arbitration requires quorum: 4/5 verified approvals` error with the escrow untouched, and the same twin is pinned to pass the plain gate, proving the refusal came from the verified gate. The row is far slower than the plain arbitration row (13,424 ops/sec on the same run) because each iteration rebuilds the mixed quorum with five Ed25519 verifications — the `approveSigned` row measured 714.6 ops/sec on the same run, so the gate itself costs little beyond the signatures the verified votes require.
+One real run on 2026-12-04:
 
 | path | throughput |
 |------|------------|
-| dispatch (full lifecycle, 4 dispatches) | ~9,872 ops/sec (101.30 µs/op) |
-| benchTransition (single step, snapshot restore) | ~30,103 ops/sec (33.22 µs/op) |
-| verifyHistoryChain (4 entries) | ~29,738 ops/sec (33.63 µs/op) |
-| verifyHistoryChain auditKey (4 entries, keyed) | ~6,355 ops/sec (157.35 µs/op) |
-| Escrow.fromHistory (4 entries) | ~2,011 ops/sec (497.38 µs/op) |
-| settleRelease (4 fixed inputs) | ~1,109,399 ops/sec (0.90 µs/op) |
-| settleRefund (4 fixed inputs) | ~1,065,105 ops/sec (0.94 µs/op) |
-| settleRefundCents (4 fixed inputs, integer cents) | ~386,186 ops/sec (2.59 µs/op) |
-| settleReleaseCents (4 fixed inputs, integer cents) | ~191,206 ops/sec (5.23 µs/op) |
-| settlePartialRelease (4 fixed inputs, 2 tranches) | ~1,303,036 ops/sec (0.77 µs/op) |
-| settlePartialReleases (4 fixed batches) | ~453,228 ops/sec (2.21 µs/op) |
-| settlePartialReleasesCents (4 fixed batches, integer cents) | ~134,860 ops/sec (7.42 µs/op) |
-| settleArbitrationSplitCents (golden 70/30 split, integer cents) | ~180,241 ops/sec (5.55 µs/op) |
-| settleArbitrationSplit (golden 70/30 split, float dollars) | ~1,630,641 ops/sec (0.61 µs/op) |
-| buildSettlementReport (4 entries) | ~19,663 ops/sec (50.86 µs/op) |
-| buildSettlementReport releasePath (released report) | ~29,806 ops/sec (33.55 µs/op) |
-| buildSettlementReport audit window (eventCount/firstEventAt/lastEventAt) | ~24,927 ops/sec (40.12 µs/op) |
-| renderReport (released report, 4 parties) | ~710.9 ops/sec (1406.60 µs/op) |
-| renderReport (refunded + expired, 2 reports) | ~336.9 ops/sec (2967.97 µs/op) |
-| renderReportCsv (released report, 4 parties) | ~33,297 ops/sec (30.03 µs/op) |
-| renderReportJson (released report, 4 parties) | ~30,004 ops/sec (33.33 µs/op) |
-| parseSettlementReportJson (released report, 4 parties) | ~29,170 ops/sec (34.28 µs/op) |
-| parseSettlementReportCsv (released report, 4 parties) | ~34,192 ops/sec (29.25 µs/op) |
-| depositAmountFromHistory (4-shape corpus) | ~2,549 ops/sec (392.35 µs/op) |
-| buildSettlementReports (batch 4 x 4 entries) | ~2,717 ops/sec (367.99 µs/op) |
-| buildSettlementReports x top-up (batch 2, FUND sum 10630) | ~15,690 ops/sec (63.74 µs/op) |
-| summarizeSettlementReports (batch 4 results) | ~463,346 ops/sec (2.16 µs/op) |
-| reconcileSettlements (3 reports, 3 ledger rows, 4 groups) | ~536,710 ops/sec (1.86 µs/op) |
-| diffEscrowSnapshots (23-entry history, 2 appended) | ~2,734 ops/sec (365.73 µs/op) |
-| diffQuorumSnapshots (9 signers, threshold 5 vs 6, 7 approvals) | ~24,587 ops/sec (40.67 µs/op) |
-| diffSettlementReports (released report, 500 vs 600 bps) | ~91,197 ops/sec (10.97 µs/op) |
-| renderSettlementReportsSummary (batch 4 summary) | ~108,925 ops/sec (9.18 µs/op) |
-| renderSettlementReportsSummaryCsv (batch 4 summary) | ~81,330 ops/sec (12.30 µs/op) |
-| renderSettlementReportsSummaryJson (batch 4 summary) | ~27,463 ops/sec (36.41 µs/op) |
-| diffSettlementReportsSummaries (batch 4 vs top-up batch 2) | ~208,967 ops/sec (4.79 µs/op) |
-| parseSettlementReportsSummaryCsv (batch 4 summary, CSV round-trip) | ~21,723 ops/sec (46.03 µs/op) |
-| parseSettlementReportsSummaryJson (batch 4 summary, JSON round-trip) | ~44,820 ops/sec (22.31 µs/op) |
-| buildSettlementWebhooks (batch 4 results) | ~6,353 ops/sec (157.41 µs/op) |
-| buildSettlementReports x buildSettlementWebhooks x deliverSettlementWebhookToMany (batch 4, 3 settlements x 4 endpoints) | ~898.6 ops/sec (1112.82 µs/op) |
-| buildSettlementWebhook (sign) | ~32,649 ops/sec (30.63 µs/op) |
-| buildSettlementWebhook Ed25519 (signingKey) | ~11,165 ops/sec (89.57 µs/op) |
-| verifySettlementWebhook | ~47,086 ops/sec (21.24 µs/op) |
-| verifySettlementWebhook Ed25519 (publicKey + keyResolver, 2 verifications) | ~1,203 ops/sec (831.06 µs/op) |
-| verifySettlementWebhook (secrets rotation, 2 candidates) | ~32,942 ops/sec (30.36 µs/op) |
-| verifySettlementWebhook (maxAgeMs freshness window) | ~29,237 ops/sec (34.20 µs/op) |
-| verifySettlementWebhook (maxFutureSkewMs future-skew window) | ~35,555 ops/sec (28.13 µs/op) |
-| verifySettlementWebhook (requireEventId gate) | ~91,527 ops/sec (10.93 µs/op) |
-| verifySettlementWebhookStrict (recommended receiver path, 3 gates on) | ~66,064 ops/sec (15.14 µs/op) |
-| verifySettlementWebhook x SettlementEventDedupe receiver flow | ~10,651 ops/sec (93.89 µs/op) |
-| parseRetryAfter (11-value corpus) | ~163,274 ops/sec (6.12 µs/op) |
-| historyToNdjson (8 entries) | ~12,639 ops/sec (79.12 µs/op) |
-| historyFromNdjson (8 entries, chain re-verify) | ~5,771 ops/sec (173.27 µs/op) |
-| quorum approve to threshold (5 of 9) | ~51,684 ops/sec (19.35 µs/op) |
-| restoreQuorum (snapshot, 7 approvals of 9) | ~14,630 ops/sec (68.35 µs/op) |
-| quorum snapshot export (7 approvals of 9) | ~17,326 ops/sec (57.72 µs/op) |
-| quorum revoke cycle (5 of 9, revoke + re-approve) | ~38,923 ops/sec (25.69 µs/op) |
-| quorum maxApprovalAgeMs expiry (5 of 9, 60s window) | ~14,537 ops/sec (68.79 µs/op) |
-| quorum remainingApprovals (2 of 3, 1 approval, 1 to go) | ~369,061 ops/sec (2.71 µs/op) |
-| deliverSettlementWebhookToMany (4 endpoints) | ~5,128 ops/sec (195.02 µs/op) |
-| deliverSettlementWebhookToMany (fan-out x SettlementEventDedupe receiver flow) | ~2,208 ops/sec (452.85 µs/op) |
-| deliverSettlementWebhookToMany (fan-out x secrets rotation x SettlementEventDedupe receiver flow) | ~1,223 ops/sec (817.45 µs/op) |
-| deliverSettlementWebhookToMany (per-endpoint timeoutMs override) | ~82.2 ops/sec (12165.40 µs/op) |
-| deliverSettlementWebhookToMany (fan-out limits, maxEndpoints/overallDeadlineMs) | ~18.0 ops/sec (55449.10 µs/op) |
-| deliverSettlementWebhookToMany (fan-out limits x SettlementEventDedupe receiver flow) | ~999.0 ops/sec (1001.04 µs/op) |
-| deliverSettlementWebhook (single endpoint) | ~16,220 ops/sec (61.65 µs/op) |
-| deliverSettlementWebhook (loopback header check, 500→200 retry) | ~146.9 ops/sec (6806.45 µs/op) |
-| deliverSettlementWebhook (jitterMs backoff, 500/500→200) | ~56.1 ops/sec (17823.86 µs/op) |
-| deliverSettlementWebhookToMany (fan-out jitterMs, 4 endpoints, 500/500→200) | ~82.5 ops/sec (12124.46 µs/op) |
-| deliverSettlementWebhookToMany (fan-out maxRetryDelayMs, 4 endpoints, 429 hint) | ~315.8 ops/sec (3166.06 µs/op) |
-| deliverSettlementWebhook (pre-aborted signal) | ~118,292 ops/sec (8.45 µs/op) |
-| deliverSettlementWebhook (maxRetryDelayMs clamp, 429 hint) | ~436.3 ops/sec (2292.25 µs/op) |
-| deliverSettlementWebhook (timeoutMs timeout) | ~65.8 ops/sec (15190.18 µs/op) |
-| SettlementEventDedupe checkAndRecord (hit, 1k) | ~3,565,389 ops/sec (0.28 µs/op) |
-| SettlementEventDedupe.has (hit / unseen / expired, 2 recorded ids) | ~6,353,926 ops/sec (0.16 µs/op) |
-| SettlementEventDedupe.restore (1,000-entry snapshot) | ~4,623 ops/sec (216.31 µs/op) |
-| SettlementEventDedupe.exportSnapshot (1,000-entry snapshot) | ~21,476 ops/sec (46.56 µs/op) |
-| SettlementEventDedupe.clear (1,000 recorded ids, fresh fixture) | ~6,778 ops/sec (147.54 µs/op) |
-| SettlementEventDedupe.stats (5 live entries, 1 expired) | ~3,142,309 ops/sec (0.32 µs/op) |
-| SettlementWebhookOutbox recordAttempt (failure, fresh pair) | ~1,350,808 ops/sec (0.74 µs/op) |
-| SettlementWebhookOutbox recordAttempt (dead-letter boundary, 3 failures, 1 pair) | ~480,216 ops/sec (2.08 µs/op) |
-| SettlementWebhookOutbox pending/deadLetter (700 pending + 300 dead-lettered) | ~16,411 ops/sec (60.94 µs/op) |
-| SettlementWebhookOutbox acknowledge (pending pair, 2 failures) | ~688,089 ops/sec (1.45 µs/op) |
-| SettlementWebhookOutbox exportSnapshot (1,000-pair ledger) | ~12,582 ops/sec (79.48 µs/op) |
-| SettlementWebhookOutbox restore (1,000-pair snapshot, JSON round-trip) | ~2,859 ops/sec (349.78 µs/op) |
-| SettlementWebhookOutbox redrive + redelivery (dead-lettered pair, fake fetch 200 first attempt) | ~37,257 ops/sec (26.84 µs/op) |
-| retrySettlementWebhookOutbox (3 pending pairs, 500→200, maxRounds 2) | ~876.2 ops/sec (1141.33 µs/op) |
-| SettlementWebhookOutbox.stats (3 tracked pairs, 2 pending + 1 dead-lettered) | ~3,309,567 ops/sec (0.30 µs/op) |
-| SettlementEventDedupe exportSignedSnapshot (1,000-entry snapshot) | ~1,800 ops/sec (553.49 µs/op) |
-| SettlementEventDedupe restoreSignedSnapshot (1,000-entry snapshot, JSON round-trip) | ~796 ops/sec (1256.52 µs/op) |
-| Escrow exportSignedSnapshot (4-entry history) | ~51,300 ops/sec (19.49 µs/op) |
-| Escrow restoreSignedSnapshot (4-entry history, JSON round-trip) | ~8,900 ops/sec (112.62 µs/op) |
-| SettlementWebhookOutbox exportSignedSnapshot (1,000-pair ledger) | ~313 ops/sec (3192.62 µs/op) |
-| SettlementWebhookOutbox restoreSignedSnapshot (1,000-pair snapshot, JSON round-trip) | ~222 ops/sec (4499.49 µs/op) |
-| expiredEscrows (batch 100 escrows) | ~42,594 ops/sec (23.48 µs/op) |
-| staleEscrows (batch 100 escrows) | ~15,865 ops/sec (63.03 µs/op) |
-| stuckEscrows (batch 40 escrows, 10 DISPUTED) | ~46,914 ops/sec (21.32 µs/op) |
-| expireOverdueEscrows (batch 100 escrows) | ~698.2 ops/sec (1432.23 µs/op) |
-| actOnStaleEscrows (batch 100 escrows) | ~575.2 ops/sec (1738.40 µs/op) |
-| actOnStaleEscrows x subscribe (batch 100 escrows, 70 notifications) | ~593.0 ops/sec (1686.38 µs/op) |
-| expireOverdueEscrows x subscribe (batch 100 escrows, 40 notifications) | ~652.4 ops/sec (1532.76 µs/op) |
-| allowedEvents (all 8 states) | ~1,284,779 ops/sec (0.78 µs/op) |
-| calculateDeposit (3-shape corpus) | ~354,341 ops/sec (2.82 µs/op) |
-| calculateDepositCents (3-shape corpus, integer cents) | ~240,571 ops/sec (4.16 µs/op) |
-| dispatchArbitration (refund, rebuilt fixture) | ~37,687 ops/sec (26.53 µs/op) |
-| dispatchArbitration requireVerifiedApprovals (refund, mixed quorum, rebuilt fixture) | ~1,261 ops/sec (792.75 µs/op) |
-| isOverdue (4-case corpus) | ~1,332,227 ops/sec (0.75 µs/op) |
-| setDeadline + clearDeadline (FUNDED escrow write cycle) | ~386,044 ops/sec (2.59 µs/op) |
-| assertNonNegativeMoney (legal corpus) | ~3,621,518 ops/sec (0.28 µs/op) |
-| transitionTableJson (14 edges) | ~72,603 ops/sec (13.77 µs/op) |
-| transitionTable (14 edges) | ~141,720 ops/sec (7.06 µs/op) |
-| stateDiagram (14 edges, 21 lines) | ~56,941 ops/sec (17.56 µs/op) |
-| readmeDiagramInSync (README sync check) | ~2,523 ops/sec (396.30 µs/op) |
-| subscribe (full lifecycle, 1 collecting listener) | ~26,820 ops/sec (37.29 µs/op) |
-| subscribe onError (short chain, 1 throwing listener) | ~2,090 ops/sec (478.56 µs/op) |
-| Escrow.fromJSON (snapshot round-trip, 4 entries) | ~29,802 ops/sec (33.55 µs/op) |
-| Escrow.fromJSON (policy snapshot round-trip, 3 entries, rolePolicy + maxDeposit) | ~15,911 ops/sec (62.85 µs/op) |
-| parseEscrowHistory (4 entries, JSON text) | ~11,915 ops/sec (83.93 µs/op) |
-| requireVerifyEvidence VERIFY_PASS (evidence gate) | ~44,494 ops/sec (22.48 µs/op) |
-| maxDeposit FUND (deposit cap, funds to cap) | ~60,005 ops/sec (16.67 µs/op) |
-| dispatch maxVisitsByState (visit budget, 2 FUNDED visits) | ~39,700 ops/sec (25.19 µs/op) |
-| remainingVisits (FUNDED spent, 0 + unbudgeted Infinity) | ~135,374 ops/sec (7.39 µs/op) |
-| dispatch expectedSeq (optimistic concurrency) | ~35,245 ops/sec (28.37 µs/op) |
-| dispatch idempotencyKey (key hit/miss) | ~48,143 ops/sec (20.77 µs/op) |
-| dispatch rolePolicy (moderator arbitrate, contributor rejected) | ~5,966 ops/sec (167.61 µs/op) |
-| dispatchArbitration rolePolicy (moderator arbitrate, contributor rejected) | ~5,861 ops/sec (170.61 µs/op) |
-| escrowsByState (batch 60 escrows, 22 FUNDED) | ~410,480 ops/sec (2.44 µs/op) |
-| escrowsByActor (batch 60 escrows, 39 alice) | ~9,706 ops/sec (103.02 µs/op) |
-| escrowsByEvent (batch 60 escrows, 6 DISPUTE) | ~7,971 ops/sec (125.45 µs/op) |
-| escrowsByFilters (batch 60 escrows, 6 DISPUTED+carol+DISPUTE) | ~50,789 ops/sec (19.69 µs/op) |
-| escrowsBySettlementRef (batch 60 escrows, 6 shared ref) | ~26,058 ops/sec (38.38 µs/op) |
-| settlementAging (batch 10 escrows, 3/3/2/2 buckets) | ~148,075 ops/sec (6.75 µs/op) |
-| escrowsApproachingDeadline (batch 14 escrows, 6 approaching) | ~315,088 ops/sec (3.17 µs/op) |
-| nextEscrowDeadline (batch 10 escrows, earliest 2026-06-03) | ~316,600 ops/sec (3.16 µs/op) |
-| unreconciledSettlements (batch 10 escrows, 3 unreconciled) | ~161,003 ops/sec (6.21 µs/op) |
-| stateAt (64-entry history, mid-history query) | ~46,671 ops/sec (21.43 µs/op) |
-| stateAtFromHistory (64-entry history, mid-history query) | ~1,651 ops/sec (605.80 µs/op) |
-| formatMinorUnits x parseMinorUnits round-trip (12-vector corpus) | ~167,931 ops/sec (5.95 µs/op) |
-| quorum exportSignedQuorumSnapshot x restoreSignedQuorumSnapshot round-trip (7 approvals of 9, JSON round-trip) | ~4,377 ops/sec (228.48 µs/op) |
-| approvalStatement (5 of 9 signers, canonical statement bytes) | ~37,546 ops/sec (26.63 µs/op) |
-| truncateOutboxError (3-case corpus, short/at-cap/10 KB) | ~1,749,607 ops/sec (0.57 µs/op) |
-| approveSigned (5 of 5 signers, Ed25519 verify to threshold) | ~1,113 ops/sec (898.26 µs/op) |
-| history getter (defensive copy, 64 entries) | ~21,058 ops/sec (47.49 µs/op) |
-| releasedAmountFromHistory (4-shape corpus) | ~3,628 ops/sec (275.64 µs/op) |
-| lockedBalanceFromHistory (2-shape corpus) | ~874,374 ops/sec (1.14 µs/op) |
+| dispatch (full lifecycle, 4 dispatches) | ~28,484 ops/sec (35.11 µs/op) |
+| benchTransition (single step, snapshot restore) | ~47,975 ops/sec (20.84 µs/op) |
+| verifyHistoryChain (4 entries) | ~67,747 ops/sec (14.76 µs/op) |
+| verifyHistoryChain auditKey (4 entries, keyed) | ~28,440 ops/sec (35.16 µs/op) |
+| Escrow.fromHistory (4 entries) | ~11,127 ops/sec (89.87 µs/op) |
+| settleRelease (4 fixed inputs) | ~1,015,616 ops/sec (0.98 µs/op) |
+| settleRefund (4 fixed inputs) | ~1,288,071 ops/sec (0.78 µs/op) |
+| settleRefundCents (4 fixed inputs, integer cents) | ~1,274,609 ops/sec (0.78 µs/op) |
+| settleReleaseCents (4 fixed inputs, integer cents) | ~522,943 ops/sec (1.91 µs/op) |
+| settlePartialRelease (4 fixed inputs, 2 tranches) | ~572,130 ops/sec (1.75 µs/op) |
+| settlePartialReleases (4 fixed batches) | ~227,348 ops/sec (4.40 µs/op) |
+| settlePartialReleasesCents (4 fixed batches, integer cents) | ~41,140 ops/sec (24.31 µs/op) |
+| settleArbitrationSplitCents (golden 70/30 split, integer cents) | ~808,373 ops/sec (1.24 µs/op) |
+| settleArbitrationSplit (golden 70/30 split, float dollars) | ~1,388,907 ops/sec (0.72 µs/op) |
+| buildSettlementReport (4 entries) | ~65,100 ops/sec (15.36 µs/op) |
+| buildSettlementReport releasePath (released report) | ~52,839 ops/sec (18.93 µs/op) |
+| buildSettlementReport audit window (eventCount/firstEventAt/lastEventAt) | ~57,845 ops/sec (17.29 µs/op) |
+| renderReport (released report, 4 parties) | ~1,583 ops/sec (631.71 µs/op) |
+| renderReport (refunded + expired, 2 reports) | ~869.3 ops/sec (1150.29 µs/op) |
+| renderReportCsv (released report, 4 parties) | ~64,171 ops/sec (15.58 µs/op) |
+| renderReportJson (released report, 4 parties) | ~71,670 ops/sec (13.95 µs/op) |
+| parseSettlementReportJson (released report, 4 parties) | ~49,152 ops/sec (20.35 µs/op) |
+| parseSettlementReportCsv (released report, 4 parties) | ~51,481 ops/sec (19.42 µs/op) |
+| depositAmountFromHistory (4-shape corpus) | ~1,949 ops/sec (513.02 µs/op) |
+| buildSettlementReports (batch 4 x 4 entries) | ~3,235 ops/sec (309.13 µs/op) |
+| buildSettlementReports x top-up (batch 2, FUND sum 10630) | ~19,159 ops/sec (52.20 µs/op) |
+| summarizeSettlementReports (batch 4 results) | ~50,497 ops/sec (19.80 µs/op) |
+| reconcileSettlements (3 reports, 3 ledger rows, 4 groups) | ~409,654 ops/sec (2.44 µs/op) |
+| diffEscrowSnapshots (23-entry history, 2 appended) | ~3,812 ops/sec (262.36 µs/op) |
+| diffQuorumSnapshots (9 signers, threshold 5 vs 6, 7 approvals) | ~21,026 ops/sec (47.56 µs/op) |
+| diffSettlementReports (released report, 500 vs 600 bps) | ~195,228 ops/sec (5.12 µs/op) |
+| renderSettlementReportsSummary (batch 4 summary) | ~101,979 ops/sec (9.81 µs/op) |
+| renderSettlementReportsSummaryCsv (batch 4 summary) | ~56,592 ops/sec (17.67 µs/op) |
+| renderSettlementReportsSummaryJson (batch 4 summary) | ~33,495 ops/sec (29.85 µs/op) |
+| diffSettlementReportsSummaries (batch 4 vs top-up batch 2) | ~80,788 ops/sec (12.38 µs/op) |
+| parseSettlementReportsSummaryCsv (batch 4 summary, CSV round-trip) | ~19,710 ops/sec (50.74 µs/op) |
+| parseSettlementReportsSummaryJson (batch 4 summary, JSON round-trip) | ~24,294 ops/sec (41.16 µs/op) |
+| buildSettlementWebhooks (batch 4 results) | ~11,538 ops/sec (86.67 µs/op) |
+| buildSettlementReports x buildSettlementWebhooks x deliverSettlementWebhookToMany (batch 4, 3 settlements x 4 endpoints) | ~2,016 ops/sec (495.92 µs/op) |
+| buildSettlementWebhook (sign) | ~42,516 ops/sec (23.52 µs/op) |
+| buildSettlementWebhook Ed25519 (signingKey) | ~11,812 ops/sec (84.66 µs/op) |
+| verifySettlementWebhook | ~73,610 ops/sec (13.59 µs/op) |
+| verifySettlementWebhook Ed25519 (publicKey + keyResolver, 2 verifications) | ~3,161 ops/sec (316.38 µs/op) |
+| verifySettlementWebhook (secrets rotation, 2 candidates) | ~71,022 ops/sec (14.08 µs/op) |
+| verifySettlementWebhook (maxAgeMs freshness window) | ~98,554 ops/sec (10.15 µs/op) |
+| verifySettlementWebhook (maxFutureSkewMs future-skew window) | ~101,301 ops/sec (9.87 µs/op) |
+| verifySettlementWebhook (requireEventId gate) | ~86,991 ops/sec (11.50 µs/op) |
+| verifySettlementWebhookStrict (recommended receiver path, 3 gates on) | ~77,798 ops/sec (12.85 µs/op) |
+| verifySettlementWebhook x SettlementEventDedupe receiver flow | ~35,950 ops/sec (27.82 µs/op) |
+| parseRetryAfter (11-value corpus) | ~464,423 ops/sec (2.15 µs/op) |
+| historyToNdjson (8 entries) | ~21,158 ops/sec (47.26 µs/op) |
+| historyFromNdjson (8 entries, chain re-verify) | ~8,758 ops/sec (114.18 µs/op) |
+| quorum approve to threshold (5 of 9) | ~176,450 ops/sec (5.67 µs/op) |
+| restoreQuorum (snapshot, 7 approvals of 9) | ~34,848 ops/sec (28.70 µs/op) |
+| quorum snapshot export (7 approvals of 9) | ~160,453 ops/sec (6.23 µs/op) |
+| quorum revoke cycle (5 of 9, revoke + re-approve) | ~125,850 ops/sec (7.95 µs/op) |
+| quorum maxApprovalAgeMs expiry (5 of 9, 60s window) | ~18,107 ops/sec (55.23 µs/op) |
+| quorum remainingApprovals (2 of 3, 1 approval, 1 to go) | ~4,632,332 ops/sec (0.22 µs/op) |
+| deliverSettlementWebhookToMany (4 endpoints) | ~9,193 ops/sec (108.78 µs/op) |
+| deliverSettlementWebhookToMany (fan-out x SettlementEventDedupe receiver flow) | ~2,977 ops/sec (335.86 µs/op) |
+| deliverSettlementWebhookToMany (fan-out x secrets rotation x SettlementEventDedupe receiver flow) | ~2,391 ops/sec (418.23 µs/op) |
+| deliverSettlementWebhookToMany (per-endpoint timeoutMs override) | ~95.4 ops/sec (10487.66 µs/op) |
+| deliverSettlementWebhookToMany (fan-out limits, maxEndpoints/overallDeadlineMs) | ~19.7 ops/sec (50783.14 µs/op) |
+| deliverSettlementWebhookToMany (fan-out limits x SettlementEventDedupe receiver flow) | ~2,309 ops/sec (433.03 µs/op) |
+| deliverSettlementWebhook (single endpoint) | ~69,556 ops/sec (14.38 µs/op) |
+| deliverSettlementWebhook (loopback header check, 500→200 retry) | ~433.3 ops/sec (2307.61 µs/op) |
+| deliverSettlementWebhook (jitterMs backoff, 500/500→200) | ~167.5 ops/sec (5971.25 µs/op) |
+| deliverSettlementWebhookToMany (fan-out jitterMs, 4 endpoints, 500/500→200) | ~181.6 ops/sec (5507.19 µs/op) |
+| deliverSettlementWebhookToMany (fan-out maxRetryDelayMs, 4 endpoints, 429 hint) | ~661.1 ops/sec (1512.66 µs/op) |
+| deliverSettlementWebhook (pre-aborted signal) | ~110,599 ops/sec (9.04 µs/op) |
+| deliverSettlementWebhook (maxRetryDelayMs clamp, 429 hint) | ~830.4 ops/sec (1204.28 µs/op) |
+| deliverSettlementWebhook (timeoutMs timeout) | ~70.2 ops/sec (14239.59 µs/op) |
+| SettlementEventDedupe checkAndRecord (hit, 1k) | ~658,910 ops/sec (1.52 µs/op) |
+| SettlementEventDedupe.has (hit / unseen / expired, 2 recorded ids) | ~2,125,385 ops/sec (0.47 µs/op) |
+| SettlementEventDedupe.restore (1,000-entry snapshot) | ~1,189 ops/sec (840.93 µs/op) |
+| SettlementEventDedupe.exportSnapshot (1,000-entry snapshot) | ~7,534 ops/sec (132.73 µs/op) |
+| SettlementEventDedupe.clear (1,000 recorded ids, fresh fixture) | ~2,235 ops/sec (447.50 µs/op) |
+| SettlementEventDedupe.stats (5 live entries, 1 expired) | ~5,227,474 ops/sec (0.19 µs/op) |
+| SettlementWebhookOutbox recordAttempt (failure, fresh pair) | ~173,062 ops/sec (5.78 µs/op) |
+| SettlementWebhookOutbox recordAttempt (dead-letter boundary, 3 failures, 1 pair) | ~189,441 ops/sec (5.28 µs/op) |
+| SettlementWebhookOutbox pending/deadLetter (700 pending + 300 dead-lettered) | ~5,758 ops/sec (173.66 µs/op) |
+| SettlementWebhookOutbox acknowledge (pending pair, 2 failures) | ~339,437 ops/sec (2.95 µs/op) |
+| SettlementWebhookOutbox exportSnapshot (1,000-pair ledger) | ~7,081 ops/sec (141.23 µs/op) |
+| SettlementWebhookOutbox restore (1,000-pair snapshot, JSON round-trip) | ~1,429 ops/sec (699.64 µs/op) |
+| SettlementWebhookOutbox redrive + redelivery (dead-lettered pair, fake fetch 200 first attempt) | ~25,646 ops/sec (38.99 µs/op) |
+| retrySettlementWebhookOutbox (3 pending pairs, 500→200, maxRounds 2) | ~405.1 ops/sec (2468.30 µs/op) |
+| SettlementWebhookOutbox.stats (3 tracked pairs, 2 pending + 1 dead-lettered) | ~748,760 ops/sec (1.34 µs/op) |
+| SettlementEventDedupe exportSignedSnapshot (1,000-entry snapshot) | ~644.6 ops/sec (1551.27 µs/op) |
+| SettlementEventDedupe restoreSignedSnapshot (1,000-entry snapshot, JSON round-trip) | ~725.6 ops/sec (1378.11 µs/op) |
+| Escrow exportSignedSnapshot (4-entry history) | ~49,583 ops/sec (20.17 µs/op) |
+| Escrow restoreSignedSnapshot (4-entry history, JSON round-trip) | ~9,083 ops/sec (110.09 µs/op) |
+| SettlementWebhookOutbox exportSignedSnapshot (1,000-pair ledger) | ~306.2 ops/sec (3265.85 µs/op) |
+| SettlementWebhookOutbox restoreSignedSnapshot (1,000-pair snapshot, JSON round-trip) | ~123.1 ops/sec (8122.43 µs/op) |
+| expiredEscrows (batch 100 escrows) | ~39,621 ops/sec (25.24 µs/op) |
+| staleEscrows (batch 100 escrows) | ~16,410 ops/sec (60.94 µs/op) |
+| stuckEscrows (batch 40 escrows, 10 DISPUTED) | ~71,590 ops/sec (13.97 µs/op) |
+| expireOverdueEscrows (batch 100 escrows) | ~579.7 ops/sec (1724.88 µs/op) |
+| actOnStaleEscrows (batch 100 escrows) | ~281.3 ops/sec (3554.76 µs/op) |
+| actOnStaleEscrows x subscribe (batch 100 escrows, 70 notifications) | ~287.6 ops/sec (3476.80 µs/op) |
+| expireOverdueEscrows x subscribe (batch 100 escrows, 40 notifications) | ~299.7 ops/sec (3337.18 µs/op) |
+| allowedEvents (all 8 states) | ~325,079 ops/sec (3.08 µs/op) |
+| calculateDeposit (3-shape corpus) | ~41,269 ops/sec (24.23 µs/op) |
+| calculateDepositCents (3-shape corpus, integer cents) | ~33,411 ops/sec (29.93 µs/op) |
+| dispatchArbitration (refund, rebuilt fixture) | ~13,424 ops/sec (74.49 µs/op) |
+| dispatchArbitration requireVerifiedApprovals (refund, mixed quorum, rebuilt fixture) | ~567.5 ops/sec (1762.01 µs/op) |
+| isOverdue (4-case corpus) | ~909,413 ops/sec (1.10 µs/op) |
+| setDeadline + clearDeadline (FUNDED escrow write cycle) | ~366,472 ops/sec (2.73 µs/op) |
+| assertNonNegativeMoney (legal corpus) | ~2,443,868 ops/sec (0.41 µs/op) |
+| transitionTableJson (18 edges) | ~16,932 ops/sec (59.06 µs/op) |
+| transitionTable (18 edges) | ~31,555 ops/sec (31.69 µs/op) |
+| stateDiagram (18 edges, 25 lines) | ~17,110 ops/sec (58.44 µs/op) |
+| readmeDiagramInSync (README sync check) | ~484.8 ops/sec (2062.76 µs/op) |
+| subscribe (full lifecycle, 1 collecting listener) | ~10,304 ops/sec (97.05 µs/op) |
+| subscribe onError (short chain, 1 throwing listener) | ~543.7 ops/sec (1839.21 µs/op) |
+| Escrow.fromJSON (snapshot round-trip, 4 entries) | ~15,775 ops/sec (63.39 µs/op) |
+| Escrow.fromJSON (policy snapshot round-trip, 3 entries, rolePolicy + maxDeposit) | ~10,644 ops/sec (93.95 µs/op) |
+| parseEscrowHistory (4 entries, JSON text) | ~7,738 ops/sec (129.24 µs/op) |
+| requireVerifyEvidence VERIFY_PASS (evidence gate) | ~18,586 ops/sec (53.81 µs/op) |
+| maxDeposit FUND (deposit cap, funds to cap) | ~25,974 ops/sec (38.50 µs/op) |
+| dispatch maxVisitsByState (visit budget, 2 FUNDED visits) | ~25,757 ops/sec (38.82 µs/op) |
+| remainingVisits (FUNDED spent, 0 + unbudgeted Infinity) | ~2,916,404 ops/sec (0.34 µs/op) |
+| dispatch expectedSeq (optimistic concurrency) | ~23,075 ops/sec (43.34 µs/op) |
+| dispatch idempotencyKey (key hit/miss) | ~29,473 ops/sec (33.93 µs/op) |
+| dispatch rolePolicy (moderator arbitrate, contributor rejected) | ~1,996 ops/sec (500.99 µs/op) |
+| dispatchArbitration rolePolicy (moderator arbitrate, contributor rejected) | ~2,035 ops/sec (491.28 µs/op) |
+| escrowsByState (batch 60 escrows, 22 FUNDED) | ~240,434 ops/sec (4.16 µs/op) |
+| escrowsByActor (batch 60 escrows, 39 alice) | ~16,809 ops/sec (59.49 µs/op) |
+| escrowsByEvent (batch 60 escrows, 6 DISPUTE) | ~20,920 ops/sec (47.80 µs/op) |
+| escrowsByFilters (batch 60 escrows, 6 DISPUTED+carol+DISPUTE) | ~58,369 ops/sec (17.13 µs/op) |
+| escrowsBySettlementRef (batch 60 escrows, 6 shared ref) | ~16,176 ops/sec (61.82 µs/op) |
+| settlementAging (batch 10 escrows, 3/3/2/2 buckets) | ~132,371 ops/sec (7.55 µs/op) |
+| unreconciledSettlements (batch 10 escrows, 3 unreconciled) | ~50,651 ops/sec (19.74 µs/op) |
+| stateAt (64-entry history, mid-history query) | ~25,472 ops/sec (39.26 µs/op) |
+| stateAtFromHistory (64-entry history, mid-history query) | ~1,494 ops/sec (669.24 µs/op) |
+| formatMinorUnits x parseMinorUnits round-trip (12-vector corpus) | ~48,995 ops/sec (20.41 µs/op) |
+| quorum exportSignedQuorumSnapshot x restoreSignedQuorumSnapshot round-trip (7 approvals of 9, JSON round-trip) | ~5,889 ops/sec (169.80 µs/op) |
+| escrowsApproachingDeadline (batch 14 escrows, 6 approaching) | ~119,170 ops/sec (8.39 µs/op) |
+| nextEscrowDeadline (batch 10 escrows, earliest 2026-06-03) | ~76,727 ops/sec (13.03 µs/op) |
+| approvalStatement (5 of 9 signers, canonical statement bytes) | ~129,267 ops/sec (7.74 µs/op) |
+| approveSigned (5 of 5 signers, Ed25519 verify to threshold) | ~714.6 ops/sec (1399.35 µs/op) |
+| truncateOutboxError (3-case corpus, short/at-cap/10 KB) | ~835,622 ops/sec (1.20 µs/op) |
+| history getter (defensive copy, 64 entries) | ~13,593 ops/sec (73.57 µs/op) |
+| releasedAmountFromHistory (4-shape corpus) | ~3,547 ops/sec (281.90 µs/op) |
+| lockedBalanceFromHistory (2-shape corpus) | ~942,814 ops/sec (1.06 µs/op) |
 
 The two batch-filter rows, the escrowsApproachingDeadline row,
 and the settlePartialRelease row above were measured on
