@@ -6,7 +6,12 @@
  * intact chain passes, and a detached copy whose FUND entry's amount
  * is altered fails, while the escrow's own history stays untouched —
  * then build the signed settlement webhook for the released escrow and
- * verify it the way a receiver would. That same webhook is then
+ * verify it the way a receiver would. The same settlement is then
+ * signed a second way — with the opt-in Ed25519 private key (#1567):
+ * the receiver verifies it against the published public key and
+ * through a `keyId` → key resolver, while a copy whose deposit moved
+ * by one unit and a verification under an unknown `keyId` both fail
+ * closed. The HMAC webhook is then
  * re-verified under the opt-in freshness window (`maxAgeMs` /
  * `maxFutureSkewMs` on an injected `now`): inside the window and
  * exactly at its inclusive boundary it passes, past the window the
@@ -521,7 +526,13 @@
  * byte-identical output.
  */
 
-import { createHmac, generateKeyPairSync, sign } from "node:crypto";
+import {
+  createHmac,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  sign,
+} from "node:crypto";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { readmeDiagramInSync } from "./diagram.js";
@@ -674,6 +685,26 @@ export const DEMO_WEBHOOK_SECRET =
 /** Fixed webhook eventId / `at` so the demo signature is deterministic. */
 export const DEMO_WEBHOOK_EVENT_ID = "evt_demo_settlement_001";
 export const DEMO_WEBHOOK_AT = "2026-03-06T08:17:00.000Z";
+
+/**
+ * Ed25519 key for the demo's settlement-webhook public-key segment only
+ * (backlog #1577) — a fixed demo-only key pair, derived in-process
+ * from the pinned 32-byte seed below so the printed signature is
+ * identical on every run (the demo's byte-identical-output rule).
+ * Only the keyId is printed; no key material is ever printed or
+ * persisted. This is a demo fixture, NOT a credential: the seed is
+ * published in the source and the key signs nothing outside the
+ * demo. A real deployment generates its own key pair and publishes
+ * the public key (or its `keyId` → key mapping) to its receivers
+ * out of band. The segment's signing instant sits five minutes
+ * after the HMAC webhook's, under its own event id.
+ */
+export const DEMO_WEBHOOK_ED25519_KEY_ID = "demo-ed25519-key-001";
+export const DEMO_WEBHOOK_ED25519_SEED = "demo-ed25519-settle-key-seed-001";
+export const DEMO_WEBHOOK_ED25519_NOW = "2026-03-06T08:22:00.000Z";
+export const DEMO_WEBHOOK_ED25519_EVENT_ID = "evt_demo_settlement_ed25519_001";
+/** PKCS#8 DER prefix for a raw 32-byte Ed25519 seed (RFC 8410). */
+const DEMO_ED25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
 
 /**
  * Receiver-dedupe fixtures: a 1-hour TTL (the `SettlementEventDedupe`
@@ -3470,6 +3501,16 @@ export interface DemoResult {
   tamperedFundAmount: number;
   webhook: SettlementWebhook;
   webhookVerified: boolean;
+  /** Ed25519-signed settlement webhook built in the public-key segment (#1577). */
+  ed25519Webhook: SettlementWebhook;
+  /** `verifySettlementWebhook` verdict on it under the matching public key (true). */
+  ed25519WebhookVerified: boolean;
+  /** Verdict under a `keyResolver` asked for the demo keyId (true). */
+  ed25519WebhookKeyResolverVerified: boolean;
+  /** Verdict on the one-byte-tampered copy under the same public key (false). */
+  ed25519WebhookTamperedVerified: boolean;
+  /** Verdict under a `keyResolver` asked for an unknown keyId (false, fail-closed). */
+  ed25519WebhookWrongKeyIdVerified: boolean;
   /** The `maxAgeMs` freshness window of the demo segment: 3,600,000. */
   webhookFreshnessMaxAgeMs: number;
   /**
@@ -6992,6 +7033,131 @@ export async function runDemo(): Promise<DemoResult> {
   lines.push(`  signature:    ${webhook.signature}`);
   lines.push(
     `  verifySettlementWebhook: ${webhookVerified ? "ok" : "FAILED"}`,
+  );
+
+  // Ed25519 public-key webhook segment (backlog #1577): the same
+  // settled escrow, the same `escrow.settled` payload — signed the
+  // other way. The HMAC segment above is the shared-secret path;
+  // this one is the opt-in public-key path #1567 added: the sender
+  // signs with an Ed25519 private key and the receiver verifies
+  // against the published public key, with the keyId travelling as
+  // the X-Key-Id header. The key pair is derived in-process from
+  // the fixed demo seed (DEMO_WEBHOOK_ED25519_SEED), so the
+  // signature is identical on every run; only the keyId is printed,
+  // never key material, and only the first 16 base64 characters of
+  // the signature are printed (the full signature is 88 base64
+  // characters — the truncation is marked with an ellipsis, so the
+  // printed shape can never be mistaken for the signature itself).
+  // The segment pins its own signing instant and event id, so the
+  // payload differs from the HMAC one only in `at` / `eventId`:
+  //   build — `buildSettlementWebhook(report, { signingKey })`
+  //     returns `ed25519=<base64>` plus the keyId;
+  //   verify — `verifySettlementWebhook(payload, signature,
+  //     { publicKey })` passes, and the same signature passes
+  //     through a `keyResolver` asked for the demo keyId;
+  //   tamper — the same call on a copy whose deposit moved by
+  //     one unit (10630 -> 10631, exactly one byte of the
+  //     canonical signed body) returns false;
+  //   wrong keyId — the same signature under a `keyResolver` asked
+  //     for an unknown keyId returns false (fail-closed: the
+  //     resolver has nothing to return for that id).
+  if (DEMO_WEBHOOK_ED25519_SEED.length !== 32) {
+    throw new Error(
+      "demo fixture broken: DEMO_WEBHOOK_ED25519_SEED must be exactly 32 bytes",
+    );
+  }
+  const ed25519PrivateKey = createPrivateKey({
+    key: Buffer.concat([
+      DEMO_ED25519_PKCS8_PREFIX,
+      Buffer.from(DEMO_WEBHOOK_ED25519_SEED, "utf8"),
+    ]),
+    format: "der",
+    type: "pkcs8",
+  });
+  const ed25519PublicKey = createPublicKey(ed25519PrivateKey);
+  const ed25519Webhook = buildSettlementWebhook(report, {
+    signingKey: {
+      keyId: DEMO_WEBHOOK_ED25519_KEY_ID,
+      privateKey: ed25519PrivateKey,
+    },
+    now: DEMO_WEBHOOK_ED25519_NOW,
+    eventId: DEMO_WEBHOOK_ED25519_EVENT_ID,
+  });
+  const ed25519Signature = ed25519Webhook.signature;
+  if (ed25519Webhook.keyId !== DEMO_WEBHOOK_ED25519_KEY_ID) {
+    throw new Error("demo fixture broken: Ed25519 webhook must carry the demo keyId");
+  }
+  if (!/^ed25519=[A-Za-z0-9+/]{86}==$/.test(ed25519Signature)) {
+    throw new Error(
+      "demo fixture broken: Ed25519 webhook signature must be ed25519=<88 base64 chars>",
+    );
+  }
+  const ed25519WebhookVerified = verifySettlementWebhook(
+    JSON.stringify(ed25519Webhook.payload),
+    ed25519Signature,
+    { publicKey: ed25519PublicKey },
+  );
+  if (!ed25519WebhookVerified) {
+    throw new Error(
+      "demo fixture broken: Ed25519 webhook must verify under its public key",
+    );
+  }
+  const ed25519WebhookKeyResolverVerified = verifySettlementWebhook(
+    JSON.stringify(ed25519Webhook.payload),
+    ed25519Signature,
+    {
+      keyResolver: (keyId) =>
+        keyId === DEMO_WEBHOOK_ED25519_KEY_ID ? ed25519PublicKey : undefined,
+      keyId: DEMO_WEBHOOK_ED25519_KEY_ID,
+    },
+  );
+  if (!ed25519WebhookKeyResolverVerified) {
+    throw new Error(
+      "demo fixture broken: Ed25519 webhook must verify via keyResolver for the demo keyId",
+    );
+  }
+  const ed25519Deposit = ed25519Webhook.payload.deposit;
+  const ed25519TamperedPayload = {
+    ...ed25519Webhook.payload,
+    deposit: ed25519Deposit + 1,
+  };
+  const ed25519WebhookTamperedVerified = verifySettlementWebhook(
+    JSON.stringify(ed25519TamperedPayload),
+    ed25519Signature,
+    { publicKey: ed25519PublicKey },
+  );
+  if (ed25519WebhookTamperedVerified) {
+    throw new Error("demo fixture broken: tampered Ed25519 webhook must not verify");
+  }
+  const ed25519WebhookWrongKeyIdVerified = verifySettlementWebhook(
+    JSON.stringify(ed25519Webhook.payload),
+    ed25519Signature,
+    {
+      keyResolver: (keyId) =>
+        keyId === DEMO_WEBHOOK_ED25519_KEY_ID ? ed25519PublicKey : undefined,
+      keyId: "demo-unknown-key-999",
+    },
+  );
+  if (ed25519WebhookWrongKeyIdVerified) {
+    throw new Error("demo fixture broken: unknown keyId must fail closed");
+  }
+  lines.push(
+    "",
+    "Settlement webhook, Ed25519 public-key path (signed escrow.settled notification):",
+  );
+  lines.push(`  keyId:       ${ed25519Webhook.keyId} (sent as the X-Key-Id header)`);
+  lines.push(`  signature:   ${ed25519Signature.slice(0, 8 + 16)}…`);
+  lines.push(
+    `  verifySettlementWebhook with publicKey: ${ed25519WebhookVerified ? "ok" : "FAILED"}`,
+  );
+  lines.push(
+    `  verifySettlementWebhook via keyResolver (demo keyId): ${ed25519WebhookKeyResolverVerified ? "ok" : "FAILED"}`,
+  );
+  lines.push(
+    `  tampered payload (deposit ${ed25519Deposit} -> ${ed25519Deposit + 1}, one byte of the signed body): verifySettlementWebhook: ${ed25519WebhookTamperedVerified ? "ok" : "false"}`,
+  );
+  lines.push(
+    `  unknown keyId via keyResolver: verifySettlementWebhook: ${ed25519WebhookWrongKeyIdVerified ? "ok" : "false"} (fail-closed)`,
   );
 
   // --- Webhook freshness window: the opt-in replay bound ---
@@ -16605,6 +16771,11 @@ export async function runDemo(): Promise<DemoResult> {
     tamperedFundAmount,
     webhook,
     webhookVerified,
+    ed25519Webhook,
+    ed25519WebhookVerified,
+    ed25519WebhookKeyResolverVerified,
+    ed25519WebhookTamperedVerified,
+    ed25519WebhookWrongKeyIdVerified,
     webhookFreshnessMaxAgeMs: DEMO_WEBHOOK_FRESHNESS_MAX_AGE_MS,
     webhookFreshnessWithinWindow,
     webhookFreshnessBoundary,

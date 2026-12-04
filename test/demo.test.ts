@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHmac, generateKeyPairSync, sign } from "node:crypto";
+import { createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -429,6 +429,10 @@ import {
   DEMO_VISIT_BUDGET_LOCKED_AFTER_ROUNDS,
   DEMO_VISIT_BUDGET_TRANCHE,
   DEMO_WEBHOOK_AT,
+  DEMO_WEBHOOK_ED25519_EVENT_ID,
+  DEMO_WEBHOOK_ED25519_KEY_ID,
+  DEMO_WEBHOOK_ED25519_NOW,
+  DEMO_WEBHOOK_ED25519_SEED,
   DEMO_WEBHOOK_EVENT_ID,
   DEMO_WEBHOOK_FRESHNESS_BOUNDARY_NOW_MS,
   DEMO_WEBHOOK_FRESHNESS_EXPIRED_NOW_MS,
@@ -965,6 +969,159 @@ test("demo lines print the webhook build + verify section", async () => {
   assert.ok(text.includes(`  at:           ${DEMO_WEBHOOK_AT}`));
   assert.match(text, / {2}signature: {4}sha256=[0-9a-f]{64}/);
   assert.ok(text.includes("  verifySettlementWebhook: ok"));
+});
+
+test("demo signs the same settlement with Ed25519: publicKey and keyResolver verify, tampered body and unknown keyId fail closed (structured)", async () => {
+  const {
+    report,
+    webhook,
+    ed25519Webhook,
+    ed25519WebhookVerified,
+    ed25519WebhookKeyResolverVerified,
+    ed25519WebhookTamperedVerified,
+    ed25519WebhookWrongKeyIdVerified,
+    lines,
+  } = await runDemo();
+  const { payload, signature, keyId } = ed25519Webhook;
+
+  // Payload fields derive from the same released report as the HMAC
+  // webhook — only `at` / `eventId` differ (the segment's own pinned
+  // literals), so the payload — and the signature over it — is
+  // identical on every run.
+  assert.equal(keyId, DEMO_WEBHOOK_ED25519_KEY_ID);
+  assert.equal(payload.event, "escrow.settled");
+  assert.equal(payload.eventId, DEMO_WEBHOOK_ED25519_EVENT_ID);
+  assert.equal(payload.escrowId, DEMO_ESCROW_ID);
+  assert.equal(payload.outcome, "released");
+  assert.equal(payload.deposit, 10630);
+  assert.equal(payload.at, DEMO_WEBHOOK_ED25519_NOW);
+  assert.deepEqual(
+    payload.parties.map((p) => [p.party, p.net]),
+    webhook.payload.parties.map((p) => [p.party, p.net]),
+  );
+  assert.match(signature, /^ed25519=[A-Za-z0-9+/]{86}==$/);
+  // The demo's own receiver-side checks: the public key verifies,
+  // the resolver path verifies, the one-byte-tampered copy does not,
+  // and an unknown keyId fails closed through the resolver.
+  assert.equal(ed25519WebhookVerified, true);
+  assert.equal(ed25519WebhookKeyResolverVerified, true);
+  assert.equal(ed25519WebhookTamperedVerified, false);
+  assert.equal(ed25519WebhookWrongKeyIdVerified, false);
+  // An independent re-derivation of the demo key pair from the
+  // published seed agrees, and the printed signature prefix is
+  // the live signature's first 16 base64 characters — the demo
+  // segment is not self-certifying.
+  const privateKey = createPrivateKey({
+    key: Buffer.concat([
+      Buffer.from("302e020100300506032b657004220420", "hex"),
+      Buffer.from(DEMO_WEBHOOK_ED25519_SEED, "utf8"),
+    ]),
+    format: "der",
+    type: "pkcs8",
+  });
+  const publicKey = createPublicKey(privateKey);
+  const body = JSON.stringify(payload);
+  assert.equal(verifySettlementWebhook(body, signature, { publicKey }), true);
+  assert.equal(
+    verifySettlementWebhook(body, signature, {
+      keyResolver: (id) =>
+        id === DEMO_WEBHOOK_ED25519_KEY_ID ? publicKey : undefined,
+      keyId: DEMO_WEBHOOK_ED25519_KEY_ID,
+    }),
+    true,
+  );
+  assert.equal(
+    verifySettlementWebhook(
+      JSON.stringify({ ...payload, deposit: 10631 }),
+      signature,
+      { publicKey },
+    ),
+    false,
+  );
+  assert.equal(
+    verifySettlementWebhook(body, signature, {
+      keyResolver: (id) =>
+        id === DEMO_WEBHOOK_ED25519_KEY_ID ? publicKey : undefined,
+      keyId: "demo-unknown-key-999",
+    }),
+    false,
+  );
+  // The same report rebuilt by hand over the identical payload
+  // carries a byte-identical body and the same signature — the
+  // Ed25519 segment is the same settlement, signed the other way.
+  const twin = buildSettlementWebhook(report, {
+    signingKey: { keyId: DEMO_WEBHOOK_ED25519_KEY_ID, privateKey },
+    now: DEMO_WEBHOOK_ED25519_NOW,
+    eventId: DEMO_WEBHOOK_ED25519_EVENT_ID,
+  });
+  assert.equal(JSON.stringify(twin.payload), body);
+  assert.equal(twin.signature, signature);
+  // The segment is printed after the HMAC webhook section and
+  // before the freshness section, with the printed lines verbatim
+  // (the keyId travels as the X-Key-Id header; only the signature
+  // prefix is printed, marked with an ellipsis).
+  const text = lines.join("\n");
+  const segAt = text.indexOf(
+    "Settlement webhook, Ed25519 public-key path (signed escrow.settled notification):",
+  );
+  assert.ok(
+    segAt > text.indexOf("Settlement webhook (signed escrow.settled notification):"),
+    "Ed25519 segment must follow the HMAC webhook section",
+  );
+  assert.ok(
+    text.indexOf("Webhook freshness window (verifySettlementWebhook") > segAt,
+    "freshness section must follow the Ed25519 segment",
+  );
+  assert.match(
+    text,
+    /keyId:       demo-ed25519-key-001 \(sent as the X-Key-Id header\)/,
+  );
+  assert.ok(text.includes(`signature:   ${signature.slice(0, 24)}…`));
+  assert.match(text, /verifySettlementWebhook with publicKey: ok/);
+  assert.match(text, /verifySettlementWebhook via keyResolver \(demo keyId\): ok/);
+  assert.match(
+    text,
+    /tampered payload \(deposit 10630 -> 10631, one byte of the signed body\): verifySettlementWebhook: false/,
+  );
+  assert.match(
+    text,
+    /unknown keyId via keyResolver: verifySettlementWebhook: false \(fail-closed\)/,
+  );
+});
+
+test("demo Ed25519 webhook segment is deterministic: two runs print byte-identical segment lines", async () => {
+  const segment = (ls: string[]) =>
+    ls.slice(
+      ls.indexOf(
+        "Settlement webhook, Ed25519 public-key path (signed escrow.settled notification):",
+      ) - 1,
+      ls.indexOf(
+        "Webhook freshness window (verifySettlementWebhook maxAgeMs / maxFutureSkewMs on the main webhook, injected now):",
+      ) - 1,
+    );
+  const a = await runDemo();
+  const b = await runDemo();
+  // Blank line + header + 6 printed lines; the key pair is
+  // derived from the fixed demo seed, so the signature prefix is
+  // a fixed literal too — no normalization is needed.
+  const segA = segment(a.lines);
+  assert.equal(segA.length, 8);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.equal(a.ed25519Webhook.signature, b.ed25519Webhook.signature);
+  assert.deepEqual(
+    [
+      a.ed25519WebhookVerified,
+      a.ed25519WebhookKeyResolverVerified,
+      a.ed25519WebhookTamperedVerified,
+      a.ed25519WebhookWrongKeyIdVerified,
+    ],
+    [
+      b.ed25519WebhookVerified,
+      b.ed25519WebhookKeyResolverVerified,
+      b.ed25519WebhookTamperedVerified,
+      b.ed25519WebhookWrongKeyIdVerified,
+    ],
+  );
 });
 
 test("demo shows the webhook freshness window: inside and at the boundary pass, expired and future-skewed fail", async () => {

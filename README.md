@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3279 tests, all local
+npm test   # 3281 tests, all local
 ```
 
 ## Quickstart
@@ -68,8 +68,13 @@ altered by 1, which fails verification (the stored hash no longer
 recomputes), while the escrow's own history stays untouched — then builds the signed
 settlement webhook for the released escrow (fixed `eventId`/`at`,
 demo-only secret printed in `src/demo.ts` — not a real credential)
-and verifies it the way a receiver would. It then re-verifies that
-webhook under `requireEventId: true` — the keyed payload passes,
+and verifies it the way a receiver would. The same settlement is
+then signed a second way — with the opt-in Ed25519 private key
+(fixed demo-only seed, only the `keyId` printed), the receiver
+verifying it against the published public key and through a
+`keyId` → key resolver, while a copy whose deposit moved by one
+unit and a verification under an unknown `keyId` both fail closed.
+It then re-verifies that webhook under `requireEventId: true` — the keyed payload passes,
 while a twin with `eventId` stripped and re-signed is refused even
 though its signature is valid, and still verifies with the option
 off (the legacy signature-only behavior). It then runs that same
@@ -2550,7 +2555,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3279 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3281 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
