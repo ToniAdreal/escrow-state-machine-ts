@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3244 tests, all local
+npm test   # 3246 tests, all local
 ```
 
 ## Quickstart
@@ -126,6 +126,14 @@ deterministically derived `eventId`
 dispute escrow's settlement derives a different id, an explicit `eventId`
 still overrides, and a fresh receiver dedupe counts the first build new
 and the rebuild a duplicate — the rebuild is dropped, not booked twice.
+Right after that, the demo chains strict verification into the receiver
+dedupe as one booking decision: the fresh delivery verifies strict and is
+new, so the settlement is booked; the same-instant replay still verifies
+strict — the signature is authentic and the 5-minute window has not
+closed — but the dedupe catches it, so the second booking is skipped;
+and a forged twin re-signed with an unrelated secret fails strict, never
+reaches the dedupe, and a later `has` on its id reads `false`, proving
+the forgery was never recorded.
 Right after that, the demo seals a fresh 2-of-3 quorum at
 threshold into an HMAC-signed snapshot envelope with
 `exportSignedQuorumSnapshot`: a detached copy with exactly one byte
@@ -2496,7 +2504,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3244 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3246 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

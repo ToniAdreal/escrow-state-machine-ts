@@ -718,6 +718,39 @@ export const DEMO_DEDUPE_START_MS = Date.parse(DEMO_WEBHOOK_AT);
 export const DEMO_DEDUPE_HAS_EVENT_ID = "evt_demo_dedupe_has_001";
 
 /**
+ * Chained receiver-decision fixtures for the segment right after
+ * the receiver-dedupe segment: the forged twin's `eventId`. The
+ * twin reuses the main webhook's payload (same `at`, same
+ * settlement) with only this id swapped in, and is re-signed with
+ * the unrelated secret ({@link DEMO_WEBHOOK_ROTATION_UNRELATED_SECRET})
+ * — the same demo-side signer the keyless twin uses — so strict
+ * verification fails on the signature alone while the freshness
+ * and eventId gates would pass. Hand-pinned expectations — written
+ * from the documented `verifySettlementWebhookStrict` and
+ * `SettlementEventDedupe` semantics in src/webhooks.ts, never
+ * derived by calling them, and cross-checked against
+ * test/webhookVerifyFuzz.test.ts and
+ * test/settlementEventDedupe.test.ts, which pin the same shapes:
+ * - delivery 1 (fresh instant): strict `true`, first
+ *   `checkAndRecord` `false` (new event — book the settlement);
+ * - delivery 2 (replay, same instant): strict still `true`
+ *   (signature + 5-minute window still pass), second
+ *   `checkAndRecord` `true` (duplicate — skip, no second
+ *   booking);
+ * - delivery 3 (forged twin): strict `false`, and the forged id
+ *   is never offered to the dedupe, so a later `has` on it reads
+ *   `false` — the forgery was never recorded;
+ * - the chained store ends at exactly `{ size: 1, hits: 1,
+ *   misses: 1, evictions: 0 }` (one miss for the booking, one hit
+ *   for the replay; the `has` probe moves no counter).
+ * The clock sits at the strict fresh instant
+ * ({@link DEMO_WEBHOOK_STRICT_FRESH_NOW_MS}) and never advances,
+ * so no wall clock, randomness, or network enters the segment.
+ */
+export const DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID =
+  "evt_demo_settlement_forged_001";
+
+/**
  * Dedupe signed-snapshot fixtures for the segment right after the
  * read-only-probe segment: a fresh `SettlementEventDedupe` on the
  * same fixed clock (starting at {@link DEMO_DEDUPE_START_MS}, the
@@ -3537,6 +3570,50 @@ export interface DemoResult {
    * its stats read hits 1 / misses 2 / size 1.
    */
   webhookDedupe: SettlementEventDedupe;
+  /**
+   * Receiver-side dedupe store of the chained receiver-decision
+   * segment, after the three deliveries of the main webhook's
+   * `eventId` (book, replay-drop, forged-twin refusal): its stats
+   * read hits 1 / misses 1 / size 1 — one miss for the booking,
+   * one hit for the replay, and the forged twin never touched it.
+   */
+  chainedReceiverDedupe: SettlementEventDedupe;
+  /**
+   * Strict verdict on delivery 1 of the chained segment (the main
+   * webhook at the fresh instant, 1 minute after `at`): `true` —
+   * signature valid, inside the 5-minute window, eventId present
+   * — so the delivery reaches the dedupe.
+   */
+  chainedReceiverStrictFresh: boolean;
+  /**
+   * First `checkAndRecord` of the chained segment (delivery 1):
+   * `false` — new event, book the settlement.
+   */
+  chainedReceiverFirst: boolean;
+  /**
+   * Strict verdict on delivery 2 (the replay, same instant):
+   * still `true` — the signature and the 5-minute window still
+   * pass, which is exactly why the dedupe half of the decision
+   * has to catch it.
+   */
+  chainedReceiverReplayStrict: boolean;
+  /**
+   * Second `checkAndRecord` of the chained segment (delivery 2):
+   * `true` — duplicate, skip, no second booking.
+   */
+  chainedReceiverReplayDuplicate: boolean;
+  /**
+   * Strict verdict on delivery 3 (the forged twin, re-signed with
+   * an unrelated secret): `false` — the signature fails, so the
+   * delivery never reaches the dedupe.
+   */
+  chainedReceiverForgedStrict: boolean;
+  /**
+   * `has` on the forged twin's `eventId` after the strict refusal:
+   * `false` — the forgery was never recorded, so a later genuine
+   * delivery carrying that id would still count as new.
+   */
+  chainedReceiverForgedSeen: boolean;
   /**
    * Read-only `has` probe on the fixed id
    * {@link DEMO_DEDUPE_HAS_EVENT_ID}, probed on a fresh dedupe
@@ -7198,6 +7275,102 @@ export async function runDemo(): Promise<DemoResult> {
     `  delivery 2: eventId ${webhook.payload.eventId} — checkAndRecord: ${dedupeSecond} (duplicate, skip — no second booking)`,
     `  delivery 3 (fixed clock +${DEMO_DEDUPE_TTL_MS} ms = TTL): eventId ${webhook.payload.eventId} — checkAndRecord: ${dedupeAfterTtl} (new event again, TTL expired)`,
     `  dedupe stats: size ${dedupeStats.size}, hits ${dedupeStats.hits}, misses ${dedupeStats.misses}, evictions ${dedupeStats.evictions}`,
+  );
+
+  // --- Chained receiver decision: strict verify feeds the dedupe ---
+  // The strict and dedupe segments above each prove one half of the
+  // receiver's at-most-once story in isolation — but a real receiver
+  // chains them into one booking decision: verify first, deduplicate
+  // second, book only when both agree. This segment runs that chain
+  // on a FRESH dedupe (same 1-hour TTL, fixed clock at the strict
+  // fresh instant, 1 minute after `at`) over the same fixed main
+  // webhook and secret. Delivery 1 is fresh: strict verifies and
+  // the id is new, so the settlement is booked. Delivery 2 is the
+  // replay at the same instant: strict STILL verifies — the
+  // signature is authentic and the 5-minute window has not closed
+  // — and only the dedupe catches it, so the second booking is
+  // skipped. Delivery 3 is the forged twin: the main payload with
+  // only the eventId swapped for
+  // DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID and re-signed with the
+  // unrelated secret (demo-side signer, the same `sha256=` HMAC
+  // form the library uses — `buildSettlementWebhook` never signs
+  // under a wrong secret, so no library call can build it). Its
+  // freshness and eventId gates would pass, but the signature
+  // fails, so it never reaches the dedupe — a later `has` on the
+  // forged id reads `false`, proving the forgery was never
+  // recorded. All six verdicts plus the store stats are asserted
+  // outside the printing.
+  const chainedForgedPayload = {
+    ...webhook.payload,
+    eventId: DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID,
+  };
+  const chainedForgedBody = JSON.stringify(chainedForgedPayload);
+  const chainedForgedSignature =
+    "sha256=" +
+    createHmac("sha256", DEMO_WEBHOOK_ROTATION_UNRELATED_SECRET)
+      .update(chainedForgedBody, "utf8")
+      .digest("hex");
+  const chainedReceiverNowMs = DEMO_WEBHOOK_STRICT_FRESH_NOW_MS;
+  const chainedReceiverDedupe = new SettlementEventDedupe({
+    ttlMs: DEMO_DEDUPE_TTL_MS,
+    now: () => chainedReceiverNowMs,
+  });
+  const chainedReceiverStrictFresh = verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
+    },
+  );
+  const chainedReceiverFirst = chainedReceiverDedupe.checkAndRecord(
+    webhook.payload.eventId,
+  );
+  const chainedReceiverReplayStrict = verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
+    },
+  );
+  const chainedReceiverReplayDuplicate =
+    chainedReceiverDedupe.checkAndRecord(webhook.payload.eventId);
+  const chainedReceiverForgedStrict = verifySettlementWebhookStrict(
+    chainedForgedBody,
+    chainedForgedSignature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
+    },
+  );
+  const chainedReceiverForgedSeen = chainedReceiverDedupe.has(
+    DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID,
+  );
+  const chainedReceiverStats = chainedReceiverDedupe.stats();
+  if (
+    chainedReceiverStrictFresh !== true ||
+    chainedReceiverFirst !== false ||
+    chainedReceiverReplayStrict !== true ||
+    chainedReceiverReplayDuplicate !== true ||
+    chainedReceiverForgedStrict !== false ||
+    chainedReceiverForgedSeen !== false ||
+    chainedReceiverStats.size !== 1 ||
+    chainedReceiverStats.hits !== 1 ||
+    chainedReceiverStats.misses !== 1 ||
+    chainedReceiverStats.evictions !== 0
+  ) {
+    throw new Error(
+      "demo fixture broken: chained receiver decision does not match the pinned shape (delivery 1 verifies strict and is new so it books, the same-instant replay still verifies strict but is a duplicate so it is skipped, and the forged twin fails strict so its id is never recorded)",
+    );
+  }
+  lines.push(
+    "",
+    "Chained receiver decision (strict verify feeds receiver dedupe on the main webhook):",
+    `  delivery 1: eventId ${webhook.payload.eventId} — verifySettlementWebhookStrict: ${chainedReceiverStrictFresh} (fresh, signature valid, inside the 5-minute window) + checkAndRecord: ${chainedReceiverFirst} (new event — book the settlement)`,
+    `  delivery 2 (replay, same instant): eventId ${webhook.payload.eventId} — verifySettlementWebhookStrict: ${chainedReceiverReplayStrict} (still fresh and valid — only the dedupe catches the replay) + checkAndRecord: ${chainedReceiverReplayDuplicate} (duplicate — skip, no second booking)`,
+    `  delivery 3 (forged twin, eventId ${DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID}, signed with an unrelated secret): verifySettlementWebhookStrict: ${chainedReceiverForgedStrict} (signature fails — never reaches the dedupe); has(${DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID}): ${chainedReceiverForgedSeen} (the forgery was never recorded)`,
+    `  dedupe stats: size ${chainedReceiverStats.size}, hits ${chainedReceiverStats.hits}, misses ${chainedReceiverStats.misses}, evictions ${chainedReceiverStats.evictions}`,
   );
 
   // --- Dedupe read-only probe: `has` asks without recording ---
@@ -16449,6 +16622,13 @@ export async function runDemo(): Promise<DemoResult> {
     webhookStrictStale,
     webhookStrictKeyless,
     webhookDedupe,
+    chainedReceiverDedupe,
+    chainedReceiverStrictFresh,
+    chainedReceiverFirst,
+    chainedReceiverReplayStrict,
+    chainedReceiverReplayDuplicate,
+    chainedReceiverForgedStrict,
+    chainedReceiverForgedSeen,
     dedupeHasUnseen,
     dedupeHasFirstRecord,
     dedupeHasStatsAfterRecord,

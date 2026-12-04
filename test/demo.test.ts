@@ -75,6 +75,7 @@ import {
   DEMO_DISPUTE_APPROVAL_LOG_ENTRIES,
   DEMO_BATCH_WEBHOOK_AT,
   DEMO_BATCH_WEBHOOK_EVENT_IDS,
+  DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID,
   DEMO_CLEAR_DEADLINE_CHECK_AT,
   DEMO_CLEAR_DEADLINE_DEADLINE,
   DEMO_CLEAR_DEADLINE_ESCROW_ID,
@@ -1443,6 +1444,169 @@ test("demo lines print the receiver dedupe section", async () => {
   const dedupeAt = text.indexOf("Receiver dedupe (SettlementEventDedupe");
   const disputeAt = text.indexOf("Dispute branch (DISPUTE");
   assert.ok(webhookAt < dedupeAt && dedupeAt < disputeAt);
+});
+
+test("demo chains strict verify into receiver dedupe: fresh books, replay is dropped, forgery never records", async () => {
+  const {
+    webhook,
+    chainedReceiverDedupe,
+    chainedReceiverStrictFresh,
+    chainedReceiverFirst,
+    chainedReceiverReplayStrict,
+    chainedReceiverReplayDuplicate,
+    chainedReceiverForgedStrict,
+    chainedReceiverForgedSeen,
+    lines,
+  } = await runDemo();
+  const text = lines.join("\n");
+
+  // Hand-pinned expectations — written from the documented
+  // `verifySettlementWebhookStrict` and `SettlementEventDedupe`
+  // semantics in src/webhooks.ts, never derived by calling them,
+  // and cross-checked against test/webhookVerifyFuzz.test.ts and
+  // test/settlementEventDedupe.test.ts, which pin the same shapes
+  // directly on the library.
+  assert.equal(
+    DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID,
+    "evt_demo_settlement_forged_001",
+  );
+  assert.equal(chainedReceiverStrictFresh, true);
+  assert.equal(chainedReceiverFirst, false);
+  assert.equal(chainedReceiverReplayStrict, true);
+  assert.equal(chainedReceiverReplayDuplicate, true);
+  assert.equal(chainedReceiverForgedStrict, false);
+  assert.equal(chainedReceiverForgedSeen, false);
+  assert.deepEqual(chainedReceiverDedupe.stats(), {
+    size: 1,
+    hits: 1,
+    misses: 1,
+    evictions: 0,
+  });
+  assert.equal(chainedReceiverDedupe.has(DEMO_WEBHOOK_EVENT_ID), true);
+
+  // Independent re-verification: rebuild the three deliveries by
+  // hand from the demo's own webhook, without trusting its locals.
+  const body = JSON.stringify(webhook.payload);
+  const strictOpts = {
+    secrets: [DEMO_WEBHOOK_SECRET],
+    now: DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
+  };
+  assert.equal(
+    verifySettlementWebhookStrict(body, webhook.signature, strictOpts),
+    true,
+  );
+  const forgedPayload = {
+    ...webhook.payload,
+    eventId: DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID,
+  };
+  const forgedBody = JSON.stringify(forgedPayload);
+  const forgedSignature =
+    "sha256=" +
+    createHmac("sha256", DEMO_WEBHOOK_ROTATION_UNRELATED_SECRET)
+      .update(forgedBody, "utf8")
+      .digest("hex");
+  assert.equal(
+    verifySettlementWebhookStrict(forgedBody, forgedSignature, strictOpts),
+    false,
+  );
+  // The same forged body signed with the REAL secret verifies —
+  // the refusal came from the signature, not the payload shape.
+  const honestlySignedForgedBody =
+    "sha256=" +
+    createHmac("sha256", DEMO_WEBHOOK_SECRET)
+      .update(forgedBody, "utf8")
+      .digest("hex");
+  assert.equal(
+    verifySettlementWebhookStrict(
+      forgedBody,
+      honestlySignedForgedBody,
+      strictOpts,
+    ),
+    true,
+  );
+  // And a fresh dedupe replays the chain's verdicts on its own.
+  const replayDedupe = new SettlementEventDedupe({
+    ttlMs: DEMO_DEDUPE_TTL_MS,
+    now: () => DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
+  });
+  assert.equal(
+    replayDedupe.checkAndRecord(DEMO_WEBHOOK_EVENT_ID),
+    false,
+  );
+  assert.equal(replayDedupe.checkAndRecord(DEMO_WEBHOOK_EVENT_ID), true);
+  assert.equal(
+    replayDedupe.has(DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID),
+    false,
+  );
+
+  // Printed lines, verbatim, in order between the receiver dedupe
+  // section and the read-only probe section.
+  assert.match(
+    text,
+    /Chained receiver decision \(strict verify feeds receiver dedupe on the main webhook\):/,
+  );
+  assert.ok(
+    text.includes(
+      `  delivery 1: eventId ${DEMO_WEBHOOK_EVENT_ID} — verifySettlementWebhookStrict: true (fresh, signature valid, inside the 5-minute window) + checkAndRecord: false (new event — book the settlement)`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  delivery 2 (replay, same instant): eventId ${DEMO_WEBHOOK_EVENT_ID} — verifySettlementWebhookStrict: true (still fresh and valid — only the dedupe catches the replay) + checkAndRecord: true (duplicate — skip, no second booking)`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  delivery 3 (forged twin, eventId ${DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID}, signed with an unrelated secret): verifySettlementWebhookStrict: false (signature fails — never reaches the dedupe); has(${DEMO_CHAINED_RECEIVER_FORGED_EVENT_ID}): false (the forgery was never recorded)`,
+    ),
+  );
+  assert.ok(
+    text.includes("  dedupe stats: size 1, hits 1, misses 1, evictions 0"),
+  );
+  const dedupeAt = text.indexOf("Receiver dedupe (SettlementEventDedupe");
+  const chainedAt = text.indexOf(
+    "Chained receiver decision (strict verify feeds receiver dedupe",
+  );
+  const probeAt = text.indexOf("Dedupe read-only probe (SettlementEventDedupe.has");
+  assert.ok(dedupeAt < chainedAt && chainedAt < probeAt);
+});
+
+test("demo chained receiver decision segment is deterministic: two runs print byte-identical lines", async () => {
+  const segment = (ls: string[]) =>
+    ls.slice(
+      ls.indexOf(
+        "Chained receiver decision (strict verify feeds receiver dedupe on the main webhook):",
+      ),
+      ls.indexOf(
+        "Dedupe read-only probe (SettlementEventDedupe.has on a fixed clock):",
+      ) - 1,
+    );
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  // Header + 4 decision lines; every value is derived from the
+  // fixed webhook, the injected fresh instant, and the fixed
+  // dedupe clock alone, so no normalization is needed.
+  assert.equal(segA.length, 5);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(
+    [
+      a.chainedReceiverStrictFresh,
+      a.chainedReceiverFirst,
+      a.chainedReceiverReplayStrict,
+      a.chainedReceiverReplayDuplicate,
+      a.chainedReceiverForgedStrict,
+      a.chainedReceiverForgedSeen,
+    ],
+    [
+      b.chainedReceiverStrictFresh,
+      b.chainedReceiverFirst,
+      b.chainedReceiverReplayStrict,
+      b.chainedReceiverReplayDuplicate,
+      b.chainedReceiverForgedStrict,
+      b.chainedReceiverForgedSeen,
+    ],
+  );
 });
 
 test("demo dedupe has probe asks without recording: unseen, then seen with stats untouched, then expired without renewal or revival", async () => {
