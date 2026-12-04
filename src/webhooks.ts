@@ -249,6 +249,14 @@ export interface VerifyWebhookOptions {
    * or `keyResolver`, backlog #1567): an options form carrying neither a
    * secret list nor a public-key credential throws the same
    * `secrets must be a non-empty array` configuration error as before.
+   *
+   * Dual credentials (backlog #1579): `secrets` composes with one
+   * Ed25519 shape — `{ secrets, publicKey }` or
+   * `{ secrets, keyResolver, keyId }` — for an HMAC → Ed25519
+   * migration window, so a receiver can accept either scheme in a
+   * single call. The single-secret overload (a bare string/Buffer
+   * third argument) does not compose: it carries no option in which
+   * an Ed25519 shape could ride.
    */
   secrets?: (string | Buffer)[];
   /**
@@ -308,10 +316,10 @@ export interface VerifyWebhookOptions {
    * Opt-in Ed25519 public key for the public-key verification path
    * (backlog #1567): a single `KeyObject` holding an Ed25519 *public*
    * key, used when the signature is `ed25519=<base64>`. Mutually
-   * exclusive with the HMAC secret shapes (`secret` / `secrets` — pass
-   * one credential shape or the other, never both) and with
-   * `keyResolver` (a single key needs no lookup). A non-KeyObject
-   * value, or a key that is not an Ed25519 public key, is a caller
+   * exclusive with `keyResolver` (a single key needs no lookup), but
+   * composable with `secrets` as the dual-credential migration shape
+   * `{ secrets, publicKey }` (backlog #1579). A non-KeyObject value,
+   * or a key that is not an Ed25519 public key, is a caller
    * configuration error and throws. The key is never logged or
    * serialized anywhere.
    */
@@ -326,9 +334,10 @@ export interface VerifyWebhookOptions {
    * `publicKey` (a non-KeyObject or non-Ed25519-public return fails
    * closed as `false`, because the resolver is untrusted input, not
    * caller configuration — unlike `publicKey` itself, which throws).
-   * Mutually exclusive with `publicKey` and with the HMAC secret
-   * shapes. A non-function value is a caller configuration error
-   * and throws.
+   * Mutually exclusive with `publicKey`, but composable with
+   * `secrets` as the dual-credential migration shape
+   * `{ secrets, keyResolver, keyId }` (backlog #1579). A non-function
+   * value is a caller configuration error and throws.
    */
   keyResolver?: (keyId: string) => KeyObject | undefined;
   /**
@@ -1162,7 +1171,12 @@ export function buildSettlementWebhooks(
  * signature's prefix selects the path — a scheme/credential mismatch
  * (an `ed25519=` signature with only an HMAC secret, or a `sha256=`
  * signature with only a public key) fails closed as `false` — and
- * an unknown `keyId` fails closed the same way, never throwing.
+ * an unknown `keyId` fails closed the same way, never throwing. In a
+ * dual-credential call (below) the prefix still selects the single
+ * path attempted: a `sha256=` signature is tried only against the
+ * HMAC candidates and an `ed25519=` signature only against the
+ * Ed25519 key, so the other credential can never rescue a
+ * wrong-scheme signature.
  * The freshness and `eventId` gates below run only after the
  * signature matches, on either path.
  *
@@ -1196,6 +1210,25 @@ export function buildSettlementWebhooks(
  * wrong-typed entry, a non-array/missing `secrets`, or a non-string/Buffer
  * third argument all throw `cannot verify settlement webhook: …`, never a
  * bare TypeError (#1323, mirrors dataquest `verifyPayoutWebhook`).
+ *
+ * Dual credentials for an HMAC → Ed25519 migration (backlog #1579,
+ * mirroring dataquest #1575): pass `{ secrets, publicKey }` or
+ * `{ secrets, keyResolver, keyId }` to accept either scheme in a single
+ * call while senders migrate from the shared secret to Ed25519 signing.
+ * The signature's scheme prefix selects the path (above), so exactly one
+ * credential is attempted per call and the freshness / `eventId` gates
+ * still run once, after whichever path matched — a dual call is two
+ * alternative credentials for one signature, not two signatures that
+ * must both pass, and never a double signature. The single-secret
+ * overload (a bare string/Buffer third argument) does not compose with
+ * an Ed25519 shape: it carries no option in which one could ride, so
+ * the migration shape is always the rotation list. All per-shape
+ * validation still applies inside a dual call (empty `secrets`, a
+ * non-Ed25519 `publicKey`, a non-function `keyResolver`, a `keyId`
+ * without a resolver, and `publicKey` + `keyResolver` together all
+ * throw exactly as in a single-shape call).
+ * `verifySettlementWebhookStrict` passes dual credentials through
+ * unchanged, with its three gates on by default.
  *
  * Freshness (opt-in replay bound): pass `{ secrets, maxAgeMs, now? }`.
  * The signature is checked FIRST; only when it matches does the `at`
@@ -1263,12 +1296,14 @@ export function verifySettlementWebhook(
   // all from a function whose JSDoc promises hostile input can never
   // turn verification into an unhandled exception. Every shape problem
   // is a caller configuration error with the `cannot verify …` prefix.
-  // The Ed25519 path (backlog #1567) is the one exception: an options
-  // form carrying `publicKey` or `keyResolver` instead of `secrets`
-  // is a public-key verification, validated by its own shape guards
-  // below — but a form carrying neither credential still throws the
-  // same `secrets must be a non-empty array` error as before, so the
-  // historical fail-closed behavior is unchanged.
+  // The Ed25519 path (backlog #1567, dual-credential shape added by
+  // #1579) is the one exception: an options form carrying `publicKey`
+  // or `keyResolver` is a public-key verification, validated by its
+  // own shape guards below — alone, or composed with a `secrets` list
+  // as the dual-credential migration shape — but a form carrying
+  // neither credential still throws the same `secrets must be a
+  // non-empty array` error as before, so the historical fail-closed
+  // behavior is unchanged.
   const isOptionsForm =
     secretOrOptions !== null &&
     typeof secretOrOptions === "object" &&
@@ -1303,17 +1338,26 @@ export function verifySettlementWebhook(
   ) {
     secrets = [secretOrOptions];
   } else if (isOptionsForm && (hasPublicKey || hasKeyResolver)) {
-    // Credential-shape exclusivity (backlog #1567): one verification
-    // path per call — a shared HMAC secret (rotation list) or an
-    // Ed25519 public key (single key or per-keyId resolver), never
-    // both. A caller that passes both has not chosen a path, and the
-    // ambiguity is a configuration error, mirroring the
-    // secret/secrets rule. `publicKey` and `keyResolver` are the same
-    // choice made twice, so they exclude each other too.
+    // Credential-shape exclusivity (backlog #1567, dual-credential
+    // migration shape added by #1579, mirroring dataquest #1575): one
+    // verification path per call, except the two dual shapes — a
+    // rotation list (`secrets`) composed with one Ed25519 shape
+    // (`publicKey`, or `keyResolver` + `keyId`) — which let a receiver
+    // migrating HMAC → Ed25519 accept either scheme in a single call.
+    // The single-secret overload (a bare string/Buffer third argument)
+    // carries no option in which an Ed25519 shape could ride, so it
+    // does not compose. `publicKey` and `keyResolver` are the same
+    // choice made twice, so they exclude each other too. A dual
+    // `secrets` list is validated by the shared block below, exactly
+    // as in a secrets-only call (non-array throws here so a bare
+    // TypeError from `.forEach` can never escape).
     if (opts?.secrets !== undefined) {
-      throw new Error(
-        "cannot verify settlement webhook: pass either a secret ('secret' or 'secrets') or a public key ('publicKey' or 'keyResolver'), not both",
-      );
+      if (!Array.isArray(opts.secrets)) {
+        throw new Error(
+          "cannot verify settlement webhook: secrets must be a non-empty array",
+        );
+      }
+      secrets = opts.secrets;
     }
     if (hasPublicKey && hasKeyResolver) {
       throw new Error(
@@ -1467,6 +1511,10 @@ export function verifySettlementWebhook(
     bodyString = serialized;
   }
   let signatureMatches = false;
+  // In a dual-credential call (backlog #1579) both an HMAC list and an
+  // Ed25519 key are present, but the prefix above already selected the
+  // one path to attempt — no second attempt is made, so the gates
+  // below still run exactly once, after whichever path matched.
   if (edMatch !== null) {
     // Ed25519 path (backlog #1567): resolve the public key — the
     // caller-supplied key, or the resolver looked up by the `keyId`
@@ -1585,7 +1633,10 @@ export const STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS = 60_000;
  * exactly as before. Ed25519 credentials (`publicKey` /
  * `keyResolver` / `keyId`, backlog #1567) pass through the options
  * spread unchanged, so strict verification works over either signing
- * path; the single-secret form stays HMAC-only. Strict is
+ * path; dual credentials (`{ secrets, publicKey }` /
+ * `{ secrets, keyResolver, keyId }`, backlog #1579) pass through the
+ * same way, with the three gates on by default. The single-secret
+ * form stays HMAC-only. Strict is
  * defense-in-depth only: receivers MUST
  * still deduplicate on `eventId` after a successful verify. Mirrors
  * the dataquest `verifyPayoutWebhookStrict` (#1427) with this module's

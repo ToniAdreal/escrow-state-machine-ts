@@ -310,7 +310,7 @@ test("verify: keyResolver returning a bad key or throwing fails closed, never th
   assert.equal(publicKey.asymmetricKeyType, "ed25519");
 });
 
-test("verify credential exclusivity: publicKey+keyResolver, publicKey+secrets, keyId without resolver, bad keyId, non-function resolver all throw", () => {
+test("verify credential exclusivity: publicKey+keyResolver, keyId without resolver, bad keyId, non-function resolver all throw (dual { secrets, publicKey } is legal since #1579)", () => {
   const { signingKey, publicKey } = edKeyPair();
   const webhook = edWebhook(signingKey);
   const body = JSON.stringify(webhook.payload);
@@ -323,14 +323,9 @@ test("verify credential exclusivity: publicKey+keyResolver, publicKey+secrets, k
       }),
     /cannot verify settlement webhook: pass either 'publicKey' or 'keyResolver', not both/,
   );
-  assert.throws(
-    () =>
-      verifySettlementWebhook(body, webhook.signature, {
-        publicKey,
-        secrets: [SECRET],
-      }),
-    /cannot verify settlement webhook: pass either a secret \('secret' or 'secrets'\) or a public key \('publicKey' or 'keyResolver'\), not both/,
-  );
+  // { secrets, publicKey } no longer throws: it is the dual-credential
+  // migration shape (backlog #1579), verified end to end in
+  // test/verifySettlementWebhookDualCredential.test.ts.
   assert.throws(
     () =>
       verifySettlementWebhook(body, webhook.signature, {

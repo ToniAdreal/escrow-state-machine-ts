@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3291 tests, all local
+npm test   # 3305 tests, all local
 ```
 
 ## Quickstart
@@ -1495,7 +1495,34 @@ path, so a receiver can verify either scheme over the same payload. An
 unknown `keyId` fails closed as `false`, never throws; a `sha256=`
 signature verified with only a public key (or an `ed25519=` signature
 with only a secret) fails closed the same way. `verifySettlementWebhookStrict`
-accepts the same `publicKey` / `keyResolver` / `keyId` options. Key
+accepts the same `publicKey` / `keyResolver` / `keyId` options.
+
+**Dual credentials for an HMAC → Ed25519 migration (opt-in).** While
+senders migrate from the shared secret to Ed25519 signing, pass the
+rotation list together with one Ed25519 shape — `{ secrets, publicKey }`
+or `{ secrets, keyResolver, keyId }` — to accept either scheme in a
+single call:
+
+```ts
+// The sender still signs one way or the other per notification;
+// the receiver accepts both while the migration runs.
+const ok = verifySettlementWebhook(rawBody, signature, {
+  secrets: [newSecret, oldSecret],
+  publicKey,
+});
+```
+
+The signature's scheme prefix selects the one path attempted, so a
+`sha256=` signature is tried only against the HMAC candidates and an
+`ed25519=` signature only against the Ed25519 key — the other credential
+can never rescue a wrong-scheme signature — and the freshness /
+`eventId` gates still run once, after whichever path matched. A dual
+call is two alternative credentials for one signature, not two
+signatures that must both pass, and never a double signature. The
+single-secret overload (a bare string/Buffer third argument) does not
+compose with an Ed25519 shape; the migration shape is always the
+rotation list. `verifySettlementWebhookStrict` passes dual credentials
+through unchanged, with its three gates on by default. Key
 distribution is the caller's responsibility: the sender keeps the private
 key and publishes the public key (or its `keyId` → public-key mapping)
 out of band — a public key is not a secret, but a receiver that resolves
@@ -2555,7 +2582,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3291 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3305 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

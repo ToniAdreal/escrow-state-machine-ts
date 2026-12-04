@@ -444,7 +444,10 @@ interface CredMeta {
 function malformedCred(rand: Rand): unknown {
   const { pick } = makePicker(rand);
   return pick([
-    { secrets: [SECRET], publicKey: KEY1.publicKey },
+    // { secrets, publicKey } used to throw here; since backlog #1579 it
+    // is the legal dual-credential shape, so it left the malformed
+    // pool (its coverage lives in
+    // test/verifySettlementWebhookDualCredential.test.ts).
     { publicKey: KEY1.publicKey, keyResolver: goodResolver, keyId: "key-1" },
     { keyId: "key-1" },
     { keyResolver: goodResolver, keyId: "" },
@@ -1172,7 +1175,10 @@ test("fuzz: non-canonical base64 trailing bits still verify (identical decoded b
 test("fuzz: malformed credential options throw the pinned configuration error", () => {
   const body = GOLDEN_STRING;
   const cases: Array<[unknown, RegExp]> = [
-    [{ secrets: [SECRET], publicKey: KEY1.publicKey }, /pass either a secret .* or a public key/],
+    // { secrets, publicKey } used to throw here; since backlog #1579 it
+    // is the legal dual-credential shape (see
+    // test/verifySettlementWebhookDualCredential.test.ts), so the
+    // malformed table starts with the still-illegal combinations.
     [
       { publicKey: KEY1.publicKey, keyResolver: goodResolver, keyId: "key-1" },
       /pass either 'publicKey' or 'keyResolver', not both/,
