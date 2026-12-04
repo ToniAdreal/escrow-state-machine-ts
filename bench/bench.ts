@@ -19,7 +19,13 @@
  *      from the audit history (which itself re-verifies the chain);
  *   4. settlement webhook build / verify — `buildSettlementWebhook`
  *      (HMAC-SHA256 signing) and `verifySettlementWebhook` over the
- *      signed body;
+ *      signed body, plus the opt-in Ed25519 pair: one
+ *      `buildSettlementWebhook` signing pass with a pinned
+ *      `signingKey`, and one `verifySettlementWebhook` pass verifying
+ *      the same fixed Ed25519-signed webhook twice (a direct
+ *      `publicKey` verification plus a `keyResolver` lookup for the
+ *      same keyId), keys derived once at module load from a pinned
+ *      32-byte seed;
  *   5. `buildSettlementReports(...)` — the batch settlement-reporting
  *      path a reconciliation job actually runs: one call over a fixed
  *      batch of 4 inputs (released / refunded / released, each a
@@ -1986,7 +1992,13 @@
  *
  * Run: `npm run bench`
  */
-import { createHmac, generateKeyPairSync, sign } from "node:crypto";
+import {
+  createHmac,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  sign,
+} from "node:crypto";
 import { cpus } from "node:os";
 import {
   createServer,
@@ -2152,6 +2164,16 @@ const WEBHOOK_STRICT_OPTS = {
   secrets: [WEBHOOK_SECRET],
   now: WEBHOOK_STRICT_NOW_MS,
 };
+const WEBHOOK_ED25519_SEED = "bench-ed25519-webhook-key-seed-1";
+/** Second pinned 32-byte seed: the wrong-key control for the same row. */
+const WEBHOOK_ED25519_WRONG_SEED = "bench-ed25519-webhook-key-seed-2";
+const WEBHOOK_ED25519_KEY_ID = "bench-ed25519-key-001";
+const WEBHOOK_ED25519_UNKNOWN_KEY_ID = "bench-ed25519-key-unknown";
+/** PKCS#8 DER prefix for a raw 32-byte Ed25519 seed (RFC 8410). */
+const WEBHOOK_ED25519_PKCS8_PREFIX = Buffer.from(
+  "302e020100300506032b657004220420",
+  "hex",
+);
 const DELIVERY_ABORTED_ERROR = "webhook delivery aborted";
 const DELIVERY_BAD_SIGNAL_ERROR =
   "cannot deliver settlement webhook: signal must be an AbortSignal, got bench-not-a-signal";
@@ -2978,6 +3000,107 @@ if (
 ) {
   throw new Error(
     "benchmark fixture failed: webhook strict keyless must be false",
+  );
+}
+// Ed25519 settlement webhook fixture checks, outside the timed loop:
+// the key pair is derived once at module load from a pinned 32-byte
+// seed (PKCS#8 DER, RFC 8410 — the same derivation the dataquest
+// bench's Ed25519 row uses), so the fixture is identical on every
+// run and the timed regions pay only the signing / verifying. The
+// same released report is signed with the Ed25519 key at the fixed
+// WEBHOOK_NOW with the fixed WEBHOOK_EVENT_ID, so the payload
+// differs from the HMAC one only in the signature scheme. An unknown
+// keyId must fail closed (the resolver has nothing to return for
+// that id), a wrong public key must reject, and the same signature
+// over a tampered body (deposit moved by one unit, 10630 -> 10631)
+// must reject.
+if (WEBHOOK_ED25519_SEED.length !== 32) {
+  throw new Error(
+    "benchmark fixture failed: WEBHOOK_ED25519_SEED must be exactly 32 bytes",
+  );
+}
+if (WEBHOOK_ED25519_WRONG_SEED.length !== 32) {
+  throw new Error(
+    "benchmark fixture failed: WEBHOOK_ED25519_WRONG_SEED must be exactly 32 bytes",
+  );
+}
+const ed25519PrivateKey = createPrivateKey({
+  key: Buffer.concat([
+    WEBHOOK_ED25519_PKCS8_PREFIX,
+    Buffer.from(WEBHOOK_ED25519_SEED, "utf8"),
+  ]),
+  format: "der",
+  type: "pkcs8",
+});
+const ed25519PublicKey = createPublicKey(ed25519PrivateKey);
+const ed25519WrongPublicKey = createPublicKey(
+  createPrivateKey({
+    key: Buffer.concat([
+      WEBHOOK_ED25519_PKCS8_PREFIX,
+      Buffer.from(WEBHOOK_ED25519_WRONG_SEED, "utf8"),
+    ]),
+    format: "der",
+    type: "pkcs8",
+  }),
+);
+const ed25519KeyResolver = (
+  keyId: string,
+): import("node:crypto").KeyObject | undefined =>
+  keyId === WEBHOOK_ED25519_KEY_ID ? ed25519PublicKey : undefined;
+const ed25519Webhook = buildSettlementWebhook(report, {
+  signingKey: { keyId: WEBHOOK_ED25519_KEY_ID, privateKey: ed25519PrivateKey },
+  now: WEBHOOK_NOW,
+  eventId: WEBHOOK_EVENT_ID,
+});
+if (ed25519Webhook.keyId !== WEBHOOK_ED25519_KEY_ID) {
+  throw new Error(
+    "benchmark fixture failed: Ed25519 webhook keyId mismatch",
+  );
+}
+const ed25519WebhookBody = JSON.stringify(ed25519Webhook.payload);
+if (
+  !verifySettlementWebhook(ed25519WebhookBody, ed25519Webhook.signature, {
+    publicKey: ed25519PublicKey,
+  }) ||
+  !verifySettlementWebhook(ed25519WebhookBody, ed25519Webhook.signature, {
+    keyResolver: ed25519KeyResolver,
+    keyId: WEBHOOK_ED25519_KEY_ID,
+  })
+) {
+  throw new Error(
+    "benchmark fixture failed: Ed25519 webhook does not verify",
+  );
+}
+if (
+  verifySettlementWebhook(ed25519WebhookBody, ed25519Webhook.signature, {
+    keyResolver: ed25519KeyResolver,
+    keyId: WEBHOOK_ED25519_UNKNOWN_KEY_ID,
+  })
+) {
+  throw new Error(
+    "benchmark fixture failed: Ed25519 webhook unknown keyId must be false",
+  );
+}
+if (
+  verifySettlementWebhook(ed25519WebhookBody, ed25519Webhook.signature, {
+    publicKey: ed25519WrongPublicKey,
+  })
+) {
+  throw new Error(
+    "benchmark fixture failed: Ed25519 webhook wrong key must be false",
+  );
+}
+const ed25519TamperedBody = JSON.stringify({
+  ...ed25519Webhook.payload,
+  deposit: 10631,
+});
+if (
+  verifySettlementWebhook(ed25519TamperedBody, ed25519Webhook.signature, {
+    publicKey: ed25519PublicKey,
+  })
+) {
+  throw new Error(
+    "benchmark fixture failed: Ed25519 webhook tampered body must be false",
   );
 }
 const ndjsonEscrow = runNdjsonLifecycle();
@@ -13136,10 +13259,61 @@ function benchBuildSettlementWebhook(): number {
   }, ITERATIONS);
 }
 
+function benchBuildSettlementWebhookEd25519(): number {
+  return measure(() => {
+    // Per-iteration self-check: Ed25519 signing is deterministic, so
+    // every pass must reproduce the fixture webhook's signature
+    // byte-for-byte and carry the same keyId. The verify side is
+    // pinned once, outside the timed loop (see the Ed25519 fixture
+    // above), so this row pays only the signing.
+    const built = buildSettlementWebhook(report, {
+      signingKey: {
+        keyId: WEBHOOK_ED25519_KEY_ID,
+        privateKey: ed25519PrivateKey,
+      },
+      now: WEBHOOK_NOW,
+      eventId: WEBHOOK_EVENT_ID,
+    });
+    if (
+      built.signature !== ed25519Webhook.signature ||
+      built.keyId !== WEBHOOK_ED25519_KEY_ID
+    ) {
+      throw new Error(
+        "benchmark self-check failed: buildSettlementWebhook Ed25519",
+      );
+    }
+  }, ITERATIONS);
+}
+
 function benchVerifySettlementWebhook(): number {
   return measure(() => {
     if (!verifySettlementWebhook(webhookBody, webhook.signature, WEBHOOK_SECRET)) {
       throw new Error("benchmark self-check failed: verifySettlementWebhook");
+    }
+  }, ITERATIONS);
+}
+
+function benchVerifySettlementWebhookEd25519(): number {
+  return measure(() => {
+    // Per-iteration self-check: the fixed Ed25519-signed webhook
+    // verifies under both receiver paths — the direct `publicKey`
+    // verification and the `keyResolver` lookup for the same keyId
+    // (the resolver is called on every pass, so the row also pays
+    // the per-call lookup). The unknown-keyId, wrong-key, and
+    // tampered-body rejections are pinned once, outside the timed
+    // loop (see the Ed25519 fixture above).
+    if (
+      !verifySettlementWebhook(ed25519WebhookBody, ed25519Webhook.signature, {
+        publicKey: ed25519PublicKey,
+      }) ||
+      !verifySettlementWebhook(ed25519WebhookBody, ed25519Webhook.signature, {
+        keyResolver: ed25519KeyResolver,
+        keyId: WEBHOOK_ED25519_KEY_ID,
+      })
+    ) {
+      throw new Error(
+        "benchmark self-check failed: verifySettlementWebhook Ed25519",
+      );
     }
   }, ITERATIONS);
 }
@@ -18729,7 +18903,9 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "buildSettlementWebhooks (batch 4 results)", ops: benchBuildSettlementWebhooks() },
   { path: "buildSettlementReports x buildSettlementWebhooks x deliverSettlementWebhookToMany (batch 4, 3 settlements x 4 endpoints)", ops: await benchBuildSettlementReportsWebhookFanout() },
   { path: "buildSettlementWebhook (sign)", ops: benchBuildSettlementWebhook() },
+  { path: "buildSettlementWebhook Ed25519 (signingKey)", ops: benchBuildSettlementWebhookEd25519() },
   { path: "verifySettlementWebhook", ops: benchVerifySettlementWebhook() },
+  { path: "verifySettlementWebhook Ed25519 (publicKey + keyResolver, 2 verifications)", ops: benchVerifySettlementWebhookEd25519() },
   { path: "verifySettlementWebhook (secrets rotation, 2 candidates)", ops: benchVerifySettlementWebhookSecretsRotation() },
   { path: "verifySettlementWebhook (maxAgeMs freshness window)", ops: benchVerifySettlementWebhookMaxAge() },
   { path: "verifySettlementWebhook (maxFutureSkewMs future-skew window)", ops: benchVerifySettlementWebhookMaxFutureSkew() },
