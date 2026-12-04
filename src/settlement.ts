@@ -248,12 +248,26 @@ export function settlePartialReleases(
     // fails as a whole. Amounts accumulate through round2 (the repo's
     // cent model) so 0.1 + 0.2 settles exactly at 0.3.
     const nextCumulative = round2(cumulative + released);
+    // Overflow: round2 itself can overflow to Infinity on huge inputs
+    // (a 1e308 tranche), and without this check the batch would report
+    // the overflow as a misleading "cumulative released Infinity
+    // exceeds gross ..." instead of the canonical overflow error.
+    if (!Number.isFinite(nextCumulative))
+      throw new Error("settlement computation overflowed: inputs too large");
     if (nextCumulative > gross)
       throw new Error(
         `cumulative released ${nextCumulative} exceeds gross ${gross} (release ${i + 1} of ${releases.length}: ${released} would bring the total to ${nextCumulative})`,
       );
+    // The still-locked balance is re-rounded per tranche before it is
+    // handed to settlePartialRelease; on huge inputs that rounding can
+    // itself overflow to Infinity, which the delegated helper would
+    // then misreport as a non-finite gross even though the caller's
+    // gross was finite. Fail with the canonical overflow error instead.
+    const trancheGross = round2(gross - cumulative);
+    if (!Number.isFinite(trancheGross))
+      throw new Error("settlement computation overflowed: inputs too large");
     const tranche = settlePartialRelease({
-      gross: round2(gross - cumulative),
+      gross: trancheGross,
       released,
       proFeeBps,
       referralCredits: i === 0 ? referralCredits : 0,

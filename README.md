@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3246 tests, all local
+npm test   # 3258 tests, all local
 ```
 
 ## Quickstart
@@ -1364,6 +1364,16 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   `settlement computation overflowed: inputs too large` when the fee or the
   net overflows (a 0 bps fee on a 1e308 gross would otherwise return
   `{ net: Infinity }`, since the negative check never fires on `Infinity`).
+  The partial-release paths share that error: `settlePartialRelease`
+  throws it when the delegated release overflows or when the remaining
+  balance itself overflows (`round2(gross - released)` on a 1e308 gross
+  with a smaller release), and `settlePartialReleases` throws it when
+  its cumulative total or its per-tranche still-locked balance overflows
+  the cent rounding — a batch that would over-pay on finite inputs still
+  takes the separate cumulative route instead. The integer-cents
+  helpers never reach that error: they take only safe integers, so a
+  1e308-scale split is rejected at the input gate, and at
+  `Number.MAX_SAFE_INTEGER` the split settles exactly and stays balanced.
   Unknown keys in fee or settlement inputs are rejected
   (`<fn>: unknown field "<name>"`) instead of being silently ignored, so a
   typo'd field can never quietly drop out of the math;
@@ -2504,7 +2514,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3246 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3258 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
