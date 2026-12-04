@@ -9041,13 +9041,13 @@ export async function runDemo(): Promise<DemoResult> {
     DEMO_FANOUT_ENDPOINTS.some((endpoint, i) => {
       const call = fanoutCalls.find((c) => c.url === endpoint.url);
       if (!call) return true;
-      if (!verifySettlementWebhook(call.body, call.signature, endpoint.secret)) {
+      if (!verifySettlementWebhook(call.body, call.signature, endpoint.secret!)) {
         return true;
       }
       return DEMO_FANOUT_ENDPOINTS.some(
         (other, j) =>
           j !== i &&
-          verifySettlementWebhook(call.body, call.signature, other.secret),
+          verifySettlementWebhook(call.body, call.signature, other.secret!),
       );
     })
   ) {

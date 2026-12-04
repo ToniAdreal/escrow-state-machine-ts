@@ -116,7 +116,12 @@ quorum approvals (`approveSigned()`).
   `src/webhooks.ts` documents this in its header comment and the README
   repeats it: whoever holds the secret can forge `sha256=<hex>` signatures.
   This library does not generate, store, or distribute secrets — store the
-  secret like any other API credential. What the library *does* offer is
+  secret like any other API credential. The same holds for the opt-in
+  Ed25519 path (backlog #1567): the sender keeps the private key and
+  publishes the public key (or its `keyId` → public-key mapping) out of
+  band — a public key is not a secret, but a receiver that resolves keys
+  from an untrusted directory can be pointed at an attacker's key, so the
+  mapping itself must come from a source the receiver trusts. What the library *does* offer is
   rotation support on the verify side: `verifySettlementWebhook` accepts a
   `{ secrets: [...] }` candidate set, so during the caller's own rotation
   window signatures made with either the old or the new secret verify

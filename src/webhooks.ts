@@ -6,7 +6,10 @@
  * module is a small, dependency-free transport helper: it derives a compact
  * notification payload from a {@link SettlementReport} and signs it with
  * HMAC-SHA256, using the same `sha256=<hex>` header convention GitHub
- * webhooks use.
+ * webhooks use — or, opt-in (backlog #1567), with an Ed25519 private key
+ * (`ed25519=<base64>`, with the key's `keyId` sent as the `X-Key-Id`
+ * header), for receivers that verify against a published public key
+ * instead of a shared secret.
  *
  * Scope honesty (what this is NOT):
  * - Delivery is available via {@link deliverSettlementWebhook}: HTTP POST of
@@ -18,12 +21,26 @@
  *   fan-out is available via {@link deliverSettlementWebhookToMany}.
  * - Secret distribution is the caller's responsibility. Whoever holds the
  *   secret can forge signatures; store it like any other API credential.
+ *   The same holds for the opt-in Ed25519 path (backlog #1567): the
+ *   sender keeps the private key and publishes the public key (or its
+ *   `keyId` → public-key mapping) to its receivers out of band. A
+ *   public key is not a secret — it can be shared freely — but a
+ *   receiver that resolves keys from an untrusted directory can be
+ *   pointed at an attacker's key, so the mapping itself must come
+ *   from a source the receiver trusts.
  * - `verifySettlementWebhook` should run over the raw request body bytes.
  *   Re-stringifying a parsed object round-trips byte-identically *if* key
  *   order is preserved, but raw bytes are the transport-safe path.
  */
 
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createHmac,
+  KeyObject,
+  randomUUID,
+  sign as cryptoSign,
+  timingSafeEqual,
+  verify as cryptoVerify,
+} from "node:crypto";
 import type {
   PartyRole,
   SettlementOutcome,
@@ -111,10 +128,51 @@ export interface SettlementWebhookPayload {
   at: string;
 }
 
+/**
+ * A signed settlement webhook: payload + signature.
+ *
+ * The signature carries its scheme as a prefix: `sha256=<hex>` for
+ * the default HMAC-SHA256 path, `ed25519=<base64>` for the opt-in
+ * Ed25519 public-key path (backlog #1567). `keyId` is present only on
+ * the Ed25519 path: it names the signing key (the same value
+ * `deliverSettlementWebhook` sends as the `X-Key-Id` header), so the
+ * receiver can resolve the right public key before verifying.
+ */
 export interface SettlementWebhook {
   payload: SettlementWebhookPayload;
-  /** `sha256=<hex>` — same shape as the X-Hub-Signature-256 header. */
+  /**
+   * `sha256=<hex>` (HMAC) or `ed25519=<base64>` (Ed25519) — the same
+   * shape as the `X-Hub-Signature-256` header on the HMAC path.
+   */
   signature: string;
+  /**
+   * Signing-key identifier, Ed25519 path only. Omitted on the HMAC
+   * path (a shared secret has no key to name). A receiver that
+   * verifies through a `keyId` → key resolver reads this value from
+   * the `X-Key-Id` header instead — the header and this field always
+   * carry the same value for one webhook.
+   */
+  keyId?: string;
+}
+
+/**
+ * Opt-in Ed25519 signing key for {@link buildSettlementWebhook}
+ * (backlog #1567): the public-key alternative to the shared HMAC
+ * secret. The sender signs with the private key and publishes the
+ * public key (or its `keyId` → public-key mapping) to its receivers
+ * out of band — key distribution is the caller's responsibility,
+ * exactly as HMAC secret distribution is (see the module docs).
+ * A receiver verifies with `VerifyWebhookOptions.publicKey`
+ * (single key) or `keyResolver` (per-`keyId` lookup).
+ */
+export interface SettlementWebhookSigningKey {
+  /**
+   * Key identifier, sent as the `X-Key-Id` header on delivery and
+   * returned on the built webhook. Must be a non-empty string.
+   */
+  keyId: string;
+  /** Ed25519 private key (`KeyObject`, `type: "private"`). */
+  privateKey: KeyObject;
 }
 
 /**
@@ -129,8 +187,24 @@ export interface SettlementWebhook {
  * back to a random UUID.
  */
 export interface BuildWebhookOptions {
-  /** HMAC secret; must not be empty (empty string / zero-length buffer throws). */
-  secret: string | Buffer;
+  /**
+   * HMAC secret; must not be empty (empty string / zero-length buffer throws).
+   * Exactly one of `secret` and `signingKey` must be present (backlog
+   * #1567): passing both, or neither, is a configuration error.
+   */
+  secret?: string | Buffer;
+  /**
+   * Opt-in Ed25519 signing key (backlog #1567). When present, the
+   * webhook is signed with `crypto.sign(null, body, privateKey)` and
+   * the signature is `ed25519=<base64>` (raw 64-byte signature,
+   * base64-encoded), the built webhook carries the key's `keyId`,
+   * and `secret` must be absent — the two signing paths are mutually
+   * exclusive. When absent, the HMAC-SHA256 path is used exactly as
+   * before (the `secret` is then required). The private key is never
+   * copied into the payload or the webhook: only the `keyId` travels,
+   * and the public key reaches receivers out of band.
+   */
+  signingKey?: SettlementWebhookSigningKey;
   /**
    * Payload `at` timestamp. Defaults to the real clock; inject a fixed
    * value in tests to make signatures deterministic.
@@ -169,8 +243,14 @@ export interface BuildWebhookOptions {
  * keys to scan and is unaffected.
  */
 export interface VerifyWebhookOptions {
-  /** Candidate HMAC secrets; must be a non-empty array of non-empty secrets. */
-  secrets: (string | Buffer)[];
+  /**
+   * Candidate HMAC secrets; must be a non-empty array of non-empty secrets.
+   * Required unless an Ed25519 credential is given instead (`publicKey`
+   * or `keyResolver`, backlog #1567): an options form carrying neither a
+   * secret list nor a public-key credential throws the same
+   * `secrets must be a non-empty array` configuration error as before.
+   */
+  secrets?: (string | Buffer)[];
   /**
    * Maximum age of the payload in milliseconds, measured from `payload.at`
    * to `now`. When set, a payload whose signature verifies but whose `at`
@@ -224,6 +304,45 @@ export interface VerifyWebhookOptions {
    * `Date.now()`; inject a fixed value in tests for determinism.
    */
   now?: number;
+  /**
+   * Opt-in Ed25519 public key for the public-key verification path
+   * (backlog #1567): a single `KeyObject` holding an Ed25519 *public*
+   * key, used when the signature is `ed25519=<base64>`. Mutually
+   * exclusive with the HMAC secret shapes (`secret` / `secrets` — pass
+   * one credential shape or the other, never both) and with
+   * `keyResolver` (a single key needs no lookup). A non-KeyObject
+   * value, or a key that is not an Ed25519 public key, is a caller
+   * configuration error and throws. The key is never logged or
+   * serialized anywhere.
+   */
+  publicKey?: KeyObject;
+  /**
+   * Opt-in per-`keyId` public-key resolver for the Ed25519 path
+   * (backlog #1567): called with the `keyId` from the `X-Key-Id`
+   * header (passed as `opts.keyId`) and must return the Ed25519
+   * public key for that id, or `undefined` when the id is unknown —
+   * an unknown id fails closed as `false`, never throws. The
+   * resolver's return value is validated the same way as
+   * `publicKey` (a non-KeyObject or non-Ed25519-public return fails
+   * closed as `false`, because the resolver is untrusted input, not
+   * caller configuration — unlike `publicKey` itself, which throws).
+   * Mutually exclusive with `publicKey` and with the HMAC secret
+   * shapes. A non-function value is a caller configuration error
+   * and throws.
+   */
+  keyResolver?: (keyId: string) => KeyObject | undefined;
+  /**
+   * The `keyId` the sender published for this webhook (the value of
+   * its `X-Key-Id` header, or the built webhook's `keyId` field).
+   * Only meaningful with `keyResolver`: the resolver is called with
+   * this id. Present without a resolver it is a caller configuration
+   * error and throws (there is nothing to look it up in); present
+   * but not a non-empty string it throws the same way. Absent with
+   * a resolver, verification fails closed as `false` — a webhook
+   * that arrived without a key id has nothing to look up. With
+   * `publicKey` there is exactly one key, so no id is needed.
+   */
+  keyId?: string;
 }
 
 function assertSecret(secret: unknown): void {
@@ -239,8 +358,153 @@ function assertSecret(secret: unknown): void {
   }
 }
 
+/**
+ * Shared Ed25519 public-key shape predicate (backlog #1567, mirrors
+ * dataquest `settlementWebhook.ts` #1547): a `KeyObject` holding an
+ * Ed25519 *public* key. Used by the verify path for both the
+ * caller-supplied `publicKey` (which throws on a bad shape — caller
+ * configuration) and the resolver's return value (which fails closed
+ * as `false` — untrusted input).
+ */
+function isEd25519PublicKey(key: unknown): key is KeyObject {
+  return (
+    key instanceof KeyObject &&
+    key.type === "public" &&
+    key.asymmetricKeyType === "ed25519"
+  );
+}
+
+/**
+ * Shape guard for the caller-supplied `publicKey` option
+ * (backlog #1567): a non-KeyObject value, a private key, or an
+ * RSA/EC key is a caller bug and throws a configuration error
+ * naming the option, before any verification work — the mirror of
+ * `assertSigningKey` on the build side.
+ */
+function assertEd25519PublicKey(key: unknown, caller: string): void {
+  if (!isEd25519PublicKey(key)) {
+    throw new Error(
+      `${caller}: publicKey must be an Ed25519 public key (KeyObject)`,
+    );
+  }
+}
+
+/**
+ * Resolve the Ed25519 public key for one verification (backlog
+ * #1567): the caller-supplied `publicKey` directly, or the
+ * `keyResolver` called with the `keyId` from the `X-Key-Id` header.
+ * Returns `undefined` — fail-closed, never throws — when there is
+ * nothing to look up (no `keyId` for a resolver), the id is unknown
+ * (the resolver returns `undefined`), or the resolver returns a
+ * value that is not an Ed25519 public key: the resolver is untrusted
+ * input, so its bad return is a verification failure, not a caller
+ * configuration error. A resolver that itself throws is treated the
+ * same way — verification fails, the exception never escapes, so a
+ * hostile or buggy resolver cannot turn verification into an
+ * unhandled exception (the same fail-closed rule as a malformed
+ * signature).
+ */
+function resolveEd25519PublicKey(
+  publicKey: KeyObject | undefined,
+  keyResolver: ((keyId: string) => KeyObject | undefined) | undefined,
+  keyId: string | undefined,
+): KeyObject | undefined {
+  if (publicKey !== undefined) return publicKey;
+  if (keyResolver === undefined || keyId === undefined) return undefined;
+  let resolved: KeyObject | undefined;
+  try {
+    resolved = keyResolver(keyId);
+  } catch {
+    return undefined;
+  }
+  return isEd25519PublicKey(resolved) ? resolved : undefined;
+}
+
+/**
+ * Shape guard for the opt-in Ed25519 signing key (backlog #1567,
+ * mirroring the `quorum.ts` `signerPublicKeys` validation caliber):
+ * the key must be an object with a non-empty string `keyId` and a
+ * `KeyObject` holding an Ed25519 *private* key — anything else (a
+ * public key, an RSA/EC key, a non-KeyObject value) is a caller bug
+ * and throws a configuration error naming the field, before any
+ * signing work. Without this guard a public key dies inside
+ * `crypto.sign` as a bare `TypeError`, and an RSA key would sign
+ * with the wrong algorithm while the `ed25519=` prefix claims
+ * otherwise.
+ */
+function assertSigningKey(
+  signingKey: unknown,
+): asserts signingKey is SettlementWebhookSigningKey {
+  if (
+    signingKey === null ||
+    typeof signingKey !== "object" ||
+    Array.isArray(signingKey)
+  ) {
+    throw new Error(
+      "cannot build settlement webhook: signingKey must be an object",
+    );
+  }
+  const key = signingKey as Partial<SettlementWebhookSigningKey>;
+  if (typeof key.keyId !== "string" || key.keyId.length === 0) {
+    throw new Error(
+      "cannot build settlement webhook: signingKey.keyId must be a non-empty string",
+    );
+  }
+  if (!(key.privateKey instanceof KeyObject)) {
+    throw new Error(
+      "cannot build settlement webhook: signingKey.privateKey must be a KeyObject",
+    );
+  }
+  if (
+    key.privateKey.type !== "private" ||
+    key.privateKey.asymmetricKeyType !== "ed25519"
+  ) {
+    throw new Error(
+      "cannot build settlement webhook: signingKey.privateKey must be an Ed25519 private key",
+    );
+  }
+}
+
+/**
+ * Sign one canonical webhook body on exactly one path (backlog
+ * #1567): the Ed25519 path returns `ed25519=<base64>` plus the key's
+ * `keyId`; the HMAC path returns `sha256=<hex>`. Callers enforce the
+ * mutual exclusion before calling — a `signingKey` wins over a
+ * `secret` here only because the callers never pass both.
+ */
+function signWebhookBody(
+  body: string,
+  secret: string | Buffer | undefined,
+  signingKey: SettlementWebhookSigningKey | undefined,
+): { signature: string; keyId?: string } {
+  if (signingKey !== undefined) {
+    // Ed25519 path: the signature is the raw 64-byte Ed25519
+    // signature, base64-encoded, over exactly the same canonical
+    // bytes the HMAC path signs — so a receiver can verify either
+    // scheme over the same body, and the payload itself is
+    // scheme-independent. `crypto.sign` with a validated Ed25519
+    // private key cannot throw on these inputs.
+    return {
+      signature:
+        "ed25519=" +
+        cryptoSign(
+          null,
+          Buffer.from(body, "utf8"),
+          signingKey.privateKey,
+        ).toString("base64"),
+      keyId: signingKey.keyId,
+    };
+  }
+  return { signature: sign(body, secret as string | Buffer) };
+}
+
 /** Allowlist of `BuildWebhookOptions` keys (#1272). */
-const BUILD_WEBHOOK_OPTION_FIELDS = new Set(["secret", "now", "eventId"]);
+const BUILD_WEBHOOK_OPTION_FIELDS = new Set([
+  "secret",
+  "signingKey",
+  "now",
+  "eventId",
+]);
 /** Allowlist of `SignedSnapshotExportOptions` keys (#1284). */
 const SIGNED_SNAPSHOT_EXPORT_OPTION_FIELDS = new Set([
   "expiresAt",
@@ -250,6 +514,7 @@ const SIGNED_SNAPSHOT_EXPORT_OPTION_FIELDS = new Set([
 /** Allowlist of `BuildSettlementWebhooksOptions` keys (#1272). */
 const BUILD_SETTLEMENT_WEBHOOKS_OPTION_FIELDS = new Set([
   "secret",
+  "signingKey",
   "now",
   "eventIdFactory",
 ]);
@@ -528,6 +793,14 @@ function buildPayload(
 /**
  * Build the signed settlement webhook for a settled escrow.
  *
+ * Two signing paths, mutually exclusive (backlog #1567): the default
+ * HMAC-SHA256 path signs with `options.secret` and produces
+ * `sha256=<hex>`; the opt-in Ed25519 path signs with
+ * `options.signingKey` and produces `ed25519=<base64>` plus the key's
+ * `keyId` on the returned webhook. Passing both a secret and a
+ * `signingKey` throws a configuration error, and passing neither
+ * throws too (there is nothing to sign with).
+ *
  * Every figure in the payload is derived from the report (which itself is
  * derived from the append-only audit history): nothing is invented here.
  * The default `eventId` is likewise derived, not random: when the report
@@ -568,10 +841,27 @@ export function buildSettlementWebhook(
     BUILD_WEBHOOK_OPTION_FIELDS,
     "cannot build settlement webhook",
   );
-  assertSecret(options?.secret);
+  // Signing-path selection (backlog #1567): exactly one of the HMAC
+  // secret and the Ed25519 signing key must be present. A caller
+  // that passes both has not chosen a path, and a caller that passes
+  // neither has nothing to sign with — both are configuration errors
+  // reported before any signing work, mirroring the verify side's
+  // secret/secrets mutual-exclusion rule.
+  const secret = options?.secret;
+  const signingKey = options?.signingKey;
+  if (signingKey !== undefined) {
+    if (secret !== undefined) {
+      throw new Error(
+        "cannot build settlement webhook: pass either 'secret' or 'signingKey', not both",
+      );
+    }
+    assertSigningKey(signingKey);
+  } else {
+    assertSecret(secret);
+  }
   const payload = buildPayload(report, options);
-  const signature = sign(canonicalJson(payload), options.secret);
-  return { payload, signature };
+  const signed = signWebhookBody(canonicalJson(payload), secret, signingKey);
+  return { payload, signature: signed.signature, ...(signed.keyId !== undefined ? { keyId: signed.keyId } : {}) };
 }
 
 /** Options for {@link buildSettlementWebhooks}.
@@ -585,8 +875,22 @@ export function buildSettlementWebhook(
  * no longer the deterministic values the caller injected.
  */
 export interface BuildSettlementWebhooksOptions {
-  /** HMAC secret shared by every webhook in the batch; must not be empty. */
-  secret: string | Buffer;
+  /**
+   * HMAC secret shared by every webhook in the batch; must not be empty.
+   * Exactly one of `secret` and `signingKey` must be present (backlog
+   * #1567): passing both, or neither, is a call-level configuration
+   * error that throws for the whole batch.
+   */
+  secret?: string | Buffer;
+  /**
+   * Per-batch pass-through of
+   * {@link BuildWebhookOptions.signingKey} (backlog #1567): when
+   * present, every webhook in the batch is Ed25519-signed under this
+   * one key (the `secret` must then be absent), and each built
+   * webhook carries the same `keyId`. When absent, the batch uses the
+   * HMAC path exactly as before.
+   */
+  signingKey?: SettlementWebhookSigningKey;
   /**
    * Payload `at` timestamp shared by every webhook in the batch.
    * Resolved once per call (defaults to the real clock at call time,
@@ -728,16 +1032,30 @@ export function buildSettlementWebhooks(
   }
   // Call-level configuration, validated once up front: an empty or
   // missing secret would fail every report identically, so it throws
-  // for the whole batch instead of being recorded per report.
-  if (
-    !options ||
-    (typeof options.secret !== "string" && !Buffer.isBuffer(options.secret))
-  ) {
-    throw new Error(
-      "cannot build settlement webhooks: signing secret must be a string or Buffer",
-    );
+  // for the whole batch instead of being recorded per report. The
+  // Ed25519 path (backlog #1567) follows the single build's
+  // mutual-exclusion rule: a signing key and a secret together throw
+  // for the whole batch, and a signing key is validated once here
+  // rather than per report.
+  const signingKey = options.signingKey;
+  if (signingKey !== undefined) {
+    if (options.secret !== undefined) {
+      throw new Error(
+        "cannot build settlement webhooks: pass either 'secret' or 'signingKey', not both",
+      );
+    }
+    assertSigningKey(signingKey);
+  } else {
+    if (
+      !options ||
+      (typeof options.secret !== "string" && !Buffer.isBuffer(options.secret))
+    ) {
+      throw new Error(
+        "cannot build settlement webhooks: signing secret must be a string or Buffer",
+      );
+    }
+    assertSecret(options.secret);
   }
-  assertSecret(options.secret);
   if (
     options.eventIdFactory !== undefined &&
     typeof options.eventIdFactory !== "function"
@@ -819,8 +1137,9 @@ export function buildSettlementWebhooks(
         };
       }
       const webhook = buildSettlementWebhook(entry.report, {
-        secret: options.secret,
+        ...(options.secret !== undefined ? { secret: options.secret } : {}),
         ...(options.now !== undefined ? { now: options.now } : {}),
+        ...(signingKey !== undefined ? { signingKey } : {}),
         eventId,
       });
       issuedEventIds.add(eventId);
@@ -836,7 +1155,16 @@ export function buildSettlementWebhooks(
 
 /**
  * Verify a settlement webhook signature. Returns `true` only when the
- * signature matches the HMAC-SHA256 of the given body under the secret.
+ * signature matches the body under the credential the caller
+ * supplied: HMAC-SHA256 (`sha256=<hex>`) under the secret, or
+ * Ed25519 (`ed25519=<base64>`, backlog #1567) under `opts.publicKey`
+ * or the key `opts.keyResolver` returns for `opts.keyId`. The
+ * signature's prefix selects the path — a scheme/credential mismatch
+ * (an `ed25519=` signature with only an HMAC secret, or a `sha256=`
+ * signature with only a public key) fails closed as `false` — and
+ * an unknown `keyId` fails closed the same way, never throwing.
+ * The freshness and `eventId` gates below run only after the
+ * signature matches, on either path.
  *
  * Prefer passing the raw body `string`; a parsed object is re-stringified
  * (fine in-process, but raw bytes are the safe transport path).
@@ -907,6 +1235,9 @@ const VERIFY_WEBHOOK_OPTION_FIELDS = new Set([
   "maxFutureSkewMs",
   "requireEventId",
   "now",
+  "publicKey",
+  "keyResolver",
+  "keyId",
 ]);
 export function verifySettlementWebhook(
   body: string | SettlementWebhookPayload,
@@ -932,12 +1263,74 @@ export function verifySettlementWebhook(
   // all from a function whose JSDoc promises hostile input can never
   // turn verification into an unhandled exception. Every shape problem
   // is a caller configuration error with the `cannot verify …` prefix.
-  let secrets: (string | Buffer)[];
+  // The Ed25519 path (backlog #1567) is the one exception: an options
+  // form carrying `publicKey` or `keyResolver` instead of `secrets`
+  // is a public-key verification, validated by its own shape guards
+  // below — but a form carrying neither credential still throws the
+  // same `secrets must be a non-empty array` error as before, so the
+  // historical fail-closed behavior is unchanged.
+  const isOptionsForm =
+    secretOrOptions !== null &&
+    typeof secretOrOptions === "object" &&
+    !Buffer.isBuffer(secretOrOptions);
+  const opts = isOptionsForm
+    ? (secretOrOptions as VerifyWebhookOptions)
+    : undefined;
+  const hasPublicKey = opts?.publicKey !== undefined;
+  const hasKeyResolver = opts?.keyResolver !== undefined;
+  const hasKeyId = opts?.keyId !== undefined;
+  // A `keyId` with no resolver to look it up in is meaningless — a
+  // caller configuration error, reported before any credential is
+  // read (backlog #1567, mirrors dataquest #1547).
+  if (hasKeyId && !hasKeyResolver) {
+    throw new Error(
+      "cannot verify settlement webhook: keyId requires keyResolver",
+    );
+  }
+  if (
+    hasKeyId &&
+    (typeof opts?.keyId !== "string" || opts.keyId.length === 0)
+  ) {
+    throw new Error(
+      "cannot verify settlement webhook: keyId must be a non-empty string",
+    );
+  }
+
+  let secrets: (string | Buffer)[] | undefined;
   if (
     typeof secretOrOptions === "string" ||
     Buffer.isBuffer(secretOrOptions)
   ) {
     secrets = [secretOrOptions];
+  } else if (isOptionsForm && (hasPublicKey || hasKeyResolver)) {
+    // Credential-shape exclusivity (backlog #1567): one verification
+    // path per call — a shared HMAC secret (rotation list) or an
+    // Ed25519 public key (single key or per-keyId resolver), never
+    // both. A caller that passes both has not chosen a path, and the
+    // ambiguity is a configuration error, mirroring the
+    // secret/secrets rule. `publicKey` and `keyResolver` are the same
+    // choice made twice, so they exclude each other too.
+    if (opts?.secrets !== undefined) {
+      throw new Error(
+        "cannot verify settlement webhook: pass either a secret ('secret' or 'secrets') or a public key ('publicKey' or 'keyResolver'), not both",
+      );
+    }
+    if (hasPublicKey && hasKeyResolver) {
+      throw new Error(
+        "cannot verify settlement webhook: pass either 'publicKey' or 'keyResolver', not both",
+      );
+    }
+    if (hasPublicKey) {
+      assertEd25519PublicKey(
+        opts.publicKey,
+        "cannot verify settlement webhook",
+      );
+    }
+    if (hasKeyResolver && typeof opts.keyResolver !== "function") {
+      throw new Error(
+        "cannot verify settlement webhook: keyResolver must be a function",
+      );
+    }
   } else if (
     secretOrOptions !== null &&
     typeof secretOrOptions === "object" &&
@@ -949,24 +1342,24 @@ export function verifySettlementWebhook(
       "cannot verify settlement webhook: secrets must be a non-empty array",
     );
   }
-  if (secrets.length === 0) {
-    throw new Error(
-      "cannot verify settlement webhook: secrets must be a non-empty array",
-    );
-  }
-  secrets.forEach((secret, i) => {
-    if (
-      (typeof secret !== "string" && !Buffer.isBuffer(secret)) ||
-      secret.length === 0
-    ) {
+  if (secrets !== undefined) {
+    if (secrets.length === 0) {
       throw new Error(
-        `cannot verify settlement webhook: secrets[${i}] must not be empty`,
+        "cannot verify settlement webhook: secrets must be a non-empty array",
       );
     }
-  });
+    secrets.forEach((secret, i) => {
+      if (
+        (typeof secret !== "string" && !Buffer.isBuffer(secret)) ||
+        secret.length === 0
+      ) {
+        throw new Error(
+          `cannot verify settlement webhook: secrets[${i}] must not be empty`,
+        );
+      }
+    });
+  }
 
-  const isOptionsForm =
-    typeof secretOrOptions === "object" && !Buffer.isBuffer(secretOrOptions);
   // Unknown option keys fail closed (#1262, see
   // VERIFY_WEBHOOK_OPTION_FIELDS), checked after the `secrets`
   // non-empty validation and before any other field is read or the
@@ -1039,13 +1432,14 @@ export function verifySettlementWebhook(
   // would escape as an unhandled exception instead of `false`
   // (backlog #1552 fuzz probe: `{ toString() { throw … } }` threw).
   if (typeof signature !== "string") return false;
-  const match = /^sha256=([0-9a-f]{64})$/.exec(signature);
-  if (!match) return false;
-  // The capture group is guaranteed by the regex above, but fail
-  // closed if it is ever absent rather than feeding undefined to
-  // Buffer.from.
-  const hex = match[1];
-  if (hex === undefined) return false;
+  // The signature carries its scheme as a prefix (backlog #1567):
+  // `sha256=<hex>` is the HMAC path, `ed25519=<base64>` the
+  // Ed25519 path. Anything else is malformed and fails closed as
+  // `false` before the body is even serialized — a hostile input
+  // can never turn verification into an unhandled exception.
+  const hmacMatch = /^sha256=([0-9a-f]{64})$/.exec(signature);
+  const edMatch = /^ed25519=([A-Za-z0-9+/]+={0,2})$/.exec(signature);
+  if (hmacMatch === null && edMatch === null) return false;
   // An object body that cannot be serialized (BigInt values, circular
   // references, a throwing toJSON) can never have produced a matching
   // signature: fail closed as `false`, never throw. `JSON.stringify`
@@ -1072,17 +1466,56 @@ export function verifySettlementWebhook(
     if (typeof serialized !== "string") return false;
     bodyString = serialized;
   }
-  const actual = Buffer.from(hex, "hex");
   let signatureMatches = false;
-  for (const secret of secrets) {
-    const expected = Buffer.from(
-      createHmac("sha256", secret).update(bodyString, "utf8").digest(),
+  if (edMatch !== null) {
+    // Ed25519 path (backlog #1567): resolve the public key — the
+    // caller-supplied key, or the resolver looked up by the `keyId`
+    // from the `X-Key-Id` header. An unresolvable key (unknown id,
+    // missing id, bad resolver return) fails closed as `false`,
+    // exactly like a malformed signature. The base64 must decode to
+    // a 64-byte Ed25519 signature: a shorter/longer decode fails
+    // closed instead of throwing inside `crypto.verify`.
+    const publicKey = resolveEd25519PublicKey(
+      hasPublicKey ? opts?.publicKey : undefined,
+      hasKeyResolver ? opts?.keyResolver : undefined,
+      hasKeyId ? opts?.keyId : undefined,
     );
-    // timingSafeEqual throws on length mismatch; a forged 64-hex string that
-    // decodes short (never, given the regex) or long is simply a failure.
-    if (expected.length === actual.length && timingSafeEqual(expected, actual)) {
-      signatureMatches = true;
-      break;
+    if (publicKey !== undefined) {
+      const signatureBytes = Buffer.from(edMatch[1]!, "base64");
+      if (signatureBytes.length === 64) {
+        try {
+          signatureMatches = cryptoVerify(
+            null,
+            Buffer.from(bodyString, "utf8"),
+            publicKey,
+            signatureBytes,
+          );
+        } catch {
+          signatureMatches = false;
+        }
+      }
+    }
+  } else if (hmacMatch !== null && secrets !== undefined) {
+    // HMAC path: unchanged. When the caller verified with a public
+    // key only, there is no HMAC secret to compare against, so an
+    // `sha256=` signature fails closed here (a scheme/credential
+    // mismatch is a verification failure, never an exception).
+    // The capture group is guaranteed by the regex above, but fail
+    // closed if it is ever absent rather than feeding undefined to
+    // Buffer.from.
+    const hex = hmacMatch[1];
+    if (hex === undefined) return false;
+    const actual = Buffer.from(hex, "hex");
+    for (const secret of secrets) {
+      const expected = Buffer.from(
+        createHmac("sha256", secret).update(bodyString, "utf8").digest(),
+      );
+      // timingSafeEqual throws on length mismatch; a forged 64-hex string that
+      // decodes short (never, given the regex) or long is simply a failure.
+      if (expected.length === actual.length && timingSafeEqual(expected, actual)) {
+        signatureMatches = true;
+        break;
+      }
     }
   }
   if (!signatureMatches) return false;
@@ -1149,7 +1582,11 @@ export const STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS = 60_000;
  * errors, secret rotation via `{ secrets }` still composes, and the
  * legacy `verifySettlementWebhook()` defaults are untouched — receivers
  * that already rely on signature-only verification keep verifying
- * exactly as before. Strict is defense-in-depth only: receivers MUST
+ * exactly as before. Ed25519 credentials (`publicKey` /
+ * `keyResolver` / `keyId`, backlog #1567) pass through the options
+ * spread unchanged, so strict verification works over either signing
+ * path; the single-secret form stays HMAC-only. Strict is
+ * defense-in-depth only: receivers MUST
  * still deduplicate on `eventId` after a successful verify. Mirrors
  * the dataquest `verifyPayoutWebhookStrict` (#1427) with this module's
  * overload shape: a single secret or an options object, and `now` as
@@ -4292,6 +4729,7 @@ const DELIVER_TO_MANY_OPTION_FIELDS = new Set([
 const SETTLEMENT_WEBHOOK_ENDPOINT_FIELDS = new Set([
   "url",
   "secret",
+  "signingKey",
   "retries",
   "backoffMs",
   "timeoutMs",
@@ -4405,6 +4843,13 @@ function assertDeliverOptionValues(
  * transport hint only, NOT covered by the signature, so a receiver must
  * verify the signature and then trust the body's `eventId`, never the
  * header, as the deduplication key.
+ *
+ * An Ed25519-signed webhook (backlog #1567) additionally carries an
+ * `X-Key-Id: <keyId>` header, so the receiver can resolve the signing
+ * key before verifying; HMAC webhooks omit it. Like `X-Event-Id`, it
+ * is a transport-layer hint, not covered by the signature: a receiver
+ * must verify the signature over the raw body and treat a header
+ * value that disagrees with the verified body as untrusted.
  *
  * The request body is byte-identical to what `buildSettlementWebhook`
  * signed, so the receiver can verify it over the raw bytes.
@@ -4545,6 +4990,7 @@ export async function deliverSettlementWebhook(
         timeoutMs,
         fetchImpl,
         signal,
+        webhook.keyId,
       );
     } catch (err) {
       if (signal?.aborted) {
@@ -4624,8 +5070,21 @@ export async function deliverSettlementWebhook(
 export interface SettlementWebhookEndpoint {
   /** Destination URL (http/https), validated per endpoint. */
   url: string;
-  /** This endpoint's signing secret (non-empty string or Buffer). */
-  secret: string | Buffer;
+  /**
+   * This endpoint's signing secret (non-empty string or Buffer).
+   * Exactly one of `secret` and `signingKey` must be present
+   * (backlog #1567): an endpoint with neither fails as its own
+   * per-endpoint result, and one with both fails the same way.
+   */
+  secret?: string | Buffer;
+  /**
+   * This endpoint's Ed25519 signing key (backlog #1567): when
+   * present, this endpoint's copy is Ed25519-signed under this key
+   * (the `secret` must then be absent) and its delivery carries the
+   * key's `keyId` as the `X-Key-Id` header. When absent, the
+   * endpoint uses the HMAC path exactly as before.
+   */
+  signingKey?: SettlementWebhookSigningKey;
   /** Per-endpoint override of the call-level `retries`. */
   retries?: number;
   /** Per-endpoint override of the call-level `backoffMs`. */
@@ -4994,10 +5453,28 @@ export async function deliverSettlementWebhookToMany(
         SETTLEMENT_WEBHOOK_ENDPOINT_FIELDS,
         `cannot deliver settlement webhook to many endpoints: endpoints[${index}]`,
       );
-      assertSecret(endpoint.secret);
+      // Per-endpoint signing-path selection (backlog #1567): exactly
+      // one of the endpoint's HMAC secret and its Ed25519 signing key
+      // must be present. A bad credential is a per-endpoint failure
+      // (thrown here, caught by the handler below), never a
+      // call-level throw — one endpoint's bad key must not block the
+      // others.
+      const endpointSigningKey = endpoint.signingKey;
+      if (endpointSigningKey !== undefined) {
+        if (endpoint.secret !== undefined) {
+          throw new Error(
+            `cannot deliver settlement webhook to many endpoints: endpoints[${index}] pass either 'secret' or 'signingKey', not both`,
+          );
+        }
+        assertSigningKey(endpointSigningKey);
+      } else {
+        assertSecret(endpoint.secret);
+      }
+      const signed = signWebhookBody(body, endpoint.secret, endpointSigningKey);
       const webhook: SettlementWebhook = {
         payload,
-        signature: sign(body, endpoint.secret),
+        signature: signed.signature,
+        ...(signed.keyId !== undefined ? { keyId: signed.keyId } : {}),
       };
       // Compose the deadline with the endpoint's own signal (or the
       // call-level one): a per-endpoint signal override does not
@@ -5138,6 +5615,15 @@ async function postOnce(
   timeoutMs: number,
   fetchImpl: SettlementWebhookFetchImpl,
   externalSignal?: AbortSignal,
+  // Ed25519 key id (backlog #1567): sent as the `X-Key-Id` header
+  // when the webhook was Ed25519-signed, so the receiver can resolve
+  // the right public key before verifying. Absent on the HMAC path
+  // (a shared secret has no key to name) — the header is then omitted
+  // entirely, never sent empty. Like `X-Event-Id`, it is a
+  // transport-layer hint, not covered by the signature: a receiver
+  // must verify the signature over the raw body and treat a header
+  // value that disagrees with the verified body as untrusted.
+  keyId?: string,
 ): Promise<Response> {
   const controller = new AbortController();
   let timedOut = false;
@@ -5171,6 +5657,10 @@ async function postOnce(
         "X-Signature": signature,
         "X-Event-Id": eventId,
         "Idempotency-Key": eventId,
+        // Key identifier for the Ed25519 path only (backlog #1567):
+        // the receiver resolves this id to a public key before
+        // verifying. Omitted on the HMAC path.
+        ...(keyId !== undefined ? { "X-Key-Id": keyId } : {}),
       },
       body,
       signal: controller.signal,

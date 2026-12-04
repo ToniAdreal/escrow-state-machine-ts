@@ -3701,7 +3701,7 @@ async function runFanout() {
 await runFanout();
 for (const [i, endpoint] of FANOUT_ENDPOINTS.entries()) {
   const call = fanoutCalls.find((c) => c.url === endpoint.url);
-  if (!call || !verifySettlementWebhook(call.body, call.signature, endpoint.secret)) {
+  if (!call || !verifySettlementWebhook(call.body, call.signature, endpoint.secret!)) {
     throw new Error(
       `benchmark fixture failed: fan-out endpoint ${i} signature does not verify`,
     );
@@ -3826,7 +3826,7 @@ await runBatchPipelineDelivery();
 for (const endpoint of FANOUT_ENDPOINTS) {
   const mine = batchPipelineCalls.filter((c) => c.url === endpoint.url);
   for (const call of mine) {
-    if (!verifySettlementWebhook(call.body, call.signature, endpoint.secret)) {
+    if (!verifySettlementWebhook(call.body, call.signature, endpoint.secret!)) {
       throw new Error(
         "benchmark fixture failed: batch pipeline endpoint signature does not verify",
       );
@@ -3834,7 +3834,7 @@ for (const endpoint of FANOUT_ENDPOINTS) {
     for (const other of FANOUT_ENDPOINTS) {
       if (
         other.url !== endpoint.url &&
-        verifySettlementWebhook(call.body, call.signature, other.secret)
+        verifySettlementWebhook(call.body, call.signature, other.secret!)
       ) {
         throw new Error(
           "benchmark fixture failed: batch pipeline signature verifies under a foreign secret",
@@ -4764,7 +4764,7 @@ for (const endpoint of FANOUT_JITTER_ENDPOINTS) {
   const call = fanoutJitterCalls.find((c) => c.url === endpoint.url);
   if (
     !call ||
-    !verifySettlementWebhook(call.body, call.signature, endpoint.secret)
+    !verifySettlementWebhook(call.body, call.signature, endpoint.secret!)
   ) {
     throw new Error(
       `benchmark fixture failed: fan-out jitter endpoint ${endpoint.url} signature does not verify`,
@@ -4901,7 +4901,7 @@ for (const endpoint of FANOUT_MAXRETRY_ENDPOINTS) {
   const call = fanoutMaxRetryCalls.find((c) => c.url === endpoint.url);
   if (
     !call ||
-    !verifySettlementWebhook(call.body, call.signature, endpoint.secret)
+    !verifySettlementWebhook(call.body, call.signature, endpoint.secret!)
   ) {
     throw new Error(
       `benchmark fixture failed: fan-out maxRetryDelay endpoint ${endpoint.url} signature does not verify`,
@@ -5628,7 +5628,7 @@ async function runFanoutReceiverFlow(): Promise<void> {
       !verifySettlementWebhook(
         call.body,
         call.signature,
-        FANOUT_ENDPOINTS[i]!.secret,
+        FANOUT_ENDPOINTS[i]!.secret!,
       ) ||
       JSON.parse(call.body).eventId !== eventId ||
       fanoutReceiverDedupes[i]!.checkAndRecord(eventId)
@@ -5654,7 +5654,7 @@ async function runFanoutReceiverFlow(): Promise<void> {
       !verifySettlementWebhook(
         call.body,
         call.signature,
-        FANOUT_ENDPOINTS[i]!.secret,
+        FANOUT_ENDPOINTS[i]!.secret!,
       ) ||
       JSON.parse(call.body).eventId !== eventId ||
       !fanoutReceiverDedupes[i]!.checkAndRecord(eventId)
@@ -5762,7 +5762,7 @@ async function runFanoutRotationDedupeFlow(): Promise<void> {
     return [...fanoutCalls];
   };
   const rotationOpts = (i: number) => ({
-    secrets: [FANOUT_ROTATION_NEW_SECRETS[i]!, FANOUT_ROTATION_ENDPOINTS[i]!.secret],
+    secrets: [FANOUT_ROTATION_NEW_SECRETS[i]!, FANOUT_ROTATION_ENDPOINTS[i]!.secret!],
   });
   // First fan-out: every endpoint's copy verifies under its own
   // [new, old] candidates (signed under old: one failed HMAC trial,
@@ -5951,7 +5951,7 @@ async function runFanoutLimitsDedupe(): Promise<void> {
       !verifySettlementWebhook(
         call.body,
         call.signature,
-        FANOUT_ENDPOINTS[i]!.secret,
+        FANOUT_ENDPOINTS[i]!.secret!,
       ) ||
       JSON.parse(call.body).eventId !== eventId ||
       fanoutLimitsDedupes[i]!.checkAndRecord(eventId)
@@ -5977,7 +5977,7 @@ async function runFanoutLimitsDedupe(): Promise<void> {
       !verifySettlementWebhook(
         call.body,
         call.signature,
-        FANOUT_ENDPOINTS[i]!.secret,
+        FANOUT_ENDPOINTS[i]!.secret!,
       ) ||
       JSON.parse(call.body).eventId !== eventId ||
       !fanoutLimitsDedupes[i]!.checkAndRecord(eventId)

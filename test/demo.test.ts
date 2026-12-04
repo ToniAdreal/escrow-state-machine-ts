@@ -3625,11 +3625,11 @@ test("demo fan-out delivers the main report to every fixed endpoint with a share
   for (const [i, endpoint] of DEMO_FANOUT_ENDPOINTS.entries()) {
     const call = fanoutCalls.find((c) => c.url === endpoint.url);
     assert.ok(call, `missing fan-out call for ${endpoint.url}`);
-    assert.ok(verifySettlementWebhook(call.body, call.signature, endpoint.secret));
+    assert.ok(verifySettlementWebhook(call.body, call.signature, endpoint.secret!));
     for (const [j, other] of DEMO_FANOUT_ENDPOINTS.entries()) {
       if (j === i) continue;
       assert.equal(
-        verifySettlementWebhook(call.body, call.signature, other.secret),
+        verifySettlementWebhook(call.body, call.signature, other.secret!),
         false,
       );
     }

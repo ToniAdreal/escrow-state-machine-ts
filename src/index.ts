@@ -68,6 +68,7 @@ export type {
   SettlementWebhookEndpoint,
   SettlementWebhookEndpointResult,
   SettlementWebhookFetchImpl,
+  SettlementWebhookSigningKey,
   DeliverSettlementWebhookToManyResult,
   SettlementWebhookPayload,
   VerifyWebhookOptions,

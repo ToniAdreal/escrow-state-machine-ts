@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3258 tests, all local
+npm test   # 3272 tests, all local
 ```
 
 ## Quickstart
@@ -1465,6 +1465,39 @@ derived entirely from the audit-backed settlement report. The comparison is
 constant-time (`timingSafeEqual`); malformed signatures fail closed as
 `false`, never throw.
 
+**Ed25519 public-key signing (opt-in).** When receivers verify against a
+published public key instead of a shared secret, pass a signing key
+instead of a secret — the two paths are mutually exclusive:
+
+```ts
+import { generateKeyPairSync } from "node:crypto";
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const { payload, signature, keyId } = buildSettlementWebhook(report, {
+  signingKey: { keyId: "ed-key-2026-12", privateKey },
+});
+// signature is `ed25519=<base64>` (raw 64-byte signature, base64-encoded);
+// delivery sends the keyId as the `X-Key-Id` header.
+const ok = verifySettlementWebhook(rawBody, signature, { publicKey });
+// or resolve per keyId: verifySettlementWebhook(rawBody, signature,
+//   { keyResolver: (id) => keys.get(id), keyId: receivedKeyId });
+```
+
+The signature covers exactly the same canonical body bytes as the HMAC
+path, so a receiver can verify either scheme over the same payload. An
+unknown `keyId` fails closed as `false`, never throws; a `sha256=`
+signature verified with only a public key (or an `ed25519=` signature
+with only a secret) fails closed the same way. `verifySettlementWebhookStrict`
+accepts the same `publicKey` / `keyResolver` / `keyId` options. Key
+distribution is the caller's responsibility: the sender keeps the private
+key and publishes the public key (or its `keyId` → public-key mapping)
+out of band — a public key is not a secret, but a receiver that resolves
+keys from an untrusted directory can be pointed at an attacker's key, so
+the mapping itself must come from a source the receiver trusts. The
+batch build (`buildSettlementWebhooks`) and fan-out delivery
+(`deliverSettlementWebhookToMany`, per-endpoint `signingKey`) accept the
+same opt-in; an endpoint with neither credential fails as its own
+per-endpoint result, never blocking the others.
+
 `releasePath` is present only on `released` payloads: it is the report's
 release path copied verbatim (e.g. `"VERIFY_PASS → RELEASE"` for the normal
 path, `"DISPUTE → ARBITRATE_RELEASE"` for an arbitration release), so a
@@ -1521,7 +1554,7 @@ if (dedupe.checkAndRecord(payload.eventId)) {
 
 For a whole batch, `buildSettlementWebhooks(buildSettlementReports(inputs), { secret })` pipes the batch report results straight into signed webhooks — one `{ escrowId, webhook }` per settled escrow, an `{ escrowId, error }` per failed entry (forwarded untouched, never blocking later entries), a shared secret and `now`, and a distinct `eventId` per settlement via `eventIdFactory` (default `crypto.randomUUID()`), so receivers deduplicating on `eventId` never drop a settlement as an apparent duplicate. A factory bug that repeats an `eventId` is caught in the batch itself: the later report fails as `{ escrowId, error }` with a `duplicate eventId` message, is never signed, and does not block later reports — only successfully signed ids are recorded, so a report whose build fails never claims its id. A repeated `escrowId` in the batch is the one exception to per-entry isolation, mirroring `buildSettlementReports`: it aborts the whole batch with an error naming the duplicate id(s) and produces no webhooks, since two signed webhooks with different `eventId`s for one settlement would look like two different settlements to a receiver deduplicating on `eventId`.
 
-Option typos fail closed on the build side too: `buildSettlementWebhook` and `buildSettlementWebhooks` scan their options against their known keys (`secret`, `now`, `eventId` / `secret`, `now`, `eventIdFactory`) before any signing, and an unknown key throws `cannot build settlement webhook(s): unknown option "<key>"`. A typo'd `secrett` is therefore reported as itself instead of surfacing as a bare `TypeError` on the missing secret, and a typo'd `eventIdFactory` can never silently fall back to the default `randomUUID` factory. A missing or non-string/Buffer `secret` likewise throws a configuration error, never a bare `TypeError`.
+Option typos fail closed on the build side too: `buildSettlementWebhook` and `buildSettlementWebhooks` scan their options against their known keys (`secret`, `signingKey`, `now`, `eventId` / `secret`, `signingKey`, `now`, `eventIdFactory`) before any signing, and an unknown key throws `cannot build settlement webhook(s): unknown option "<key>"`. A typo'd `secrett` is therefore reported as itself instead of surfacing as a bare `TypeError` on the missing secret, and a typo'd `eventIdFactory` can never silently fall back to the default `randomUUID` factory. A missing or non-string/Buffer `secret` likewise throws a configuration error, never a bare `TypeError`.
 
 A hand-built report is validated before it is signed: `buildSettlementWebhook` (and the batch and fan-out paths, which share the same payload builder) checks that the report is an object with a non-empty-string `escrowId`, an `outcome` in the `SettlementOutcome` union (`released`, `refunded`, `expired`, `partially-released`), an object `deposit` with a finite non-negative `deposit`, and an array `parties` whose entries are objects with finite `inflow`/`outflow`/`net`. A malformed report throws a `cannot build settlement webhook: …` configuration error before anything is signed, so it can neither crash the signer with a bare `TypeError` nor ship a signed webhook whose figures are nonsense. Reports built by `buildSettlementReport` always pass this check.
 
@@ -2514,7 +2547,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3258 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3272 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
