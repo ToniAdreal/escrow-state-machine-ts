@@ -1981,6 +1981,30 @@
  *      `remaining` for the same tranche — and pins the terminal
  *      divergence: the reader reports 0 after release while the
  *      tranche helper still reports 6,378 remaining.
+ * 109. arbitration dispatch "split" — `dispatchArbitration(escrow,
+ *      quorum, "split", undefined, { split })` over the same fixed
+ *      DISPUTED escrow prefix as the plain arbitration row (#23)
+ *      and the same threshold-reached 5/9 quorum: the split
+ *      outcome's cost path, the third outcome the refund row
+ *      (#23) and the verified-only row (#107) never exercise.
+ *      The split is the #1449 golden 70/30 division of the locked
+ *      10,630 — creator 744,100 cents, sponsor 318,900 cents —
+ *      the same shares the dispatch tests pin
+ *      (`test/arbitrationSplit.test.ts`) and the
+ *      `settleArbitrationSplitCents` row settles. Every timed
+ *      iteration rebuilds both sides — the escrow via
+ *      `Escrow.fromHistory` from its detached 2-entry prefix and
+ *      the quorum via `createQuorum` approving dao-1..dao-5 on the
+ *      fixed clock — so the reported number INCLUDES that rebuild
+ *      cost and is a conservative lower bound on the dispatch-only
+ *      throughput, the same accounting the plain arbitration row
+ *      uses. One measured op pins the dispatch outcome (RELEASED,
+ *      exactly one appended ARBITRATE_SPLIT entry carrying the
+ *      golden `splitCents` verbatim and the quorum note, and an
+ *      intact hash chain). Outside the timed loop, a split-less
+ *      dispatch and a wrong-sum split (744,100 / 318,899 — one
+ *      cent short of the locked 1,063,000) are pinned to their
+ *      exact errors with the escrow untouched.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -10955,6 +10979,126 @@ function checkDispatchArbitration(): void {
 checkDispatchArbitration();
 
 // ---------------------------------------------------------------------
+// dispatchArbitration "split" fixture (backlog #1595): the same
+// fixed DISPUTED escrow prefix and threshold-reached 5/9 quorum as
+// the plain arbitration row above — the split outcome's cost path,
+// the third outcome the refund row never exercises. The split is
+// the #1449 golden 70/30 division of the locked 10,630 — creator
+// 744,100 cents, sponsor 318,900 cents — the same shares the
+// dispatch tests pin (`test/arbitrationSplit.test.ts`) and the
+// `settleArbitrationSplitCents` row settles. Hand-pinned
+// expectations, written from the documented split semantics in
+// src/stateMachine.ts and src/arbitration.ts — never derived by
+// calling dispatchArbitration itself: the call returns RELEASED,
+// the history grows by exactly one entry, and that entry is
+// ARBITRATE_SPLIT from DISPUTED to RELEASED carrying the golden
+// `splitCents` verbatim and the note
+// "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]" (approvalCount 5
+// over threshold 5, no caller note) at the pinned dispatch
+// timestamp BASE_MS + 2s, and the full hash chain still verifies
+// (the split entry is hash-chained like every other entry).
+// ---------------------------------------------------------------------
+const ARBITRATION_SPLIT_70_30 = { creatorCents: 744100, sponsorCents: 318900 };
+
+function checkDispatchArbitrationSplit(): void {
+  const escrow = Escrow.fromHistory(
+    ARBITRATION_ESCROW_ID,
+    arbitrationPrefix.map((e) => ({ ...e })),
+  );
+  const quorum = runQuorumToThreshold();
+  const historyBefore = escrow.history.length;
+  const state = dispatchArbitration(escrow, quorum, "split", undefined, {
+    at: ARBITRATION_AT,
+    split: ARBITRATION_SPLIT_70_30,
+  });
+  const last = escrow.history[escrow.history.length - 1]!;
+  if (
+    escrow.state !== "RELEASED" ||
+    state !== "RELEASED" ||
+    historyBefore !== arbitrationPrefix.length ||
+    escrow.history.length !== historyBefore + 1 ||
+    last.event !== "ARBITRATE_SPLIT" ||
+    last.from !== "DISPUTED" ||
+    last.to !== "RELEASED" ||
+    last.splitCents?.creatorCents !== ARBITRATION_SPLIT_70_30.creatorCents ||
+    last.splitCents?.sponsorCents !== ARBITRATION_SPLIT_70_30.sponsorCents ||
+    last.note !== "quorum 5/5 [dao-1, dao-2, dao-3, dao-4, dao-5]" ||
+    last.at !== ARBITRATION_AT ||
+    verifyHistoryChain(escrow.history) !== true
+  ) {
+    throw new Error("benchmark self-check failed: dispatchArbitration split");
+  }
+}
+// Pre-check outside the timed loop: the rebuilt disputed escrow and
+// threshold quorum dispatch to the hand-pinned split outcome before
+// any number is reported.
+checkDispatchArbitrationSplit();
+
+function checkDispatchArbitrationSplitMissing(): void {
+  // Split-less twin, pinned once outside the timed loop: a split
+  // without amounts is refused with the exact error and the escrow
+  // is left untouched — the split amounts are the event.
+  const escrow = Escrow.fromHistory(
+    ARBITRATION_ESCROW_ID,
+    arbitrationPrefix.map((e) => ({ ...e })),
+  );
+  const quorum = runQuorumToThreshold();
+  let thrown: unknown;
+  try {
+    dispatchArbitration(escrow, quorum, "split", undefined, {
+      at: ARBITRATION_AT,
+    });
+  } catch (error) {
+    thrown = error;
+  }
+  if (
+    !(thrown instanceof Error) ||
+    thrown.message !==
+      "split is required on ARBITRATE_SPLIT: the split amounts are the event" ||
+    escrow.state !== "DISPUTED" ||
+    escrow.history.length !== arbitrationPrefix.length
+  ) {
+    throw new Error(
+      "benchmark self-check failed: dispatchArbitration split missing amounts",
+    );
+  }
+}
+checkDispatchArbitrationSplitMissing();
+
+function checkDispatchArbitrationSplitWrongSum(): void {
+  // Wrong-sum twin, pinned once outside the timed loop: a split
+  // one cent short of the locked 1,063,000 is refused with the
+  // exact error and the escrow is left untouched — a split divides
+  // the whole balance, so nothing may stay locked.
+  const escrow = Escrow.fromHistory(
+    ARBITRATION_ESCROW_ID,
+    arbitrationPrefix.map((e) => ({ ...e })),
+  );
+  const quorum = runQuorumToThreshold();
+  let thrown: unknown;
+  try {
+    dispatchArbitration(escrow, quorum, "split", undefined, {
+      at: ARBITRATION_AT,
+      split: { creatorCents: 744100, sponsorCents: 318899 },
+    });
+  } catch (error) {
+    thrown = error;
+  }
+  if (
+    !(thrown instanceof Error) ||
+    thrown.message !==
+      "split amounts must equal the locked balance: creator 744100 + sponsor 318899 = 1062999 cents but 1063000 cents are still locked" ||
+    escrow.state !== "DISPUTED" ||
+    escrow.history.length !== arbitrationPrefix.length
+  ) {
+    throw new Error(
+      "benchmark self-check failed: dispatchArbitration split wrong sum",
+    );
+  }
+}
+checkDispatchArbitrationSplitWrongSum();
+
+// ---------------------------------------------------------------------
 // isOverdue fixture: a fixed 4-case corpus judged against one
 // injected fixed instant IS_OVERDUE_NOW = BASE + 90 days (the same
 // screening instant as the watchdog batch). The four escrows are
@@ -17240,6 +17384,12 @@ function benchDispatchArbitration(): number {
   }, ITERATIONS);
 }
 
+function benchDispatchArbitrationSplit(): number {
+  return measure(() => {
+    checkDispatchArbitrationSplit();
+  }, ITERATIONS);
+}
+
 function benchIsOverdue(): number {
   return measure(() => {
     checkIsOverdueCorpus();
@@ -18967,6 +19117,7 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "calculateDeposit (3-shape corpus)", ops: benchCalculateDeposit() },
   { path: "calculateDepositCents (3-shape corpus, integer cents)", ops: benchCalculateDepositCents() },
   { path: "dispatchArbitration (refund, rebuilt fixture)", ops: benchDispatchArbitration() },
+  { path: "dispatchArbitration (split, rebuilt fixture)", ops: benchDispatchArbitrationSplit() },
   { path: "dispatchArbitration requireVerifiedApprovals (refund, mixed quorum, rebuilt fixture)", ops: benchDispatchArbitrationRequireVerifiedApprovals() },
   { path: "isOverdue (4-case corpus)", ops: benchIsOverdue() },
   { path: "setDeadline + clearDeadline (FUNDED escrow write cycle)", ops: benchDeadlineWriteCycle() },
