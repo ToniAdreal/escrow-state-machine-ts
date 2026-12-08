@@ -4081,6 +4081,305 @@ export function parseSettlementReportJson(text: string): SettlementReport {
 }
 
 /**
+ * Canonical JSON for one NDJSON line: object keys sorted recursively,
+ * array order preserved, primitives via `JSON.stringify`. A non-JSON
+ * value (notably `undefined`, which `JSON.stringify` would silently
+ * drop, and a non-finite number, which it would silently turn into
+ * `null`) throws instead of being silently normalized — a line whose
+ * bytes were silently altered would defeat the byte-stability the
+ * NDJSON transport promises (export → import → export yields the
+ * identical string). Same semantics as the quorum signed snapshot's
+ * canonical form.
+ */
+function canonicalJsonForSettlementReports(value: unknown): string {
+  if (value === null) return "null";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value))
+      throw new Error(
+        "cannot render settlement reports as NDJSON: cannot canonicalize a non-finite number",
+      );
+    return JSON.stringify(value);
+  }
+  if (typeof value === "string" || typeof value === "boolean")
+    return JSON.stringify(value);
+  if (Array.isArray(value))
+    return `[${value.map((entry) => canonicalJsonForSettlementReports(entry)).join(",")}]`;
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return `{${keys
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${canonicalJsonForSettlementReports(record[key])}`,
+      )
+      .join(",")}}`;
+  }
+  throw new Error(
+    `cannot render settlement reports as NDJSON: cannot canonicalize a non-JSON value of type ${typeof value}`,
+  );
+}
+
+/**
+ * Envelope fields of one {@link SettlementReportResult} line: exactly
+ * `escrowId` plus exactly one of `report` / `error`. Anything else is
+ * a caller bug or a tampered line, never a result this library minted.
+ */
+const SETTLEMENT_REPORT_RESULT_FIELDS: ReadonlySet<string> = new Set([
+  "escrowId",
+  "report",
+  "error",
+]);
+
+/**
+ * Validate one batch-result envelope: a record with only the
+ * {@link SETTLEMENT_REPORT_RESULT_FIELDS} keys, a non-empty
+ * `escrowId` under the same cap the report builder enforces, exactly
+ * one of `report` / `error`, and — for a failure entry — a non-empty
+ * string `error` (the caught error's message, as
+ * {@link buildSettlementReports} records it). Every failure throws
+ * `<prefix>: …`. No assertion signature: callers keep their own
+ * (narrower) parameter types. The report payload itself is checked by
+ * {@link assertReportShape} / {@link assertReportLedgerArithmetic},
+ * not here.
+ */
+function assertSettlementReportResultEnvelope(
+  result: unknown,
+  prefix: string,
+): asserts result is SettlementReportResult {
+  const fail = (reason: string): never => {
+    throw new Error(`${prefix}: ${reason}`);
+  };
+  if (!isRecord(result)) {
+    fail(
+      `result must be an object { escrowId, report } or { escrowId, error }, got ${result === null ? "null" : Array.isArray(result) ? "array" : typeof result}`,
+    );
+  }
+  // TS 7.0.2 does not narrow on the `never`-returning arrow `fail()`
+  // above (same quirk the keyed-summary work in dataquest hit), so
+  // the record is cast explicitly, as `assertReportShape` does.
+  const r = result as Record<string, unknown>;
+  assertKnownReportFields(prefix, r, SETTLEMENT_REPORT_RESULT_FIELDS);
+  // Direct `throw` here, not the `fail()` arrow: TS 7.0.2 does not
+  // narrow `unknown` across a `never`-returning arrow call, so the
+  // length check below would not see `escrowId` as a string.
+  const escrowId: unknown = r.escrowId;
+  if (typeof escrowId !== "string" || escrowId.length === 0) {
+    throw new Error(`${prefix}: escrowId must be a non-empty string`);
+  }
+  if (escrowId.length > MAX_ESCROW_ID_LENGTH) {
+    throw new Error(
+      `${prefix}: escrowId must be at most ${MAX_ESCROW_ID_LENGTH} characters, got ${escrowId.length}`,
+    );
+  }
+  const hasReport = r.report !== undefined;
+  const hasError = r.error !== undefined;
+  if (hasReport === hasError)
+    fail("result must carry exactly one of report or error");
+  const error: unknown = r.error;
+  if (hasError && (typeof error !== "string" || error.length === 0)) {
+    throw new Error(
+      `${prefix}: error must be a non-empty string when present`,
+    );
+  }
+}
+
+/**
+ * Recompute the ledger arithmetic a {@link SettlementReport} carries
+ * and fail closed when the carried figures disagree with the
+ * recomputation: every party `net` must equal its `inflow − outflow`
+ * at cent precision, and `totalInflow` / `totalOutflow` must equal the
+ * sums over the party ledgers at cent precision. Every figure the
+ * builder mints satisfies this by construction — `ledger()` rounds
+ * `net` from the rounded inflow/outflow, and every branch sets the
+ * totals to `round2` of the party sums (the no-tranche refunded /
+ * expired early return sets them to the deposit, which is exactly
+ * what its four ledgers sum to) — so a report that fails here was
+ * hand-built or tampered with, not built by this library.
+ *
+ * This is deliberately stricter than {@link assertReportShape} (and
+ * than `parseSettlementReportJson`, which accepts any structurally
+ * consistent report): the NDJSON transport is the batch-audit hop,
+ * and a batch file whose ledgers do not add up must fail at the
+ * boundary instead of flowing into `summarizeSettlementReports` as
+ * plausible-looking totals. It is still structural, not a
+ * re-verification of the audit chain — a hand-built report whose
+ * ledgers happen to add up still imports, and chain verification
+ * still belongs to `verifyHistoryChain` over the escrow's own
+ * history. Runs after {@link assertReportShape}, so every field read
+ * here is already known to be a finite number.
+ *
+ * Every failure throws `<prefix>: …`.
+ */
+function assertReportLedgerArithmetic(
+  report: SettlementReport,
+  prefix: string,
+): void {
+  const fail = (reason: string): never => {
+    throw new Error(`${prefix}: ${reason}`);
+  };
+  let inflowSum = 0;
+  let outflowSum = 0;
+  for (const party of report.parties) {
+    if (round2(party.inflow - party.outflow) !== party.net)
+      fail(
+        `party "${party.party}" net ${party.net} does not match inflow ${party.inflow} - outflow ${party.outflow} (recomputed ${round2(party.inflow - party.outflow)})`,
+      );
+    inflowSum = round2(inflowSum + party.inflow);
+    outflowSum = round2(outflowSum + party.outflow);
+  }
+  if (inflowSum !== report.totalInflow)
+    fail(
+      `totalInflow ${report.totalInflow} does not match the sum of party inflows ${inflowSum}`,
+    );
+  if (outflowSum !== report.totalOutflow)
+    fail(
+      `totalOutflow ${report.totalOutflow} does not match the sum of party outflows ${outflowSum}`,
+    );
+}
+
+/**
+ * Export a batch of settlement-report results as NDJSON: one canonical
+ * JSON object per line, line order = batch order — the "one report per
+ * line" counterpart to the history NDJSON (`historyToNdjson` /
+ * `historyFromNdjson`), for shipping a whole day-end batch to a log
+ * pipeline or an auditor instead of one report at a time. A success
+ * entry is `{ escrowId, report }`, a failure entry is
+ * `{ escrowId, error }` — exactly the
+ * {@link SettlementReportResult} shape {@link buildSettlementReports}
+ * returns, so a batch built by the library exports without reshaping.
+ *
+ * Each line is canonical JSON (object keys sorted recursively), so the
+ * export is byte-stable: export → import → export yields the identical
+ * string, whatever key order the caller's objects happened to carry.
+ * Every line ends with `\n`, including the last one. An empty batch
+ * exports to the empty string, the same rule the history NDJSON uses
+ * for an empty history.
+ *
+ * Before serializing, every entry is validated: the envelope by
+ * {@link assertSettlementReportResultEnvelope} and a success entry's
+ * report by {@link assertReportShape} plus the ledger-arithmetic
+ * recomputation — a malformed or internally inconsistent report
+ * throws `cannot render settlement reports as NDJSON: …` instead of
+ * producing a file the import would refuse. The input batch is only
+ * read, never mutated, and the caller keeps its own key order: the
+ * canonical form is computed per line, not by reordering the input.
+ */
+export function settlementReportsToNdjson(
+  results: readonly SettlementReportResult[],
+): string {
+  assertBatchArray("settlementReportsToNdjson", "results", results);
+  if (results.length === 0) return "";
+  const lines: string[] = [];
+  for (const result of results) {
+    assertSettlementReportResultEnvelope(
+      result,
+      "cannot render settlement reports as NDJSON",
+    );
+    if (result.report !== undefined) {
+      assertReportShape(
+        result.report,
+        "cannot render settlement reports as NDJSON",
+      );
+      assertReportLedgerArithmetic(
+        result.report,
+        "cannot render settlement reports as NDJSON",
+      );
+    }
+    lines.push(canonicalJsonForSettlementReports(result));
+  }
+  return lines.join("\n") + "\n";
+}
+
+/**
+ * Parse NDJSON text back into a batch of settlement-report results —
+ * the inverse of {@link settlementReportsToNdjson}, for the receiving
+ * end of the batch-audit hop: an auditor that received a day-end file
+ * gets the typed results back without hand-writing a parser per line.
+ *
+ * Strict in the same way the history NDJSON import is:
+ *  - empty or whitespace-only input throws — unlike an empty batch
+ *    *value*, an empty NDJSON *document* is a truncated or missing
+ *    file, not a file of zero reports (same choice as
+ *    `historyFromNdjson`);
+ *  - a line that is not valid JSON throws naming its 1-based physical
+ *    line number (`invalid ndjson: line 7: not valid JSON`);
+ *  - each parsed line is envelope-checked (unknown fields, a missing
+ *    or overlong `escrowId`, both or neither of `report` / `error`,
+ *    a non-string `error`) and a success line's report goes through
+ *    the same {@link assertReportShape} the JSON renderer applies
+ *    plus the ledger-arithmetic recomputation — a tampered amount
+ *    (a party figure or a total that no longer adds up) throws
+ *    `invalid ndjson: line N: …` instead of being repaired;
+ *  - a repeated `escrowId` throws naming the line — a batch never
+ *    contains two reports for one escrow (the batch builder and the
+ *    summarizer both fail closed on duplicates), so a duplicated
+ *    line would double-count in summaries;
+ *  - CRLF input is accepted: a trailing `\r` is stripped from each
+ *    line before parsing. Blank lines are skipped, and line numbers
+ *    always count physical lines.
+ *
+ * Honest limit, shared with `parseSettlementReportJson`: this is
+ * structural validation plus ledger-arithmetic recomputation only.
+ * Importing a report does not re-verify the audit chain it claims to
+ * summarize — a hand-built document whose ledgers happen to add up
+ * still parses — and chain verification still belongs to
+ * `verifyHistoryChain` over the escrow's own history, not to this
+ * import.
+ *
+ * Pure: the input string is only read, never mutated, and the
+ * returned results are fresh objects (a second parse of the same
+ * text yields independent copies).
+ */
+export function settlementReportsFromNdjson(
+  text: string,
+): SettlementReportResult[] {
+  if (typeof text !== "string") {
+    throw new Error("invalid ndjson: input must be a string");
+  }
+  const values: unknown[] = [];
+  const lineOf: number[] = []; // lineOf[entryIndex] = 1-based line number
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    if (rawLine === undefined) continue;
+    const line = rawLine.replace(/\r$/, "").trim();
+    if (line === "") continue;
+    try {
+      values.push(JSON.parse(line));
+    } catch {
+      throw new Error(`invalid ndjson: line ${i + 1}: not valid JSON`);
+    }
+    lineOf.push(i + 1);
+  }
+  if (values.length === 0) {
+    throw new Error(
+      "invalid ndjson: input is empty (no settlement reports)",
+    );
+  }
+  const seen = new Set<string>();
+  const results: SettlementReportResult[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    const lineNo = lineOf[i] ?? i + 1;
+    const prefix = `invalid ndjson: line ${lineNo}`;
+    assertSettlementReportResultEnvelope(value, prefix);
+    const result = value as SettlementReportResult;
+    if (seen.has(result.escrowId)) {
+      throw new Error(
+        `${prefix}: duplicate escrowId ${JSON.stringify(result.escrowId)} in batch: escrowIds must be unique within a batch (a repeated escrow would produce two identical reports and double-count in summaries)`,
+      );
+    }
+    seen.add(result.escrowId);
+    if (result.report !== undefined) {
+      assertReportShape(result.report, prefix);
+      assertReportLedgerArithmetic(result.report, prefix);
+    }
+    results.push(result);
+  }
+  return results;
+}
+
+/**
  * Render the report as plain human-readable text.
  *
  * Before rendering, the report is shape-checked with the same

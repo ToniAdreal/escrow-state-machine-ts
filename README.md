@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3328 tests, all local
+npm test   # 3346 tests, all local
 ```
 
 ## Quickstart
@@ -2595,9 +2595,38 @@ a hand-built document with consistent fields parses, and chain
 verification still belongs to `verifyHistoryChain` over the escrow's own
 history.
 
+For a whole batch at once — a day-end file for a log pipeline or an
+auditor — `settlementReportsToNdjson(results)` renders one canonical
+JSON object per line (line order = batch order), one line per
+`SettlementReportResult` exactly as `buildSettlementReports` returns
+it: a success line is `{ escrowId, report }`, a failure line is
+`{ escrowId, error }`. Object keys are sorted recursively, so the
+export is byte-stable (export → import → export yields the identical
+string) and an empty batch exports to the empty string. Before
+serializing, every entry is validated — the envelope (unknown fields, a
+missing or overlong `escrowId`, both or neither of `report` / `error`,
+a non-string `error`) and a success entry's report by the same shape
+check the JSON renderer applies — so a malformed report throws
+`cannot render settlement reports as NDJSON: …` instead of producing a
+file the import would refuse. `settlementReportsFromNdjson(text)` is
+the inverse, strict the way the history NDJSON import is: empty input
+throws, a non-JSON line throws naming its 1-based physical line number
+(blank lines skipped, CRLF accepted), each line is envelope-checked and
+its report shape-checked, a repeated `escrowId` throws (a batch never
+contains two reports for one escrow, or summaries would double-count),
+and — beyond the single-report JSON import — the import recomputes the
+ledger arithmetic: every party `net` must equal its `inflow − outflow`
+and the totals must equal the sums over the party ledgers, so a line
+whose amount was tampered with throws `invalid ndjson: line N: …`
+instead of flowing into a summary as plausible-looking totals. That
+recomputation is still structural, not a re-verification of the audit
+chain: a hand-built document whose ledgers happen to add up still
+parses, and chain verification still belongs to `verifyHistoryChain`
+over the escrow's own history.
+
 ## Reproducibility
 
-`npm test` runs 3328 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3346 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
