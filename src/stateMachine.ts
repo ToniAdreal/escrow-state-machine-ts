@@ -3052,6 +3052,38 @@ export function stateAtFromHistory(
 }
 
 /**
+ * Standalone event-sourced replay: the final state of a bare audit log,
+ * without rebuilding the escrow. The log is validated with the same
+ * `parseEscrowHistory` checklist `fromHistory` applies — seq from 1
+ * with no gaps, from/to chain continuous, legal edges, canonical
+ * timestamps, and a fully chained history's hash chain re-verified
+ * (with `opts.auditKey` when the chain is keyed) — so a broken log
+ * throws `invalid snapshot: …` instead of returning a guessed state.
+ * An empty history replays to `"CREATED"` (the genesis state, the same
+ * state an empty log rebuilds to via `Escrow.fromHistory`).
+ *
+ * Division of labour with the neighbouring readers: `replay` answers
+ * only "where did this log end" (the last entry's `to`); use
+ * `stateAtFromHistory` for time travel ("where was it at a moment")
+ * and `Escrow.fromHistory` when a live, dispatchable escrow is what
+ * the receiving end needs. Pure: reads the log, never mutates it, and
+ * returns a bare state string — the caller keeps the (detached,
+ * validated) entries only if it asks `parseEscrowHistory` for them.
+ *
+ *   replay(log); // => "VERIFIED" (last entry's `to`)
+ *   replay([]); // => "CREATED"
+ */
+export function replay(
+  history: unknown,
+  opts?: { auditKey?: AuditKey },
+): EscrowState {
+  const entries = parseEscrowHistory(history, opts?.auditKey);
+  return entries.length === 0
+    ? "CREATED"
+    : entries[entries.length - 1]!.to;
+}
+
+/**
  * Chain a parsed history: entries that already carry a chain pass
  * through untouched (the parser verified them); a fully hashless legacy
  * history gets its chain computed deterministically from the genesis

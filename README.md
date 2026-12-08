@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3305 tests, all local
+npm test   # 3320 tests, all local
 ```
 
 ## Quickstart
@@ -1037,7 +1037,12 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   state the escrow was in at a moment — the `to` of the last entry at or
   before it (inclusive boundary, a time before the first entry returns
   `CREATED`); a keyed chain needs its `auditKey`, and a broken chain
-  throws instead of returning a guessed state.
+  throws instead of returning a guessed state. The final state alone
+  is cheaper still: `replay(log, { auditKey })` (`src/stateMachine.ts`)
+  returns the last entry's `to` — `"CREATED"` for an empty log — under
+  the same validation checklist, so a caller that only needs the
+  outcome (a watchdog verdict, a settlement gate) never builds an
+  escrow it will throw away.
 - NDJSON audit-log streaming: `historyToNdjson(history | escrow)` /
   `historyFromNdjson(text)` (`src/ndjson.ts`) export and import *only
   the audit log* — one canonical JSON entry per line, line order =
@@ -2582,7 +2587,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3305 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3320 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
