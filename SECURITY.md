@@ -167,7 +167,14 @@ approvals (`approveSigned()`) and opt-in webhook signing/verification
   `cannot verify settlement webhook: …`, as does a caller-supplied
   `publicKey` that is not an Ed25519 public key. A bad `keyResolver`
   return, by contrast, fails closed as `false` — the resolver is
-  untrusted input, not caller configuration.
+  untrusted input, not caller configuration. Opt-in key-id pinning
+  (backlog #1619): pass `{ expectedKeyId }` to pin the one signing
+  key the receiver accepts on the Ed25519 path — after the signature
+  matches, a `keyId` that differs from the pin (or a missing one)
+  returns `false`, so a sender holding two registered keys cannot
+  have either one accepted; the pin compares the observed header
+  value, not the key the resolver returned. The HMAC path has no
+  key id to bind and is unaffected.
   **Signatures don't expire on their own:** without the opt-in
   `maxAgeMs`, a legitimately-signed payload from a year ago still verifies.
   Pass `VerifyWebhookOptions.maxAgeMs` to fail-closed reject payloads older

@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3320 tests, all local
+npm test   # 3328 tests, all local
 ```
 
 ## Quickstart
@@ -1499,7 +1499,15 @@ The signature covers exactly the same canonical body bytes as the HMAC
 path, so a receiver can verify either scheme over the same payload. An
 unknown `keyId` fails closed as `false`, never throws; a `sha256=`
 signature verified with only a public key (or an `ed25519=` signature
-with only a secret) fails closed the same way. `verifySettlementWebhookStrict`
+with only a secret) fails closed the same way. Opt-in key pinning: pass
+`{ expectedKeyId: "ed-key-2026-12" }` to pin the one signing key this
+receiver accepts — after the signature matches on the Ed25519 path, the
+webhook's `keyId` (the `X-Key-Id` header value, passed as `keyId`) must
+equal it, or verification returns `false`; a missing `keyId` fails closed
+the same way, so a sender holding two registered keys cannot have either
+one accepted. With `{ publicKey }`, pass the observed header value as
+`keyId` alongside the pin. The HMAC path has no key id to bind and is
+unaffected. `verifySettlementWebhookStrict`
 accepts the same `publicKey` / `keyResolver` / `keyId` options.
 
 **Dual credentials for an HMAC → Ed25519 migration (opt-in).** While
@@ -1527,7 +1535,9 @@ signatures that must both pass, and never a double signature. The
 single-secret overload (a bare string/Buffer third argument) does not
 compose with an Ed25519 shape; the migration shape is always the
 rotation list. `verifySettlementWebhookStrict` passes dual credentials
-through unchanged, with its three gates on by default. Key
+through unchanged, with its three gates on by default. The
+`expectedKeyId` pin binds the Ed25519 leg of a dual call the same way
+(the HMAC leg has no key id to bind and is unaffected). Key
 distribution is the caller's responsibility: the sender keeps the private
 key and publishes the public key (or its `keyId` → public-key mapping)
 out of band — a public key is not a secret, but a receiver that resolves
@@ -2587,7 +2597,7 @@ history.
 
 ## Reproducibility
 
-`npm test` runs 3320 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3328 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
