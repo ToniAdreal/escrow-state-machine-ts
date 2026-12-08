@@ -324,6 +324,12 @@ import {
   DEMO_RETRY_AFTER_DELIVERY_HINT_MS,
   DEMO_RETRY_AFTER_DELIVERY_SCRIPTED_STATUSES,
   DEMO_RETRY_AFTER_DELIVERY_URL,
+  DEMO_RECORDED_SLEEP_BACKOFF_MS,
+  DEMO_RECORDED_SLEEP_DELIVERY_URL,
+  DEMO_RECORDED_SLEEP_MAX_RETRY_DELAY_MS,
+  DEMO_RECORDED_SLEEP_RETRY_AFTER,
+  DEMO_RECORDED_SLEEP_RETRY_AFTER_MS,
+  DEMO_RECORDED_SLEEP_SCRIPTED_STATUSES,
   DEMO_RETRY_AFTER_NOW_MS,
   DEMO_ROLE_POLICY,
   DEMO_ROLE_POLICY_ARBITRATE_AT,
@@ -8683,7 +8689,7 @@ test("demo shows 429 Retry-After delivery: deliverSettlementWebhook parses the p
   // no later code can observe either fake.
   assert.equal(globalThis.fetch, originalFetch);
   // The segment follows the single-target delivery
-  // segment and precedes the closing dedupe-snapshot
+  // segment and precedes the recorded-sleep delivery
   // segment; it prints its lines verbatim, and its
   // wire-check line is the segment's last line.
   const retryAt = text.indexOf(
@@ -8709,7 +8715,7 @@ test("demo shows 429 Retry-After delivery: deliverSettlementWebhook parses the p
       "429 Retry-After webhook delivery (deliverSettlementWebhook via scripted fake fetch, zero network):",
     ),
     lines.indexOf(
-      "Dedupe snapshot persistence (SettlementEventDedupe exportSnapshot / restore across a restart):",
+      "Recorded-sleep webhook delivery (deliverSettlementWebhook with an injected sleepImpl — the retry wait is observed, not waited):",
     ) - 1,
   );
   assert.equal(
@@ -8725,7 +8731,7 @@ test("demo 429 Retry-After delivery segment is deterministic: two runs print byt
         "429 Retry-After webhook delivery (deliverSettlementWebhook via scripted fake fetch, zero network):",
       ),
       ls.indexOf(
-        "Dedupe snapshot persistence (SettlementEventDedupe exportSnapshot / restore across a restart):",
+        "Recorded-sleep webhook delivery (deliverSettlementWebhook with an injected sleepImpl — the retry wait is observed, not waited):",
       ) - 1,
     );
   const a = await runDemo();
@@ -8744,6 +8750,180 @@ test("demo 429 Retry-After delivery segment is deterministic: two runs print byt
   assert.equal(
     a.retryAfterDeliverySignatureVerified,
     b.retryAfterDeliverySignatureVerified,
+  );
+});
+
+test("demo shows recorded-sleep delivery: deliverSettlementWebhook with an injected sleepImpl observes the clamped Retry-After wait and retries to success", async () => {
+  const {
+    webhook,
+    recordedSleepDeliveryResult,
+    recordedSleepDeliverySleeps,
+    recordedSleepDeliveryCalls,
+    recordedSleepDeliverySignatureVerified,
+    lines,
+  } = await runDemo();
+  const text = lines.join("\n");
+
+  // Hand-pinned expectations — written out here from the
+  // documented deliverSettlementWebhook() semantics in
+  // src/webhooks.ts, never derived by calling the delivery
+  // to produce them. test/deliverSettlementWebhookSleepImpl
+  // .test.ts pins the same clamp through a recording sleep
+  // independently (a 429 with Retry-After: 30, clamped to
+  // maxRetryDelayMs 5000, records exactly [5000]).
+  assert.deepEqual(DEMO_RECORDED_SLEEP_SCRIPTED_STATUSES, [429, 200]);
+  assert.equal(DEMO_RECORDED_SLEEP_RETRY_AFTER, "30");
+  assert.equal(DEMO_RECORDED_SLEEP_RETRY_AFTER_MS, 30_000);
+  assert.equal(DEMO_RECORDED_SLEEP_MAX_RETRY_DELAY_MS, 5_000);
+  assert.equal(DEMO_RECORDED_SLEEP_BACKOFF_MS, 100);
+  assert.deepEqual(recordedSleepDeliveryResult, { status: 200, attempts: 2 });
+  assert.deepEqual(recordedSleepDeliverySleeps, [5_000]);
+  // Independent cross-check: parsing the pinned hint
+  // directly reproduces the same milliseconds — the demo
+  // segment is not self-certifying.
+  assert.equal(parseRetryAfter(DEMO_RECORDED_SLEEP_RETRY_AFTER), 30_000);
+  assert.equal(recordedSleepDeliveryCalls.length, 2);
+  for (const call of recordedSleepDeliveryCalls) {
+    assert.equal(call.url, DEMO_RECORDED_SLEEP_DELIVERY_URL);
+    assert.equal(call.method, "POST");
+    assert.equal(call.body, JSON.stringify(webhook.payload));
+    assert.equal(call.signature, webhook.signature);
+  }
+  assert.equal(recordedSleepDeliverySignatureVerified, true);
+  assert.equal(
+    verifySettlementWebhook(
+      recordedSleepDeliveryCalls[1]!.body,
+      recordedSleepDeliveryCalls[1]!.signature,
+      DEMO_WEBHOOK_SECRET,
+    ),
+    true,
+  );
+  // Independent cross-check: a fresh scripted fetch
+  // through the library entry point reproduces the same
+  // shape — a 429 carrying the pinned hint, the recording
+  // sleep receiving exactly the clamped wait, retried once
+  // to a 200. The probe restores the global fetch in the
+  // finally, exactly like the demo.
+  const probeCalls: Array<{ body: string; signature: string }> = [];
+  const probeSleeps: number[] = [];
+  const probeFetch: typeof fetch = async (_input, init) => {
+    probeCalls.push({
+      body: String(init?.body ?? ""),
+      signature: String(
+        new Headers(init?.headers).get("x-signature") ?? "",
+      ),
+    });
+    const status = probeCalls.length === 1 ? 429 : 200;
+    return new Response(status === 200 ? "{}" : "rate limited", {
+      status,
+      headers:
+        status === 429
+          ? { "retry-after": DEMO_RECORDED_SLEEP_RETRY_AFTER }
+          : { "content-type": "application/json" },
+    });
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = probeFetch;
+  let probeResult;
+  try {
+    probeResult = await deliverSettlementWebhook(
+      DEMO_RECORDED_SLEEP_DELIVERY_URL,
+      webhook,
+      {
+        sleepImpl: async (ms: number) => {
+          probeSleeps.push(ms);
+        },
+        backoffMs: DEMO_RECORDED_SLEEP_BACKOFF_MS,
+        maxRetryDelayMs: DEMO_RECORDED_SLEEP_MAX_RETRY_DELAY_MS,
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.deepEqual(probeResult, { status: 200, attempts: 2 });
+  assert.deepEqual(probeSleeps, [5_000]);
+  assert.equal(probeCalls.length, 2);
+  assert.equal(probeCalls[0]!.body, probeCalls[1]!.body);
+  assert.equal(
+    verifySettlementWebhook(
+      probeCalls[1]!.body,
+      probeCalls[1]!.signature,
+      DEMO_WEBHOOK_SECRET,
+    ),
+    true,
+  );
+  // Global fetch restored by both the probe and the demo:
+  // no later code can observe either fake.
+  assert.equal(globalThis.fetch, originalFetch);
+  // The segment follows the 429 Retry-After delivery
+  // segment and precedes the closing dedupe-snapshot
+  // segment; it prints its lines verbatim, and its
+  // wire-check line is the segment's last line.
+  const recordedAt = text.indexOf(
+    "Recorded-sleep webhook delivery (deliverSettlementWebhook with an injected sleepImpl — the retry wait is observed, not waited):",
+  );
+  assert.ok(
+    recordedAt >
+      text.indexOf(
+        "429 Retry-After webhook delivery (deliverSettlementWebhook via scripted fake fetch, zero network):",
+      ),
+    "recorded-sleep delivery segment must follow the 429 Retry-After delivery segment",
+  );
+  for (const line of [
+    `  endpoint: ${DEMO_RECORDED_SLEEP_DELIVERY_URL} — the main escrow's signed webhook (eventId ${DEMO_WEBHOOK_EVENT_ID}) delivered alone against a rate-limiting endpoint, with a recording sleepImpl instead of the default setTimeout sleep`,
+    `  attempt 1: scripted 429 with Retry-After: ${DEMO_RECORDED_SLEEP_RETRY_AFTER} (parsed hint ${DEMO_RECORDED_SLEEP_RETRY_AFTER_MS} ms, clamped to maxRetryDelayMs ${DEMO_RECORDED_SLEEP_MAX_RETRY_DELAY_MS}) -> recorded sleep: [5000] ms (the recording sleepImpl received exactly the clamped hint — exponential backoff, here backoffMs ${DEMO_RECORDED_SLEEP_BACKOFF_MS}, never ran, and nothing really waited)`,
+    "  delivery: status 200, attempts 2 (the retry after the recorded wait succeeded)",
+    "  wire check: 2 captured POSTs, bodies byte-identical across attempts and equal to the signed payload body; the X-Signature the endpoint received on the re-delivery verifies over the captured body: verifySettlementWebhook: ok",
+  ]) {
+    assert.ok(text.includes(line), `missing recorded-sleep line: ${line}`);
+  }
+  const recordedSegment = lines.slice(
+    lines.indexOf(
+      "Recorded-sleep webhook delivery (deliverSettlementWebhook with an injected sleepImpl — the retry wait is observed, not waited):",
+    ),
+    lines.indexOf(
+      "Dedupe snapshot persistence (SettlementEventDedupe exportSnapshot / restore across a restart):",
+    ) - 1,
+  );
+  assert.equal(
+    recordedSegment[recordedSegment.length - 1],
+    "  wire check: 2 captured POSTs, bodies byte-identical across attempts and equal to the signed payload body; the X-Signature the endpoint received on the re-delivery verifies over the captured body: verifySettlementWebhook: ok",
+  );
+});
+
+test("demo recorded-sleep delivery segment is deterministic: two runs print byte-identical delivery lines", async () => {
+  const segment = (ls: string[]) =>
+    ls.slice(
+      ls.indexOf(
+        "Recorded-sleep webhook delivery (deliverSettlementWebhook with an injected sleepImpl — the retry wait is observed, not waited):",
+      ),
+      ls.indexOf(
+        "Dedupe snapshot persistence (SettlementEventDedupe exportSnapshot / restore across a restart):",
+      ) - 1,
+    );
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  // Header + the endpoint line + the attempt line + the
+  // delivery line + the wire-check line; every value is
+  // derived from the fixed fixtures and the scripted
+  // statuses alone (the recording sleep resolves
+  // immediately, so no real time enters), and no
+  // normalization is needed.
+  assert.equal(segA.length, 5);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(
+    a.recordedSleepDeliveryResult,
+    b.recordedSleepDeliveryResult,
+  );
+  assert.deepEqual(
+    a.recordedSleepDeliverySleeps,
+    b.recordedSleepDeliverySleeps,
+  );
+  assert.deepEqual(a.recordedSleepDeliveryCalls, b.recordedSleepDeliveryCalls);
+  assert.equal(
+    a.recordedSleepDeliverySignatureVerified,
+    b.recordedSleepDeliverySignatureVerified,
   );
 });
 
@@ -8835,7 +9015,7 @@ test("demo shows dedupe snapshot persistence: recorded ids survive a JSON round-
       ),
     ),
   );
-  // The segment follows the 429 Retry-After delivery
+  // The segment follows the recorded-sleep delivery
   // segment and precedes the dedupe-clear segment; it
   // prints its lines verbatim (only the snapshot version
   // and entry count — never a full entry line), and its
@@ -8846,9 +9026,9 @@ test("demo shows dedupe snapshot persistence: recorded ids survive a JSON round-
   assert.ok(
     snapshotAt >
       text.indexOf(
-        "429 Retry-After webhook delivery (deliverSettlementWebhook via scripted fake fetch, zero network):",
+        "Recorded-sleep webhook delivery (deliverSettlementWebhook with an injected sleepImpl — the retry wait is observed, not waited):",
       ),
-    "dedupe snapshot segment must follow the 429 Retry-After delivery segment",
+    "dedupe snapshot segment must follow the recorded-sleep delivery segment",
   );
   for (const line of [
     `  source dedupe (fixed clock ${DEMO_WEBHOOK_AT}, TTL ${DEMO_DEDUPE_TTL_MS} ms): eventId ${DEMO_DEDUPE_SNAPSHOT_EVENT_IDS[0]} — checkAndRecord: false (new event), again: true (duplicate); eventId ${DEMO_DEDUPE_SNAPSHOT_EVENT_IDS[1]} — checkAndRecord: false (new event), again: true (duplicate)`,

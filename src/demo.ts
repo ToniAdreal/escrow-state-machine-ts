@@ -390,6 +390,24 @@
  * `X-Signature` verifies over that body under the demo
  * secret; all sides are asserted outside the printing
  * against hand-pinned expectations.
+ * The demo then shows a recorded-sleep delivery
+ * segment: the same signed webhook is delivered once
+ * more with `deliverSettlementWebhook()` alone, this
+ * time with a recording `sleepImpl` injected instead
+ * of the default `setTimeout` sleep — the fake
+ * `fetch` answers 429 with a pinned `Retry-After: 30`
+ * header on the first attempt and 200 on the second,
+ * and the recording sleep receives exactly the parsed
+ * 30,000 ms hint clamped by `maxRetryDelayMs: 5000`
+ * to 5,000 ms (the exponential backoff, here
+ * `backoffMs: 100`, never runs), so the retry wait is
+ * observed rather than waited and nothing really
+ * waits; the delivery resolves `{status: 200,
+ * attempts: 2}` and the re-delivered body is
+ * byte-identical to the first attempt's with its
+ * `X-Signature` verifying under the demo secret; all
+ * sides are asserted outside the printing against
+ * hand-pinned expectations.
  * The demo then shows a dedupe snapshot
  * persistence segment: a fresh `SettlementEventDedupe`
  * on a fixed clock records two fixed eventIds (each new
@@ -2238,6 +2256,54 @@ export const DEMO_RETRY_AFTER_DELIVERY_HINT = "120";
 export const DEMO_RETRY_AFTER_DELIVERY_HINT_MS = 120_000;
 export const DEMO_RETRY_AFTER_DELIVERY_SCRIPTED_STATUSES: readonly number[] =
   [429, 200];
+
+/**
+ * Recorded-sleep delivery fixtures for the closing
+ * segment after the 429 Retry-After delivery: the main
+ * escrow's already-built signed webhook is delivered
+ * alone once more, to ONE fixed endpoint whose scripted
+ * fake answers 429 — carrying the pinned
+ * {@link DEMO_RECORDED_SLEEP_RETRY_AFTER} header — on
+ * attempt 1 and 200 on attempt 2, with a recording
+ * `sleepImpl` injected so the retry wait is observed
+ * rather than waited. Hand-pinned expectations —
+ * written from the documented
+ * `deliverSettlementWebhook()` semantics in
+ * src/webhooks.ts (a 429 is retried; `retryDelayMs`
+ * parses the `Retry-After` hint through
+ * `parseRetryAfter` and clamps it with `Math.min` to
+ * `maxRetryDelayMs` before the sleep — injected or
+ * default — waits; delay-seconds "30" parses to
+ * 30,000 ms), never derived by calling the delivery
+ * itself, and cross-checked against
+ * test/deliverSettlementWebhookSleepImpl.test.ts, which
+ * pins the same clamp through a recording sleep:
+ * - the result is exactly `{status: 200, attempts: 2}`
+ * - the recording sleep receives exactly `[5000]` —
+ *   the parsed 30,000 ms hint clamped to
+ *   `maxRetryDelayMs: 5000`; the exponential backoff
+ *   (`backoffMs: 100`) never runs
+ * - exactly 2 requests are captured, both POSTs to
+ *   {@link DEMO_RECORDED_SLEEP_DELIVERY_URL}, bodies
+ *   byte-identical to each other and to the canonical
+ *   body of the demo webhook, and the captured
+ *   `X-Signature` equals the webhook's signature and
+ *   verifies over the captured body under
+ *   {@link DEMO_WEBHOOK_SECRET}
+ * The endpoint is an example.com URL that is never
+ * really fetched (scripted fake on `globalThis` for
+ * this segment only, the original restored afterwards,
+ * the same seam the 429 segment uses).
+ */
+export const DEMO_RECORDED_SLEEP_DELIVERY_URL =
+  "https://hooks.example.com/settlement-recorded-sleep";
+export const DEMO_RECORDED_SLEEP_RETRY_AFTER = "30";
+export const DEMO_RECORDED_SLEEP_RETRY_AFTER_MS = 30_000;
+export const DEMO_RECORDED_SLEEP_MAX_RETRY_DELAY_MS = 5_000;
+export const DEMO_RECORDED_SLEEP_BACKOFF_MS = 100;
+export const DEMO_RECORDED_SLEEP_SCRIPTED_STATUSES: readonly number[] = [
+  429, 200,
+];
 
 /**
  * Dedupe snapshot-persistence fixtures for the final
@@ -5108,6 +5174,43 @@ export interface DemoResult {
    * attempt's captured raw body under the demo secret.
    */
   retryAfterDeliverySignatureVerified: boolean;
+  /**
+   * Result of delivering the main escrow's signed webhook
+   * alone to {@link DEMO_RECORDED_SLEEP_DELIVERY_URL} with
+   * `deliverSettlementWebhook()` and a recording `sleepImpl`:
+   * exactly `{status: 200, attempts: 2}` — the scripted endpoint
+   * answered 429 (with the pinned `Retry-After` hint) first, so
+   * the delivery succeeded only after the recorded wait.
+   */
+  recordedSleepDeliveryResult: WebhookDeliveryResult;
+  /**
+   * The waits the recording `sleepImpl` observed during the
+   * recorded-sleep delivery, in call order: exactly
+   * `[5000]` — the parsed 30,000 ms hint clamped by
+   * `maxRetryDelayMs: 5000`; the exponential backoff
+   * (`backoffMs: 100`) never ran.
+   */
+  recordedSleepDeliverySleeps: readonly number[];
+  /**
+   * The requests the scripted fake fetch captured during
+   * the recorded-sleep delivery, in call order: exactly 2,
+   * both POSTs to {@link DEMO_RECORDED_SLEEP_DELIVERY_URL}
+   * with byte-identical bodies (the canonical body of the
+   * demo webhook) and the webhook's signature in
+   * `x-signature`.
+   */
+  recordedSleepDeliveryCalls: Array<{
+    url: string;
+    method: string;
+    body: string;
+    signature: string;
+  }>;
+  /**
+   * True when the `X-Signature` header captured on the
+   * re-delivered (successful) attempt verifies over that
+   * attempt's captured raw body under the demo secret.
+   */
+  recordedSleepDeliverySignatureVerified: boolean;
   /**
    * The final closing segment's source dedupe, after both
    * fixed ids were recorded twice (new, then duplicate):
@@ -12425,6 +12528,122 @@ export async function runDemo(): Promise<DemoResult> {
     `  wire check: ${retryAfterDeliveryCalls.length} captured POSTs, bodies byte-identical across attempts and equal to the signed payload body; the X-Signature the endpoint received on the re-delivery verifies over the captured body: verifySettlementWebhook: ${retryAfterDeliverySignatureVerified ? "ok" : "FAILED"}`,
   );
 
+  // --- Recorded-sleep delivery: deliverSettlementWebhook + sleepImpl (closing) ---
+  // The 429 segment above proves the hint is parsed and
+  // clamped — but only by the wait it did NOT take (the
+  // clamp to zero). Nothing so far has ever OBSERVED a
+  // retry wait: the default sleep is a real `setTimeout`,
+  // invisible to the caller. Here the same signed
+  // webhook is delivered alone once more, through a
+  // scripted fake fetch installed on `globalThis` for
+  // this segment only (the original is restored in the
+  // `finally`), with a recording `sleepImpl` injected:
+  // attempt 1 answers 429 carrying the pinned
+  // `Retry-After` hint, the recording sleep receives
+  // exactly the parsed hint clamped by
+  // `maxRetryDelayMs: 5000` to 5,000 ms — the
+  // exponential backoff (`backoffMs: 100`) never runs —
+  // and attempt 2 answers 200, so the delivery
+  // resolves `{status: 200, attempts: 2}` with zero
+  // real waiting. Hand-pinned expectations (see the
+  // fixture comment above), asserted HERE, outside the
+  // printing: the recorded sleeps are exactly `[5000]`,
+  // exactly 2 requests are captured, both POSTs to the
+  // pinned URL carrying byte-identical bodies equal to
+  // the canonical body of the demo webhook, and the
+  // re-delivered attempt's X-Signature equals the
+  // webhook's signature and verifies over the captured
+  // body under the demo secret — a delivery that waited
+  // on the unclamped hint, ran the backoff instead, or
+  // altered the body between attempts would fail (or
+  // visibly stall) the demo itself. Zero network, zero
+  // real waiting, no wall clock.
+  const recordedSleepDeliverySleeps: number[] = [];
+  const recordedSleepDeliveryCalls: Array<{
+    url: string;
+    method: string;
+    body: string;
+    signature: string;
+  }> = [];
+  const recordedSleepDeliveryFetch: typeof fetch = async (input, init) => {
+    recordedSleepDeliveryCalls.push({
+      url: String(input),
+      method: String(init?.method ?? ""),
+      body: String(init?.body ?? ""),
+      signature: String(
+        new Headers(init?.headers).get("x-signature") ?? "",
+      ),
+    });
+    const status =
+      DEMO_RECORDED_SLEEP_SCRIPTED_STATUSES[
+        Math.min(
+          recordedSleepDeliveryCalls.length - 1,
+          DEMO_RECORDED_SLEEP_SCRIPTED_STATUSES.length - 1,
+        )
+      ]!;
+    return new Response(status === 200 ? "{}" : "rate limited", {
+      status,
+      headers:
+        status === 429
+          ? { "retry-after": DEMO_RECORDED_SLEEP_RETRY_AFTER }
+          : { "content-type": "application/json" },
+    });
+  };
+  const originalFetchForRecordedSleep = globalThis.fetch;
+  let recordedSleepDeliveryResult: WebhookDeliveryResult;
+  globalThis.fetch = recordedSleepDeliveryFetch;
+  try {
+    recordedSleepDeliveryResult = await deliverSettlementWebhook(
+      DEMO_RECORDED_SLEEP_DELIVERY_URL,
+      webhook,
+      {
+        sleepImpl: async (ms: number) => {
+          recordedSleepDeliverySleeps.push(ms);
+        },
+        backoffMs: DEMO_RECORDED_SLEEP_BACKOFF_MS,
+        maxRetryDelayMs: DEMO_RECORDED_SLEEP_MAX_RETRY_DELAY_MS,
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetchForRecordedSleep;
+  }
+  const recordedSleepDeliveryFinalCall =
+    recordedSleepDeliveryCalls[recordedSleepDeliveryCalls.length - 1];
+  const recordedSleepDeliverySignatureVerified =
+    recordedSleepDeliveryFinalCall !== undefined &&
+    verifySettlementWebhook(
+      recordedSleepDeliveryFinalCall.body,
+      recordedSleepDeliveryFinalCall.signature,
+      DEMO_WEBHOOK_SECRET,
+    );
+  if (
+    recordedSleepDeliveryResult.status !== 200 ||
+    recordedSleepDeliveryResult.attempts !== 2 ||
+    JSON.stringify(recordedSleepDeliverySleeps) !==
+      JSON.stringify([DEMO_RECORDED_SLEEP_MAX_RETRY_DELAY_MS]) ||
+    recordedSleepDeliveryCalls.length !== 2 ||
+    recordedSleepDeliveryCalls.some(
+      (call) =>
+        call.url !== DEMO_RECORDED_SLEEP_DELIVERY_URL ||
+        call.method !== "POST" ||
+        call.body !== JSON.stringify(webhook.payload) ||
+        call.signature !== webhook.signature,
+    ) ||
+    !recordedSleepDeliverySignatureVerified
+  ) {
+    throw new Error(
+      "demo fixture broken: deliverSettlementWebhook recorded-sleep delivery does not match the pinned shape (scripted 429 with the pinned Retry-After hint then 200, recording sleepImpl must receive exactly the hint clamped to maxRetryDelayMs 5000, result {status: 200, attempts: 2}, two POSTs with byte-identical signed bodies, captured X-Signature verifiable under the demo secret)",
+    );
+  }
+  lines.push(
+    "",
+    "Recorded-sleep webhook delivery (deliverSettlementWebhook with an injected sleepImpl — the retry wait is observed, not waited):",
+    `  endpoint: ${DEMO_RECORDED_SLEEP_DELIVERY_URL} — the main escrow's signed webhook (eventId ${webhook.payload.eventId}) delivered alone against a rate-limiting endpoint, with a recording sleepImpl instead of the default setTimeout sleep`,
+    `  attempt 1: scripted 429 with Retry-After: ${DEMO_RECORDED_SLEEP_RETRY_AFTER} (parsed hint ${DEMO_RECORDED_SLEEP_RETRY_AFTER_MS} ms, clamped to maxRetryDelayMs ${DEMO_RECORDED_SLEEP_MAX_RETRY_DELAY_MS}) -> recorded sleep: [${recordedSleepDeliverySleeps.join(", ")}] ms (the recording sleepImpl received exactly the clamped hint — exponential backoff, here backoffMs ${DEMO_RECORDED_SLEEP_BACKOFF_MS}, never ran, and nothing really waited)`,
+    `  delivery: status ${recordedSleepDeliveryResult.status}, attempts ${recordedSleepDeliveryResult.attempts} (the retry after the recorded wait succeeded)`,
+    `  wire check: ${recordedSleepDeliveryCalls.length} captured POSTs, bodies byte-identical across attempts and equal to the signed payload body; the X-Signature the endpoint received on the re-delivery verifies over the captured body: verifySettlementWebhook: ${recordedSleepDeliverySignatureVerified ? "ok" : "FAILED"}`,
+  );
+
   // --- Dedupe snapshot persistence: exportSnapshot / restore (closing) ---
   // The receiver-dedupe segment above ran entirely in
   // memory: a receiver restart would forget every id
@@ -17022,6 +17241,10 @@ export async function runDemo(): Promise<DemoResult> {
     retryAfterDeliveryHintMs,
     retryAfterDeliveryCalls,
     retryAfterDeliverySignatureVerified,
+    recordedSleepDeliveryResult,
+    recordedSleepDeliverySleeps,
+    recordedSleepDeliveryCalls,
+    recordedSleepDeliverySignatureVerified,
     dedupeSnapshotSource,
     dedupeSnapshotFirst,
     dedupeSnapshotDuplicate,

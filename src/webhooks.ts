@@ -4642,6 +4642,25 @@ export interface DeliverWebhookOptions {
    * configuration error thrown before any request is made.
    */
   fetchImpl?: SettlementWebhookFetchImpl;
+  /**
+   * Sleep implementation for the backoff wait between retries.
+   * Defaults to an abortable `setTimeout` sleep (see
+   * `sleepAbortable`). Inject a stub in tests to record the exact
+   * delay schedule without really waiting, or a custom clock in
+   * production. The implementation receives the delivery's `signal`
+   * and must honor it: a sleep that rejects while the signal is
+   * aborted ends the delivery with `webhook delivery aborted`; a
+   * sleep that rejects while the signal is NOT aborted is a bug in
+   * the sleep implementation and propagates. An injected sleep is
+   * the caller's own timer and is not capped by this module — the
+   * Node `setTimeout` ceiling applies only to the default sleep.
+   * Shape note: this takes `(ms, signal?)`, the same shape the
+   * outbox retry runner (`retrySettlementWebhookOutbox`) uses; the
+   * dataquest sibling (`DeliverPayoutWebhookOptions.sleepImpl`)
+   * takes `(ms)` only, with no signal, because its delivery
+   * reports outcomes instead of throwing on abort.
+   */
+  sleepImpl?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 /** Result of a successful {@link deliverSettlementWebhook} call. */
@@ -4844,6 +4863,7 @@ const DELIVER_WEBHOOK_OPTION_FIELDS = new Set([
   "signal",
   "allowInsecureHttp",
   "fetchImpl",
+  "sleepImpl",
 ]);
 /** Allowlist of `DeliverSettlementWebhookToManyOptions` keys (#1275): the single-delivery keys plus the fan-out keys. */
 const DELIVER_TO_MANY_OPTION_FIELDS = new Set([
@@ -4867,6 +4887,7 @@ const SETTLEMENT_WEBHOOK_ENDPOINT_FIELDS = new Set([
   "signal",
   "allowInsecureHttp",
   "fetchImpl",
+  "sleepImpl",
 ]);
 
 function assertDeliverSignalType(signal: unknown): void {
@@ -4893,6 +4914,16 @@ function assertDeliverFetchImplType(value: unknown): void {
   if (value !== undefined && typeof value !== "function") {
     throw new Error(
       `cannot deliver settlement webhook: fetchImpl must be a function, got ${String(
+        value,
+      )}`,
+    );
+  }
+}
+
+function assertDeliverSleepImplType(value: unknown): void {
+  if (value !== undefined && typeof value !== "function") {
+    throw new Error(
+      `cannot deliver settlement webhook: sleepImpl must be a function, got ${String(
         value,
       )}`,
     );
@@ -5028,8 +5059,19 @@ function assertDeliverOptionValues(
  * external `signal` are still wired into `init.signal`, so the
  * implementation must honor it like the global `fetch` does.
  *
+ * Sleep injection: `sleepImpl` replaces the default abortable
+ * `setTimeout` sleep for the backoff wait between retries. Inject a
+ * recording sleep in tests to assert the exact delay schedule — the
+ * exponential backoff sequence, or a 429 `Retry-After` hint clamped
+ * by `maxRetryDelayMs` — without really waiting; the delivery makes
+ * the same attempts in the same order either way. The injected sleep
+ * receives the delivery's `signal` and must honor it like the
+ * default does. It is the caller's own timer: the Node `setTimeout`
+ * ceiling that caps the default sleep's armed wait does not apply
+ * to it.
+ *
  * Unknown option keys fail closed (#1275): the options object is
- * scanned against the eight known keys before any other validation or
+ * scanned against the nine known keys before any other validation or
  * request is made, and an unknown key throws
  * `cannot deliver settlement webhook: unknown option "<key>"` — checked
  * before the signal/type/numeric validations, so a typo is always
@@ -5058,10 +5100,12 @@ export async function deliverSettlementWebhook(
   const signal = options.signal;
   const fetchImpl: SettlementWebhookFetchImpl =
     options.fetchImpl ?? ((u, init) => fetch(u, init));
+  const sleep = options.sleepImpl ?? sleepAbortable;
 
   assertDeliverSignalType(signal);
   assertDeliverAllowInsecureHttpType(options.allowInsecureHttp);
   assertDeliverFetchImplType(options.fetchImpl);
+  assertDeliverSleepImplType(options.sleepImpl);
   if (signal?.aborted) {
     // Pre-aborted: the caller asked to stop before we started. Zero HTTP
     // attempts, a clear error, no retry.
@@ -5130,7 +5174,7 @@ export async function deliverSettlementWebhook(
       lastError = err instanceof Error ? err : new Error(String(err));
       lastStatus = undefined;
       if (attempt < retries) {
-        await sleepAbortable(
+        await sleep(
           jitteredBackoffMs(attempt, backoffMs, jitterMs),
           signal,
         );
@@ -5148,7 +5192,7 @@ export async function deliverSettlementWebhook(
       lastError = new Error(`server responded with status ${response.status}`);
       lastStatus = response.status;
       if (attempt < retries) {
-        await sleepAbortable(
+        await sleep(
           retryDelayMs(response, attempt, backoffMs, maxRetryDelayMs, jitterMs),
           signal,
         );
@@ -5235,6 +5279,14 @@ export interface SettlementWebhookEndpoint {
    * rest share the call-level one.
    */
   fetchImpl?: SettlementWebhookFetchImpl;
+  /**
+   * Per-endpoint sleep override; defaults to the call-level
+   * `sleepImpl` (which itself defaults to the abortable
+   * `setTimeout` sleep). Lets one endpoint's retry waits run on
+   * its own clock — a recording sleep for that endpoint alone —
+   * while the rest share the call-level one.
+   */
+  sleepImpl?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 /**
@@ -5472,6 +5524,7 @@ export async function deliverSettlementWebhookToMany(
   assertDeliverSignalType(opts.signal);
   assertDeliverAllowInsecureHttpType(opts.allowInsecureHttp);
   assertDeliverFetchImplType(opts.fetchImpl);
+  assertDeliverSleepImplType(opts.sleepImpl);
   assertDeliverOptionValues(opts, {
     retries: opts.retries ?? 3,
     backoffMs: opts.backoffMs ?? 1000,
@@ -5625,6 +5678,7 @@ export async function deliverSettlementWebhookToMany(
         const allowInsecureHttp =
           endpoint.allowInsecureHttp ?? opts.allowInsecureHttp;
         const fetchImpl = endpoint.fetchImpl ?? opts.fetchImpl;
+        const sleepImpl = endpoint.sleepImpl ?? opts.sleepImpl;
         const result = await deliverSettlementWebhook(endpoint.url, webhook, {
           ...(retries !== undefined ? { retries } : {}),
           ...(backoffMs !== undefined ? { backoffMs } : {}),
@@ -5634,6 +5688,7 @@ export async function deliverSettlementWebhookToMany(
           ...(signal !== undefined ? { signal } : {}),
           ...(allowInsecureHttp !== undefined ? { allowInsecureHttp } : {}),
           ...(fetchImpl !== undefined ? { fetchImpl } : {}),
+          ...(sleepImpl !== undefined ? { sleepImpl } : {}),
         });
         return { url, ok: true, attempts: result.attempts, status: result.status };
       } finally {

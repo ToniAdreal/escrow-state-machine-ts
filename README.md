@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3346 tests, all local
+npm test   # 3360 tests, all local
 ```
 
 ## Quickstart
@@ -2022,14 +2022,14 @@ controller.abort(); // pending rejects with `webhook delivery aborted`, never re
 ```
 
 Option typos fail closed on the delivery side too: `deliverSettlementWebhook`
-scans its options against the eight known keys before any other validation or
+scans its options against the nine known keys before any other validation or
 request is made, and an unknown key throws
 `cannot deliver settlement webhook: unknown option "<key>"` — a typo'd
 `timeouMs` is reported as itself instead of silently running with the default
 10s timeout, and a typo'd `retry` instead of silently running with the default
 3 retries. The scan runs first, so an unknown key is never masked by a value
 error on a known key. `deliverSettlementWebhookToMany` scans its call-level
-options the same way (the eight delivery keys plus `now`, `eventId`,
+options the same way (the nine delivery keys plus `now`, `eventId`,
 `maxEndpoints`, `maxConcurrency`, `overallDeadlineMs`), throwing before any
 request when a key is unknown — a typo'd `maxEndpoint` can therefore never
 silently drop the fan-out size cap, nor a typo'd `overallDeadline` the
@@ -2073,7 +2073,9 @@ past it waits the ceiling instead of misfiring after 1ms, and an
 above-ceiling timeout or deadline still enforces its wait up to the
 ceiling. The exported `parseRetryAfter` returns a value already clamped
 to the same ceiling, so a caller arming `setTimeout` directly on a
-`Retry-After` hint never hits the 1ms misfire either. Other 3xx/4xx throw
+`Retry-After` hint never hits the 1ms misfire either. (An injected
+`sleepImpl` is the caller's own timer and is not capped by this module —
+see below.) Other 3xx/4xx throw
 immediately without retrying, and redirects are never followed: a 3xx
 response is returned as-is (the signed payload is never re-posted to a
 third-party redirect target), surfacing as `failed with status 301 (not
@@ -2095,7 +2097,22 @@ in tests to exercise delivery with no network at all, or a custom transport
 external `signal` are still wired into `init.signal`, so the implementation
 must honor it like the global `fetch` does — one that ignores its signal
 cannot be force-stopped by a timeout or an abort. A non-function
-`fetchImpl` is a configuration error thrown before any request. Secret
+`fetchImpl` is a configuration error thrown before any request. Pass
+`sleepImpl` to replace the default abortable `setTimeout` sleep for the
+backoff wait between retries: inject a recording sleep in tests to assert
+the exact delay schedule — the exponential backoff sequence, or a 429
+`Retry-After` hint clamped by `maxRetryDelayMs` — without really waiting,
+or a custom clock in production. The injected sleep receives the delivery's
+`signal` and must honor it like the default does; a sleep that rejects
+while the signal is aborted ends the delivery with
+`webhook delivery aborted`, and one that rejects while the signal is not
+aborted is a bug in the sleep implementation and propagates. An injected
+sleep is the caller's own timer: the Node `setTimeout` ceiling that caps
+the default sleep's armed wait does not apply to it. The demo's
+recorded-sleep segment shows the shape: a scripted 429 with
+`Retry-After: 30`, a recording `sleepImpl`, and the recorded wait is
+exactly `[5000]` — the parsed 30,000 ms hint clamped to
+`maxRetryDelayMs: 5000`. Secret
 distribution remains the caller's responsibility: whoever holds it can forge
 signatures.
 
@@ -2124,7 +2141,8 @@ delivery). Each endpoint is delivered through
 `deliverSettlementWebhook` itself, so the retry/backoff/`Retry-After`
 semantics above apply unchanged, with retry budgets counted per
 endpoint; an endpoint can also override `retries`/`backoffMs`/
-`timeoutMs`/`maxRetryDelayMs`/`jitterMs`/`signal`/`fetchImpl` for itself.
+`timeoutMs`/`maxRetryDelayMs`/`jitterMs`/`signal`/`fetchImpl`/`sleepImpl`
+for itself.
 One endpoint's failure — retries exhausted, network error, even an invalid
 URL or an empty secret — marks only that endpoint's result
 `{ ok: false, attempts, status?, error }` and never blocks the others.
@@ -2626,7 +2644,7 @@ over the escrow's own history.
 
 ## Reproducibility
 
-`npm test` runs 3346 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3360 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
