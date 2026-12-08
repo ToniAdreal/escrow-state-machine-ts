@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3360 tests, all local
+npm test   # 3376 tests, all local
 ```
 
 ## Quickstart
@@ -900,7 +900,22 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   An arbitration-released escrow is unreconciled too (its
   `ARBITRATE_RELEASE` entry carries no ref by construction); REFUNDED,
   EXPIRED, and in-progress escrows never appear. It mirrors the
-  dataquest lifecycle's `unreconciledPayouts` and is pure.
+  dataquest lifecycle's `unreconciledPayouts` and is pure. The
+  settlement-complete predicate is `isSettlementComplete(escrow)`:
+  true exactly for RELEASED or REFUNDED escrows whose audit history
+  shows a locked balance of 0 (via `lockedBalanceFromHistory`, reused
+  not re-summed) — so a plain release, an arbitrated release, a split,
+  and an arbitrated refund all count, while EXPIRED and every
+  in-progress state do not (a partial release leaves funds locked, and
+  expiry is a refund for a closed window, not a settlement decision).
+  Two honest limits: the locked-balance conjunct is defensive, not
+  discriminating — the locked balance is 0 for any history holding a
+  terminal settlement event, EXPIRED included, so the state check is
+  what decides — and no `settlementRef` is required, because an
+  arbitrated release carries none by construction; missing release
+  evidence stays a reconciliation question for
+  `unreconciledSettlements`. It mirrors the dataquest lifecycle's
+  `isSettlementComplete(task)` and is pure.
 - Dispatch subscriptions (in-process fan-out seam): `escrow.subscribe(listener)`
   registers a listener called with `(event, from, to, entry)` after every
   *successful* dispatch, in subscription order; the returned function
@@ -2644,7 +2659,7 @@ over the escrow's own history.
 
 ## Reproducibility
 
-`npm test` runs 3360 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3376 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

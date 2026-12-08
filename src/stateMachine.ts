@@ -9,6 +9,7 @@
  */
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { lockedBalanceFromHistory } from "./settlementReport.js";
 
 export type EscrowState =
   | "CREATED"
@@ -6767,6 +6768,63 @@ export function unreconciledSettlements(
     if (release === undefined) return true;
     return release.settlementRef === undefined;
   });
+}
+
+/**
+ * Is the escrow's settlement finished — funds fully moved out, nothing
+ * still locked?
+ *
+ * True exactly when the escrow is in RELEASED or REFUNDED *and* the
+ * audit history shows a locked balance of 0
+ * (`lockedBalanceFromHistory`, reused here, not re-summed). The two
+ * terminal states are the settlement decisions: a plain or arbitrated
+ * release (including `ARBITRATE_SPLIT`, which lands in RELEASED), or
+ * an arbitrated refund. Everything else is false: EXPIRED and every
+ * in-progress state, including a FUNDED escrow that already paid out
+ * partial tranches — a partial release is not a settlement.
+ *
+ * Three honest limits, pinned by the tests rather than left implicit:
+ *
+ * - The locked-balance conjunct is defensive, not discriminating.
+ *   `lockedBalanceFromHistory` returns 0 for *any* history holding a
+ *   terminal settlement event — RELEASE, ARBITRATE_RELEASE,
+ *   ARBITRATE_REFUND, ARBITRATE_SPLIT, or EXPIRE — so today every
+ *   RELEASED/REFUNDED history already has a locked balance of 0 by
+ *   construction, and the state check alone would give the same
+ *   answer. The conjunct stays so that a future state/history
+ *   disagreement (a state claiming settlement with funds still
+ *   locked) fails closed instead of reporting "complete".
+ * - No settlement reference is required. An arbitrated release
+ *   (`ARBITRATE_RELEASE` / `ARBITRATE_SPLIT`) carries no
+ *   `settlementRef` by construction — dispatch rejects a ref on any
+ *   event but RELEASE — so demanding one would permanently exclude
+ *   arbitration settlements from "complete". Missing release
+ *   evidence is a reconciliation question, not a settlement one, and
+ *   stays with {@link unreconciledSettlements}.
+ * - EXPIRED is explicitly not complete: expiry refunds the
+ *   still-locked balance because the window closed, it is not a
+ *   settlement decision — the same stance as the dataquest
+ *   lifecycle, where an EXPIRED task is never settlement-complete.
+ *
+ * Pure: reads the escrow's state and audit history, never mutates or
+ * dispatches. The state check runs first, so a live escrow that
+ * never funded (CREATED, empty history) returns false without ever
+ * asking for a locked balance — `lockedBalanceFromHistory` would
+ * throw `settlement requires a FUND amount` on such a history. A
+ * non-`Escrow` argument throws a named
+ * `invalid isSettlementComplete: escrow must be an Escrow, got …`
+ * error (the same `instanceof Escrow` rule the batch selectors use).
+ */
+export function isSettlementComplete(escrow: Escrow): boolean {
+  if (!(escrow instanceof Escrow)) {
+    throw new Error(
+      `invalid isSettlementComplete: escrow must be an Escrow, got ${escrow === null ? "null" : typeof escrow}`,
+    );
+  }
+  if (escrow.state !== "RELEASED" && escrow.state !== "REFUNDED") {
+    return false;
+  }
+  return lockedBalanceFromHistory(escrow.history, escrow.id) === 0;
 }
 
 /**
