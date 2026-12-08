@@ -298,6 +298,154 @@ export function calculateDepositCents(inputs: FeeInputsCents): FeeBreakdownCents
 }
 
 /**
+ * Exact decimal minor-unit count of a finite number, as a `BigInt`
+ * (backlog #1628; the escrow-side peer of dataquest's `decimalMinorUnits`,
+ * backlog #1404 there).
+ *
+ * `String(amount)` is the shortest decimal that round-trips to the
+ * same double, so parsing it recovers the decimal value the caller
+ * meant (`19.99`, not `19.989999999999998`): the `Math.round(amount
+ * * 100)` this replaces read the binary double instead, so `1.005 *
+ * 100` came out `100.49999999999999` and rounded down to `100` cents,
+ * and `37.785` lost a cent the same way (`3778` instead of `3779`).
+ * The conversion is done in integer arithmetic (`BigInt`), never
+ * through a float multiply, so no binary-float dust can move a value
+ * across a half-cent boundary. Rounding is to the nearest cent with
+ * ties rounding half away from zero (round half up in magnitude):
+ * `10.005` → `1001`, `-10.005` → `-1001`. The old rule followed
+ * `Math.round` (toward +Infinity), which rounded a negative tie
+ * toward zero (`-10.005` → `-1000`): a negative half-cent came out
+ * a cent short of its positive mirror, so `toMinorUnits(-x)` was
+ * not `-toMinorUnits(x)` at exact ties. The new rule is
+ * sign-symmetric by construction — the magnitude is computed on the
+ * unsigned digits and the sign is only applied at the end — so a
+ * payout and its refund mirror each other to the cent. A zero result
+ * is always `0n`, never `-0n`.
+ *
+ * `String()` of a finite double is always plain or scientific decimal
+ * notation, so the regex below cannot fail on a finite input; the
+ * throw is a loud guard, not a reachable branch.
+ */
+function decimalMinorUnits(amount: number): bigint {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(
+    String(amount),
+  );
+  if (match === null) {
+    throw new Error(
+      `minor units conversion overflowed: cannot represent ${String(amount)} as a decimal amount`,
+    );
+  }
+  const negative = match[1] === "-";
+  const fracPart = match[3] ?? "";
+  const exponent = match[4] === undefined ? 0 : Number(match[4]);
+  // Value = digits * 10^(exponent - fracDigits); minor units
+  // multiply by 100, so the shift gains 2.
+  const digits = BigInt(match[2] + fracPart);
+  const shift = exponent - fracPart.length + 2;
+  let minor: bigint;
+  if (shift >= 0) {
+    minor = digits * 10n ** BigInt(shift);
+  } else {
+    const divisor = 10n ** BigInt(-shift);
+    const quotient = digits / divisor;
+    const remainder = digits % divisor;
+    // Round to nearest; on an exact tie round half away from zero
+    // (round half up in magnitude): a positive tie rounds up and a
+    // negative tie rounds down, so 1000.5 becomes 1001 and -1000.5
+    // becomes -1001. The digits here are unsigned, so the tie test
+    // is the same on both signs; the sign is applied at the end.
+    const twiceRemainder = remainder * 2n;
+    const roundUp = twiceRemainder >= divisor;
+    minor = roundUp ? quotient + 1n : quotient;
+  }
+  return negative ? -minor : minor;
+}
+
+/**
+ * Convert a major-unit amount to integer minor units (cents), rounding
+ * to the nearest cent. This is the single conversion the money helpers
+ * use when a caller holds a float dollar amount and needs the
+ * `*Cents` family (`settleReleaseCents` and friends): the caller no
+ * longer has to hand-write `Math.round(amount * 100)` — the exact
+ * step that lost a cent on `1.005` and `37.785` (see
+ * {@link decimalMinorUnits}).
+ *
+ * The rounding is decimal-exact: the amount is read as the shortest
+ * decimal that round-trips to it (`String(amount)`), then converted
+ * in integer arithmetic, so `1.005` is exactly `101` cents and
+ * `37.785` exactly `3779`. Ties round half away from zero (round half
+ * up in magnitude): `10.005` → `1001`, `-10.005` → `-1001`; the
+ * converter is sign-symmetric (`toMinorUnits(-x) === -toMinorUnits(x)`
+ * for every finite `x`). A zero result is always `0`, never `-0`.
+ *
+ * Finite-only: a non-finite input (NaN, ±Infinity) is a caller error,
+ * and a finite input whose minor-unit product overflows the double
+ * range (`1e308` → `Infinity` cents) is rejected too — either way the
+ * converter throws `minor units conversion overflowed: …` instead of
+ * handing a silent `Infinity` downstream.
+ *
+ * Safe-integer-only: a finite input whose minor-unit count is not a
+ * safe integer (`90071992547409.92` → `9007199254740992` cents, past
+ * `Number.MAX_SAFE_INTEGER`) is rejected the same way. The
+ * `Number(...)` cast of the exact `BigInt` count silently rounds past
+ * the safe range, so without this check a live amount could hold a
+ * count no integer-cent sum can represent exactly — and two such
+ * entries could add up to a wrong-but-finite batch total. The check
+ * itself is inclusive (`Number.isSafeInteger`, so an exact
+ * `MAX_SAFE_INTEGER` count would pass); in practice no double input
+ * reaches exactly that count — the nearest reachable values are
+ * `90071992547409.91` → `9007199254740990` cents (passes) and
+ * `90071992547409.92` → `9007199254740992` cents (throws) — because
+ * the shortest decimal of the doubles in between collapses to one
+ * decimal place. The converter's boundary is therefore the safe
+ * range itself, not a particular amount.
+ *
+ * Mirrors the dataquest sibling's `toMinorUnits` (same guards, same
+ * error messages, same integer path).
+ */
+export function toMinorUnits(amount: number): number {
+  if (!Number.isFinite(amount)) {
+    throw new Error(
+      `minor units conversion overflowed: amount must be a finite number, got ${String(amount)}`,
+    );
+  }
+  const minorUnits = Number(decimalMinorUnits(amount));
+  if (!Number.isFinite(minorUnits)) {
+    throw new Error(
+      `minor units conversion overflowed: ${String(amount)} is too large to represent in minor units`,
+    );
+  }
+  if (!Number.isSafeInteger(minorUnits)) {
+    throw new Error(
+      `minor units conversion overflowed: ${String(amount)} exceeds Number.MAX_SAFE_INTEGER in minor units`,
+    );
+  }
+  return minorUnits;
+}
+
+/**
+ * Convert integer minor units (cents) back to a major-unit amount. The
+ * input must be an integer — a fractional "minor unit" is a caller
+ * error, not a representable amount — so anything else throws. The
+ * division itself cannot overflow: any integer double divided by 100
+ * is finite, and a past-safe-integer input is already rounded by the
+ * caller (the same stance as the dataquest sibling — the safe-integer
+ * gate lives on the `toMinorUnits` direction, where the count is
+ * computed, not here where it is only divided).
+ *
+ * Mirrors the dataquest sibling's `fromMinorUnits` (same guard, same
+ * error message).
+ */
+export function fromMinorUnits(minorUnits: number): number {
+  if (!Number.isInteger(minorUnits)) {
+    throw new Error(
+      `minor units must be an integer, got ${String(minorUnits)}`,
+    );
+  }
+  return minorUnits / 100;
+}
+
+/**
  * Format integer minor units (cents) as a fixed two-decimal string for
  * display on statements and reconciliation output: `10098` becomes
  * `"100.98"`, `0` becomes `"0.00"`, and a negative amount keeps its

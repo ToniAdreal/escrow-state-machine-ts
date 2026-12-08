@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3406 tests, all local
+npm test   # 3421 tests, all local
 ```
 
 ## Quickstart
@@ -930,7 +930,22 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   summed — a duplicated entry would double-count — and a sum that
   stops being finite throws instead of returning `Infinity`. Both
   are pure, and both mirror the dataquest lifecycle's `totalPaidOut` /
-  `totalQuoted` batch readers.
+  `totalQuoted` batch readers. Major-unit amounts convert to integer
+  cents with `toMinorUnits(amount)` / `fromMinorUnits(minorUnits)`:
+  a caller holding a float dollar amount no longer has to hand-write
+  `Math.round(amount * 100)` before calling the `*Cents` family —
+  that float multiply reads the binary double and loses a cent on
+  `1.005` (`100` instead of `101`) and `37.785` (`3778` instead of
+  `3779`), while the converter reads the amount as the shortest
+  decimal that round-trips to it and converts in exact `BigInt`
+  arithmetic, rounding to the nearest cent with ties half away from
+  zero, sign-symmetrically, so a payout and its refund mirror each
+  other to the cent. Non-finite inputs and counts past
+  `Number.MAX_SAFE_INTEGER` throw `minor units conversion overflowed:
+  …` instead of handing a silent `Infinity` downstream, and a
+  fractional minor-unit input throws `minor units must be an integer`.
+  Both mirror the dataquest sibling's helpers (same guards, same
+  messages) and are pure.
 - Dispatch subscriptions (in-process fan-out seam): `escrow.subscribe(listener)`
   registers a listener called with `(event, from, to, entry)` after every
   *successful* dispatch, in subscription order; the returned function
@@ -2674,7 +2689,7 @@ over the escrow's own history.
 
 ## Reproducibility
 
-`npm test` runs 3406 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3421 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

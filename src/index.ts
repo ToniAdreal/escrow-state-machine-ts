@@ -31,7 +31,7 @@ export type {
   TransitionEdge,
   UnknownSettlementAgingEntry,
 } from "./stateMachine.js";
-export { calculateDeposit, calculateDepositCents, formatMinorUnits, parseMinorUnits } from "./feeCalculator.js";
+export { calculateDeposit, calculateDepositCents, formatMinorUnits, parseMinorUnits, toMinorUnits, fromMinorUnits } from "./feeCalculator.js";
 export type {
   FeeBreakdown,
   FeeBreakdownCents,
