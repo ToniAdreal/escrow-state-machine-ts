@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3376 tests, all local
+npm test   # 3406 tests, all local
 ```
 
 ## Quickstart
@@ -915,7 +915,22 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   arbitrated release carries none by construction; missing release
   evidence stays a reconciliation question for
   `unreconciledSettlements`. It mirrors the dataquest lifecycle's
-  `isSettlementComplete(task)` and is pure.
+  `isSettlementComplete(task)` and is pure. Batch totals are
+  `totalDeposited(escrows)` / `totalReleased(escrows)`: the sum of
+  `depositAmountFromHistory` / the per-escrow released total over a
+  batch, for a reconciliation screen that needs one locked-in and one
+  paid-out figure without hand-rolling the loop and its guards. An
+  unfunded escrow contributes 0 to the deposited total; a RELEASED
+  escrow counts its full deposit as released, a split counts its
+  tranches plus the creator's share (the sponsor's share was
+  refunded, and a split whose shares do not sum to the still-locked
+  balance fails closed), and a REFUNDED / EXPIRED escrow counts only
+  the tranches already paid out before the remainder was returned to
+  the sponsor. A repeated escrow id throws before any figure is
+  summed — a duplicated entry would double-count — and a sum that
+  stops being finite throws instead of returning `Infinity`. Both
+  are pure, and both mirror the dataquest lifecycle's `totalPaidOut` /
+  `totalQuoted` batch readers.
 - Dispatch subscriptions (in-process fan-out seam): `escrow.subscribe(listener)`
   registers a listener called with `(event, from, to, entry)` after every
   *successful* dispatch, in subscription order; the returned function
@@ -2659,7 +2674,7 @@ over the escrow's own history.
 
 ## Reproducibility
 
-`npm test` runs 3376 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3406 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

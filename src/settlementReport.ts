@@ -74,6 +74,7 @@
  */
 
 import {
+  Escrow,
   MAX_ESCROW_ID_LENGTH,
   MAX_SETTLEMENT_REF_LENGTH,
   type AuditKey,
@@ -638,6 +639,240 @@ export function lockedBalanceFromHistory(
   }
   const released = releasedAmountFromHistory(history, escrowId);
   return round2(deposit - released);
+}
+
+/**
+ * Batch guard for the batch-total readers below: the same shape rule
+ * the batch selectors use (`assertEscrowBatch` in
+ * `src/stateMachine.ts`, which is private to that module, so this is
+ * its local mirror, not a second rule) — a non-array batch, or an
+ * entry that is not an `Escrow` instance, throws a named error
+ * instead of surfacing a bare `TypeError` from the `.history` read
+ * below. A plain object with the right fields is rejected
+ * deliberately: it is not an escrow, and silently treating it as one
+ * would let a hand-built object bypass the state machine's
+ * invariants. The guard runs before the duplicate check, so a
+ * malformed batch is never masked by a duplicate-id error.
+ */
+function assertEscrowBatchForTotals(
+  fnName: string,
+  escrows: readonly Escrow[],
+): void {
+  assertBatchArray(fnName, "escrows", escrows);
+  for (let i = 0; i < escrows.length; i++) {
+    if (!(escrows[i] instanceof Escrow)) {
+      throw new Error(
+        `invalid ${fnName}: escrows[${i}] must be an Escrow, got ${escrows[i] === null ? "null" : typeof escrows[i]}`,
+      );
+    }
+  }
+}
+
+/**
+ * Duplicate guard for the batch-total readers: two entries carrying
+ * the same escrow id would double-count one escrow's money in the
+ * total, so the batch fails closed before any figure is summed — the
+ * same rule `buildSettlementReports` applies to report batches and
+ * dataquest's `totalPaidOut` to payout batches. Two distinct
+ * `Escrow` instances with the same id are duplicates too: the id is
+ * the identity, not the object.
+ */
+function assertNoDuplicateEscrowIds(
+  fnName: string,
+  escrows: readonly Escrow[],
+): void {
+  const seen = new Set<string>();
+  for (const escrow of escrows) {
+    if (seen.has(escrow.id)) {
+      throw new Error(
+        `invalid ${fnName}: duplicate escrow ${JSON.stringify(escrow.id)} in batch: escrowIds must be unique within a batch (a repeated escrow would double-count in the totals)`,
+      );
+    }
+    seen.add(escrow.id);
+  }
+}
+
+/**
+ * Released total for one escrow, including the terminal leg: the
+ * tranches already paid out plus whatever the terminal event moved
+ * out of escrow. The terminal leg is what
+ * {@link releasedAmountFromHistory} deliberately does not count — it
+ * reads PARTIAL_RELEASE entries only — so this is the reader to use
+ * when the question is "how much money left this escrow", not "how
+ * much went out in tranches":
+ *
+ * - RELEASE / ARBITRATE_RELEASE: the terminal leg moves the whole
+ *   still-locked remainder to the creator, so the released total is
+ *   the full deposit (tranches plus remainder).
+ * - ARBITRATE_SPLIT: only the creator's share of the split was
+ *   released; the sponsor's share was refunded. The shares must sum
+ *   exactly to the still-locked balance — the same BigInt sum check
+ *   dispatch enforces, mirrored here — so a hand-built history
+ *   dividing a different total fails closed instead of feeding a
+ *   reconciliation total a wrong creator leg; a split entry without
+ *   `splitCents` fails closed the same way the report builder does.
+ * - ARBITRATE_REFUND / EXPIRE: the remainder returns to the sponsor,
+ *   so only the tranches already paid out count as released.
+ * - Non-terminal: only the tranches count; money still locked has
+ *   not been released.
+ *
+ * Fail-closed like its building blocks: a PARTIAL_RELEASE recorded
+ * without an amount throws the helper's
+ * `settlement requires a PARTIAL_RELEASE amount`; a terminal release
+ * or split on a history with no FUND amount throws the helper's
+ * `settlement requires a FUND amount`; tranches summing past the
+ * deposit throw instead of reporting a negative remainder.
+ */
+function releasedForEscrow(escrow: Escrow): number {
+  const history = escrow.history;
+  const tranches = releasedAmountFromHistory(history, escrow.id);
+  const last = history[history.length - 1];
+  if (
+    last?.event === "RELEASE" ||
+    last?.event === "ARBITRATE_RELEASE" ||
+    last?.event === "ARBITRATE_SPLIT"
+  ) {
+    const deposit = depositAmountFromHistory(history, escrow.id);
+    const remaining = round2(deposit - tranches);
+    if (!Number.isFinite(remaining) || remaining < 0) {
+      throw new Error(
+        `cannot compute released total for ${escrow.id}: partial releases total ${tranches} but the deposit is ${deposit} (the released total must not exceed the deposit)`,
+      );
+    }
+    if (last.event === "ARBITRATE_SPLIT") {
+      const split = last.splitCents;
+      if (split === undefined) {
+        throw new Error(
+          `cannot compute released total for ${escrow.id}: ARBITRATE_SPLIT entry has no splitCents (the split amounts are the event)`,
+        );
+      }
+      for (const [key, value] of [
+        ["creatorCents", split.creatorCents],
+        ["sponsorCents", split.sponsorCents],
+      ] as const) {
+        if (
+          typeof value !== "number" ||
+          !Number.isSafeInteger(value) ||
+          value < 0
+        ) {
+          throw new Error(
+            `cannot compute released total for ${escrow.id}: split ${key} must be a non-negative safe integer number of cents, got ${JSON.stringify(value)}`,
+          );
+        }
+      }
+      // The split must divide the whole still-locked remainder — the
+      // same sum guard `dispatch` enforces (in BigInt, so shares whose
+      // sum overflows Number.MAX_SAFE_INTEGER are rejected as a
+      // mismatch instead of silently rounding). The locked remainder
+      // is cent-rounded dollars by the library's money model, so the
+      // cents conversion is exact for every legal input.
+      const lockedCents = Math.round(remaining * 100);
+      const splitTotal =
+        BigInt(split.creatorCents) + BigInt(split.sponsorCents);
+      if (splitTotal !== BigInt(lockedCents)) {
+        throw new Error(
+          `cannot compute released total for ${escrow.id}: split amounts must equal the locked balance: creator ${split.creatorCents} + sponsor ${split.sponsorCents} = ${splitTotal} cents but ${lockedCents} cents are still locked`,
+        );
+      }
+      return round2(tranches + split.creatorCents / 100);
+    }
+    // Terminal release moves the whole still-locked remainder out, so
+    // the released total is the full deposit — tranches plus
+    // remainder — not the tranches alone.
+    return deposit;
+  }
+  // ARBITRATE_REFUND / EXPIRE return the remainder to the sponsor, so
+  // only the tranches already paid out count as released. A
+  // non-terminal escrow likewise counts only its tranches.
+  return tranches;
+}
+
+/**
+ * Total deposited across a batch of escrows: the sum of
+ * {@link depositAmountFromHistory} over each escrow's audit history
+ * (initial FUND plus any top-ups). The batch counterpart to the
+ * single-escrow reader — the escrow-side peer of dataquest's
+ * `totalPaidOut` / `totalQuoted` batch readers — for a reconciliation
+ * screen that needs "how much money is (or was) locked across these
+ * escrows" without hand-rolling the loop and its guards.
+ *
+ * - An escrow with no FUND event contributes 0: it holds no money,
+ *   and that is not an error. A FUND recorded without an amount is
+ *   different — the total is unknowable, so the helper's
+ *   `settlement requires a FUND amount` throws instead of silently
+ *   treating the unknown slice as zero.
+ * - Every escrow counts at its deposited total whatever its state:
+ *   a RELEASED escrow's deposit was locked in before it was paid
+ *   out, a REFUNDED / EXPIRED one's before it was returned — the
+ *   deposited total is about money locked, not money still held
+ *   (read `lockedBalanceFromHistory` per escrow for the still-held
+ *   remainder).
+ * - A repeated escrow id throws before any figure is summed: a
+ *   duplicated entry would double-count one escrow's money.
+ * - Pure: no escrow is read except through its public `history`
+ *   getter, and nothing is dispatched or mutated.
+ * - Overflow is fail-fast, not silent: each addition is
+ *   cent-rounded the way the settlement math rounds, and a total
+ *   that stops being finite throws
+ *   `total deposited computation overflowed: inputs too large`
+ *   instead of returning `Infinity` and poisoning a reconciliation
+ *   total. A legacy giant rehydrated through `fromHistory` overflows
+ *   the same way a cumulative batch does.
+ * - Escrows carry no currency: a batch mixes currencies only if the
+ *   caller mixes them, and the total is then a raw sum across
+ *   currencies — keep the batch single-currency, the way
+ *   `summarizeSettlementReports` keeps its per-currency buckets.
+ *
+ * An empty batch returns 0.
+ */
+export function totalDeposited(escrows: readonly Escrow[]): number {
+  assertEscrowBatchForTotals("totalDeposited", escrows);
+  assertNoDuplicateEscrowIds("totalDeposited", escrows);
+  let total = 0;
+  for (const escrow of escrows) {
+    const history = escrow.history;
+    if (!history.some((entry) => entry.event === "FUND")) continue;
+    const deposited = depositAmountFromHistory(history, escrow.id);
+    total = round2(total + deposited);
+    if (!Number.isFinite(total)) {
+      throw new Error(
+        "total deposited computation overflowed: inputs too large",
+      );
+    }
+  }
+  return total;
+}
+
+/**
+ * Total released across a batch of escrows: the sum of the
+ * per-escrow released total — tranches plus the terminal leg, see
+ * `releasedForEscrow` — over each escrow's audit history. The
+ * released-side counterpart to {@link totalDeposited}: a RELEASED
+ * escrow counts its full deposit as released, a split counts its
+ * tranches plus the creator's share, and a REFUNDED / EXPIRED
+ * escrow counts only the tranches already paid out before the
+ * remainder was returned to the sponsor. The same batch guards as
+ * `totalDeposited` apply (non-array / non-`Escrow` / duplicate id
+ * fail fast), the same cent-rounded accumulation and
+ * `total released computation overflowed: inputs too large`
+ * fail-fast on overflow, and the same purity: nothing is dispatched
+ * or mutated.
+ *
+ * An empty batch returns 0.
+ */
+export function totalReleased(escrows: readonly Escrow[]): number {
+  assertEscrowBatchForTotals("totalReleased", escrows);
+  assertNoDuplicateEscrowIds("totalReleased", escrows);
+  let total = 0;
+  for (const escrow of escrows) {
+    total = round2(total + releasedForEscrow(escrow));
+    if (!Number.isFinite(total)) {
+      throw new Error(
+        "total released computation overflowed: inputs too large",
+      );
+    }
+  }
+  return total;
 }
 
 function round2(n: number): number {
