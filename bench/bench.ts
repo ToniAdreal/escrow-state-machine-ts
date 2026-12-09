@@ -2098,6 +2098,25 @@
  *      retry path really went through the injected sleep instead of
  *      the default timer. Zero network, zero randomness, and no real
  *      waiting (backoffMs 0 on the timed path too).
+ * 114. settlement-complete predicate — `isSettlementComplete(escrow)`
+ *      over three fixed live escrows, one per verdict the predicate
+ *      distinguishes (the escrow-side peer of dataquest's
+ *      `isSettlementComplete` row): a RELEASED escrow (the golden
+ *      10,630 funded, milestone submitted, verified, released),
+ *      a REFUNDED escrow (the same funding, milestone submitted,
+ *      verification failed, arbitrated refund), and a FUNDED escrow
+ *      (the golden 10,630 funded, never settled). Every timed
+ *      iteration calls the predicate once per escrow and pins all
+ *      three verdicts (true, true, false) — the state check plus the
+ *      locked-balance scan the predicate pays per escrow, previously
+ *      visible only inside the `buildSettlementReport` numbers.
+ *      Outside the timed loop, two controls pin the axes the three
+ *      fixtures cannot: a hand-restored RELEASED escrow whose FUND
+ *      entry carries no amount (a legacy snapshot shape the parsers
+ *      still accept) must throw the named
+ *      `settlement requires a FUND amount …` error instead of
+ *      reading complete, and a DISPUTED escrow (funded, then
+ *      disputed — non-terminal) must read false.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2159,6 +2178,7 @@ import {
   historyFromNdjson,
   historyToNdjson,
   isOverdue,
+  isSettlementComplete,
   lockedBalanceFromHistory,
   MAX_OUTBOX_ERROR_LENGTH,
   nextEscrowDeadline,
@@ -13803,6 +13823,149 @@ function benchLockedBalanceFromHistory(): number {
   }, ITERATIONS);
 }
 
+// ---------------------------------------------------------------------
+// isSettlementComplete fixture (backlog #1640): three fixed live
+// escrows, one per verdict the predicate distinguishes, built once
+// outside the timed loop by driving real escrows on the shared fixed
+// clock (BASE_MS plus per-step offsets) — the same fixture builders
+// the dispatch / replay rows use (runReleasedLifecycle /
+// runRefundedLifecycle), plus a funded-only escrow that never
+// settles. Hand-pinned verdicts, written out here from the
+// predicate's documented semantics in src/stateMachine.ts
+// (terminal RELEASED / REFUNDED with locked balance 0 -> true;
+// every other state -> false), never derived by calling
+// isSettlementComplete itself:
+//   - BENCH-ISC-01: RELEASED, golden 10,630 funded, milestone
+//     submitted, verified, released -> true;
+//   - BENCH-ISC-02: REFUNDED, golden 10,630 funded, milestone
+//     submitted, verification failed, arbitrated refund -> true;
+//   - BENCH-ISC-03: FUNDED, golden 10,630 funded, never settled
+//     -> false (the funds are still locked).
+// One bench iteration calls the predicate once per escrow and pins
+// all three verdicts. Two controls run once, outside the timed loop:
+// a hand-restored RELEASED escrow whose FUND entry carries no amount
+// (a legacy snapshot shape the parsers still accept) must throw the
+// named `settlement requires a FUND amount` error — the predicate
+// reads the locked balance, so a terminal history with no funded
+// amount cannot be called complete — and a DISPUTED escrow (funded,
+// then disputed, non-terminal) must read false.
+// ---------------------------------------------------------------------
+const settlementCompleteReleasedEscrow = runReleasedLifecycle("BENCH-ISC-01");
+const settlementCompleteRefundedEscrow = runRefundedLifecycle("BENCH-ISC-02");
+const settlementIncompleteFundedEscrow = new Escrow("BENCH-ISC-03");
+settlementIncompleteFundedEscrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+  at: new Date(BASE_MS).toISOString(),
+});
+const settlementIncompleteDisputedEscrow = new Escrow("BENCH-ISC-04");
+settlementIncompleteDisputedEscrow.dispatch(
+  "FUND",
+  undefined,
+  DEPOSIT_AMOUNT,
+  { at: new Date(BASE_MS).toISOString() },
+);
+settlementIncompleteDisputedEscrow.dispatch("DISPUTE", undefined, undefined, {
+  at: new Date(BASE_MS + 1000).toISOString(),
+});
+const settlementIncompleteNoAmountEscrow = Escrow.fromJSON({
+  id: "BENCH-ISC-NOAMT",
+  state: "RELEASED",
+  history: [
+    {
+      seq: 1,
+      event: "FUND",
+      from: "CREATED",
+      to: "FUNDED",
+      at: new Date(BASE_MS).toISOString(),
+    },
+    {
+      seq: 2,
+      event: "SUBMIT_MILESTONE",
+      from: "FUNDED",
+      to: "MILESTONE_SUBMITTED",
+      at: new Date(BASE_MS + 1000).toISOString(),
+    },
+    {
+      seq: 3,
+      event: "VERIFY_PASS",
+      from: "MILESTONE_SUBMITTED",
+      to: "VERIFIED",
+      at: new Date(BASE_MS + 2000).toISOString(),
+    },
+    {
+      seq: 4,
+      event: "RELEASE",
+      from: "VERIFIED",
+      to: "RELEASED",
+      at: new Date(BASE_MS + 3000).toISOString(),
+    },
+  ],
+});
+
+function checkIsSettlementComplete(where: string): void {
+  if (
+    isSettlementComplete(settlementCompleteReleasedEscrow) !== true ||
+    isSettlementComplete(settlementCompleteRefundedEscrow) !== true ||
+    isSettlementComplete(settlementIncompleteFundedEscrow) !== false
+  ) {
+    throw new Error(
+      `benchmark self-check failed: ${where}: isSettlementComplete verdicts differ from the hand-pinned expectations`,
+    );
+  }
+}
+// Pre-check outside the timed loop: the three fixtures are in their
+// hand-pinned states with the expected history lengths, and the
+// verdicts match before any number is reported.
+if (
+  settlementCompleteReleasedEscrow.state !== "RELEASED" ||
+  settlementCompleteReleasedEscrow.history.length !== 4 ||
+  settlementCompleteRefundedEscrow.state !== "REFUNDED" ||
+  settlementCompleteRefundedEscrow.history.length !== 4 ||
+  settlementIncompleteFundedEscrow.state !== "FUNDED" ||
+  settlementIncompleteFundedEscrow.history.length !== 1
+) {
+  throw new Error(
+    "benchmark fixture failed: isSettlementComplete fixture states differ from the hand-pinned expectations",
+  );
+}
+checkIsSettlementComplete("isSettlementComplete fixture");
+// Control 1 (outside the timed loop): the hand-restored terminal
+// history with no FUND amount must throw the named error — and the
+// intact fixtures must still read their verdicts afterwards,
+// proving the control escrow was detached.
+{
+  let noAmountError = "";
+  try {
+    isSettlementComplete(settlementIncompleteNoAmountEscrow);
+  } catch (err) {
+    noAmountError = err instanceof Error ? err.message : String(err);
+  }
+  if (
+    noAmountError !==
+    "settlement requires a FUND amount for BENCH-ISC-NOAMT: a FUND event was recorded without an amount"
+  ) {
+    throw new Error(
+      "benchmark fixture failed: isSettlementComplete accepted a terminal history with no FUND amount",
+    );
+  }
+}
+// Control 2 (outside the timed loop): the DISPUTED escrow is
+// non-terminal, so it must read false.
+if (isSettlementComplete(settlementIncompleteDisputedEscrow) !== false) {
+  throw new Error(
+    "benchmark fixture failed: isSettlementComplete reads a DISPUTED escrow as complete",
+  );
+}
+checkIsSettlementComplete("isSettlementComplete fixture after controls");
+
+function benchIsSettlementComplete(): number {
+  return measure(() => {
+    // Per-iteration self-check: all three verdicts pinned to their
+    // hand-written expectations (see the isSettlementComplete
+    // fixture above).
+    checkIsSettlementComplete("isSettlementComplete");
+  }, ITERATIONS);
+}
+
 function benchBuildSettlementReports(): number {
   return measure(() => {
     checkBatchResults(buildSettlementReports(batchInputs));
@@ -19634,6 +19797,7 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "history getter (defensive copy, 64 entries)", ops: benchHistoryGetter() },
   { path: "releasedAmountFromHistory (4-shape corpus)", ops: benchReleasedAmountFromHistory() },
   { path: "lockedBalanceFromHistory (2-shape corpus)", ops: benchLockedBalanceFromHistory() },
+  { path: "isSettlementComplete (3 escrows: released/refunded/funded)", ops: benchIsSettlementComplete() },
 ];
 
 console.log("path                                              throughput");
