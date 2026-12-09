@@ -14,6 +14,7 @@ export type {
   EscrowSnapshot,
   EscrowSnapshotDiff,
   IdempotencyFingerprint,
+  IsSettlementCompleteOptions,
   EscrowSignedSnapshotEnvelope,
   EscrowState,
   ExpireOverdueEscrowsOptions,

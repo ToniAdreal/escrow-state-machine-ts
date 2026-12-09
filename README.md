@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3453 tests, all local
+npm test   # 3473 tests, all local
 ```
 
 ## Quickstart
@@ -915,7 +915,17 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   arbitrated release carries none by construction; missing release
   evidence stays a reconciliation question for
   `unreconciledSettlements`. It mirrors the dataquest lifecycle's
-  `isSettlementComplete(task)` and is pure. The structured
+  `isSettlementComplete(task)` and is pure. With `{ exact: true }` it
+  additionally requires the settlement to conserve the deposit to the
+  cent — the settlement report's `balanced` flag (`totalInflow ===
+  deposit && totalOutflow === deposit`) — so a hand-restored terminal
+  history whose released tranches sum to less than the deposit no
+  longer reads complete; in practice only a sub-cent amount in a
+  legacy restored history can fail this, because dispatch rounds every
+  amount to cents. The fee rate the report needs is the 5% golden
+  rate and the verdict does not depend on it, and when the report
+  cannot be built from the history at all, exact fails closed to
+  false instead of throwing. The structured
   single-instance read is `settlementPosition(escrow)`:
   `{ funded, released, locked }` — the total funded (every FUND
   entry's amount, initial deposit plus top-ups), the total released
@@ -2720,7 +2730,7 @@ over the escrow's own history.
 
 ## Reproducibility
 
-`npm test` runs 3453 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3473 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

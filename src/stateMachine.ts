@@ -9,7 +9,11 @@
  */
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { lockedBalanceFromHistory } from "./settlementReport.js";
+import {
+  buildSettlementReport,
+  depositAmountFromHistory,
+  lockedBalanceFromHistory,
+} from "./settlementReport.js";
 
 export type EscrowState =
   | "CREATED"
@@ -6806,6 +6810,55 @@ export function unreconciledSettlements(
  *   settlement decision — the same stance as the dataquest
  *   lifecycle, where an EXPIRED task is never settlement-complete.
  *
+ * With `{ exact: true }` (backlog #1637, the escrow-side peer of
+ * the dataquest lifecycle's `isSettlementComplete(task, { exact })`)
+ * the predicate additionally requires the settlement to conserve
+ * the deposit to the cent: it builds the settlement report for the
+ * escrow (`buildSettlementReport`, the same builder the report /
+ * CSV / webhook paths use) and requires its `balanced` flag —
+ * `totalInflow === deposit && totalOutflow === deposit`. The
+ * default predicate cannot see a shortfall: the locked balance is 0
+ * for any terminal history, so a hand-restored terminal history
+ * whose released tranches sum to less than the deposit still reads
+ * complete. In practice the only way a terminal history fails the
+ * exact check is a sub-cent amount in the restored history —
+ * dispatch rounds every amount to cents (backlog #542), so a live
+ * escrow can never produce one, but the parsers still accept legacy
+ * snapshots carrying them. A RELEASED escrow restored with a FUND
+ * of 100.005 reads complete by default (terminal, locked 0) but
+ * fails exact: the report's cent-rounded party totals sum to 100.01
+ * (or 100.00) against a deposit of 100.005. One honest asymmetry,
+ * pinned by the tests: a REFUNDED escrow restored with the same
+ * sub-cent FUND and no prior tranches still passes exact, because
+ * the refund branch returns the raw deposit verbatim — a full refund
+ * of the exact sub-cent amount really does conserve it.
+ *
+ * Two mechanics of the exact check, both deliberately boring:
+ *
+ * - The report needs settlement parameters (`proFeeBps`) on the
+ *   released / split path, and the escrow records no fee rate, so
+ *   the check uses 500 bps — the 5% golden rate the demo uses
+ *   (`DEMO_PRO_FEE_BPS`). The verdict does not depend on the choice:
+ *   the fee only moves money between the creator and platform rows,
+ *   and the report's party totals are cent-rounded while a sub-cent
+ *   funded total is not, so no rate can make an unbalanced history
+ *   balance (or a balanced one fail). The report's `deposit`
+ *   breakdown is likewise synthesized from the funded total
+ *   (`depositAmountFromHistory`) — the history records only the
+ *   total, not the fee inputs it came from — with the whole total as
+ *   the creator pool and neutral zeros elsewhere; that is inert,
+ *   because the report only ever reads `deposit.deposit`, and only
+ *   `balanced` is read back here, never the breakdown rows.
+ * - When the report cannot be built from the history at all (broken
+ *   hash chain, over-released tranches, split shares that do not sum
+ *   to the still-locked remainder, …), exact returns false instead
+ *   of throwing: conservation cannot be established, so the exact
+ *   verdict fails closed. Callers that need the reason build the
+ *   report themselves — `buildSettlementReport` names it. A history
+ *   with no FUND amount never reaches the exact check: the
+ *   locked-balance read above throws first, exactly as the default
+ *   predicate does.
+ *
  * Pure: reads the escrow's state and audit history, never mutates or
  * dispatches. The state check runs first, so a live escrow that
  * never funded (CREATED, empty history) returns false without ever
@@ -6814,17 +6867,94 @@ export function unreconciledSettlements(
  * non-`Escrow` argument throws a named
  * `invalid isSettlementComplete: escrow must be an Escrow, got …`
  * error (the same `instanceof Escrow` rule the batch selectors use).
+ * An `opts` that is not an object throws
+ * `invalid isSettlementComplete: opts must be an object`, and a
+ * non-boolean `exact` throws
+ * `invalid isSettlementComplete: exact must be a boolean, got …` —
+ * both wordings mirror the dataquest lifecycle's
+ * `isSettlementComplete(task, { exact })`, which this predicate's
+ * exact mode peers with.
  */
-export function isSettlementComplete(escrow: Escrow): boolean {
+
+/** Options for {@link isSettlementComplete}. */
+export interface IsSettlementCompleteOptions {
+  /**
+   * When true, additionally require the settlement to conserve the
+   * deposit to the cent (see {@link isSettlementComplete}).
+   * Default `false`: the predicate only asks whether the escrow is
+   * terminal with nothing still locked.
+   */
+  exact?: boolean;
+}
+
+export function isSettlementComplete(
+  escrow: Escrow,
+  opts?: IsSettlementCompleteOptions,
+): boolean {
   if (!(escrow instanceof Escrow)) {
     throw new Error(
       `invalid isSettlementComplete: escrow must be an Escrow, got ${escrow === null ? "null" : typeof escrow}`,
     );
   }
+  if (opts !== undefined) {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) {
+      throw new Error("invalid isSettlementComplete: opts must be an object");
+    }
+    if (opts.exact !== undefined && typeof opts.exact !== "boolean") {
+      throw new Error(
+        `invalid isSettlementComplete: exact must be a boolean, got ${String(opts.exact)}`,
+      );
+    }
+  }
   if (escrow.state !== "RELEASED" && escrow.state !== "REFUNDED") {
     return false;
   }
-  return lockedBalanceFromHistory(escrow.history, escrow.id) === 0;
+  if (lockedBalanceFromHistory(escrow.history, escrow.id) !== 0) {
+    return false;
+  }
+  if (opts?.exact === true) {
+    return isSettlementReportBalanced(escrow);
+  }
+  return true;
+}
+
+/**
+ * Exact-conservation check behind `isSettlementComplete(escrow,
+ * { exact: true })`: build the settlement report for the escrow and
+ * read its `balanced` flag. The report's `deposit` breakdown is
+ * synthesized from the funded total (see the `isSettlementComplete`
+ * docs for why that is inert), and the released / split branches'
+ * required fee rate is the 5% golden rate — the verdict does not
+ * depend on either choice. A report that cannot be built from the
+ * history returns false, not a throw: conservation cannot be
+ * established, so the exact verdict fails closed (a history with no
+ * FUND amount never reaches here — the locked-balance read in
+ * `isSettlementComplete` throws first, exactly as the default
+ * predicate does).
+ */
+function isSettlementReportBalanced(escrow: Escrow): boolean {
+  const fundedTotal = depositAmountFromHistory(escrow.history, escrow.id);
+  try {
+    return (
+      buildSettlementReport({
+        escrowId: escrow.id,
+        history: escrow.history,
+        finalState: escrow.state,
+        deposit: {
+          creatorPool: fundedTotal,
+          baseFee: 0,
+          complexityMultiplier: 1,
+          loyaltyDiscount: 0,
+          oracleFee: 0,
+          adjustedBaseFee: 0,
+          deposit: fundedTotal,
+        },
+        settlement: { proFeeBps: 500 },
+      }).balanced === true
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
