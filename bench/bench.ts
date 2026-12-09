@@ -2142,6 +2142,24 @@
  *      loop, a fractional minor-unit input is pinned to the
  *      exact integer error. Pure, so no fixture rebuild is
  *      needed. No network, no randomness, and no wall clock.
+ * 117. settlement position — `settlementPosition(escrow)` over
+ *      three fixed live escrows, one per shape the triple
+ *      distinguishes (the escrow-side peer of dataquest's
+ *      `remainingOwed` row): a FUNDED escrow (the golden 10,630
+ *      funded, never settled), a FUNDED escrow after one
+ *      PARTIAL_RELEASE tranche of 4,000, and a RELEASED escrow
+ *      (the golden 10,630 funded, milestone submitted, verified,
+ *      released). Every timed iteration calls the reader once per
+ *      escrow and pins all three numbers per escrow — both against
+ *      the hand-pinned triple and against the three history-level
+ *      helpers (`depositAmountFromHistory` /
+ *      `releasedAmountFromHistory` / `lockedBalanceFromHistory`)
+ *      item by item. The RELEASED triple pins the honest
+ *      consequence the reader documents: the terminal leg is not
+ *      a tranche, so `locked` reads 0 while `released` stays 0
+ *      and the triple does not add up after settlement. Pure, so
+ *      no fixture rebuild is needed. No network, no randomness,
+ *      and no wall clock.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2239,6 +2257,7 @@ import {
   settleRefundCents,
   settlementAging,
   SettlementEventDedupe,
+  settlementPosition,
   SettlementWebhookOutbox,
   staleEscrows,
   stateAtFromHistory,
@@ -2275,6 +2294,7 @@ import {
   type ArbitrationSplitSettlementCents,
   type ArbitrationSplitSettlementInputs,
   type ArbitrationSplitSettlementInputsCents,
+  type SettlementPosition,
   type SettlementReport,
   type SettlementAgingResult,
   type SettlementEventDedupeSignedSnapshotEnvelope,
@@ -17604,6 +17624,132 @@ function benchFromMinorUnits(): number {
   }, ITERATIONS);
 }
 
+// ---------------------------------------------------------------------
+// settlementPosition fixture (backlog #1644): three fixed live
+// escrows, one per shape the triple distinguishes, built once
+// outside the timed loop by driving real escrows on the shared fixed
+// clock (BASE_MS plus per-step offsets) — the same fixture builders
+// the dispatch / replay rows use (runReleasedLifecycle), plus a
+// funded-only escrow and a partially-released escrow. Hand-pinned
+// triples, written out here from `settlementPosition`'s documented
+// semantics in src/settlementReport.ts (pure delegation to the
+// three history readers), never derived by calling
+// settlementPosition itself:
+//   - BENCH-SP-01: FUNDED, golden 10,630 funded, never settled
+//     -> { funded: 10630, released: 0, locked: 10630 };
+//   - BENCH-SP-02: FUNDED after one PARTIAL_RELEASE tranche of
+//     4,000 -> { funded: 10630, released: 4000, locked: 6630 };
+//   - BENCH-SP-03: RELEASED, golden 10,630 funded, milestone
+//     submitted, verified, released -> { funded: 10630,
+//     released: 0, locked: 0 } — the terminal leg is not a
+//     tranche, so the triple does NOT add up after settlement.
+// One bench iteration calls the reader once per escrow and pins
+// all three numbers per escrow, both against the hand-pinned
+// triple and against the three history-level helpers
+// (depositAmountFromHistory / releasedAmountFromHistory /
+// lockedBalanceFromHistory) item by item.
+// ---------------------------------------------------------------------
+const settlementPositionFundedEscrow = new Escrow("BENCH-SP-01");
+settlementPositionFundedEscrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+  at: new Date(BASE_MS).toISOString(),
+});
+const settlementPositionPartialEscrow = new Escrow("BENCH-SP-02");
+settlementPositionPartialEscrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+  at: new Date(BASE_MS).toISOString(),
+});
+settlementPositionPartialEscrow.dispatch(
+  "PARTIAL_RELEASE",
+  undefined,
+  4000,
+  { at: new Date(BASE_MS + 1000).toISOString() },
+);
+const settlementPositionReleasedEscrow =
+  runReleasedLifecycle("BENCH-SP-03");
+
+function checkSettlementPositionHelpers(
+  escrow: Escrow,
+  position: SettlementPosition,
+  where: string,
+): void {
+  // Cross-check against the three history-level helpers item by
+  // item: the reader is pure delegation, so every field must equal
+  // its helper's reading over the same escrow's history.
+  if (
+    position.funded !==
+      depositAmountFromHistory(escrow.history, escrow.id) ||
+    position.released !==
+      releasedAmountFromHistory(escrow.history, escrow.id) ||
+    position.locked !==
+      lockedBalanceFromHistory(escrow.history, escrow.id)
+  ) {
+    throw new Error(
+      `benchmark self-check failed: ${where}: settlementPosition disagrees with the history readers for ${escrow.id}`,
+    );
+  }
+}
+
+function checkSettlementPosition(where: string): void {
+  const funded = settlementPosition(settlementPositionFundedEscrow);
+  const partial = settlementPosition(settlementPositionPartialEscrow);
+  const released = settlementPosition(settlementPositionReleasedEscrow);
+  if (
+    funded.funded !== 10630 ||
+    funded.released !== 0 ||
+    funded.locked !== 10630 ||
+    partial.funded !== 10630 ||
+    partial.released !== 4000 ||
+    partial.locked !== 6630 ||
+    released.funded !== 10630 ||
+    released.released !== 0 ||
+    released.locked !== 0
+  ) {
+    throw new Error(
+      `benchmark self-check failed: ${where}: settlementPosition triples differ from the hand-pinned expectations`,
+    );
+  }
+  checkSettlementPositionHelpers(
+    settlementPositionFundedEscrow,
+    funded,
+    where,
+  );
+  checkSettlementPositionHelpers(
+    settlementPositionPartialEscrow,
+    partial,
+    where,
+  );
+  checkSettlementPositionHelpers(
+    settlementPositionReleasedEscrow,
+    released,
+    where,
+  );
+}
+// Pre-check outside the timed loop: the three fixtures are in their
+// hand-pinned states with the expected history lengths, and the
+// triples match before any number is reported.
+if (
+  settlementPositionFundedEscrow.state !== "FUNDED" ||
+  settlementPositionFundedEscrow.history.length !== 1 ||
+  settlementPositionPartialEscrow.state !== "FUNDED" ||
+  settlementPositionPartialEscrow.history.length !== 2 ||
+  settlementPositionReleasedEscrow.state !== "RELEASED" ||
+  settlementPositionReleasedEscrow.history.length !== 4
+) {
+  throw new Error(
+    "benchmark fixture failed: settlementPosition fixture states differ from the hand-pinned expectations",
+  );
+}
+checkSettlementPosition("settlementPosition fixture");
+
+function benchSettlementPosition(): number {
+  return measure(() => {
+    // Per-iteration self-check: all three triples pinned to their
+    // hand-written expectations, and each field cross-checked
+    // against its history-level helper (see the
+    // settlementPosition fixture above).
+    checkSettlementPosition("settlementPosition");
+  }, ITERATIONS);
+}
+
 // Quorum approval-statement construction fixture (backlog #1166):
 // the fixed 5-of-9 quorum's five approvers (the first five of the
 // bench's 9-signer set, dao-1..dao-5 — the same signers the quorum
@@ -20011,6 +20157,7 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "isSettlementComplete (3 escrows: released/refunded/funded)", ops: benchIsSettlementComplete() },
   { path: "toMinorUnits (12-vector corpus)", ops: benchToMinorUnits() },
   { path: "fromMinorUnits (12-vector corpus)", ops: benchFromMinorUnits() },
+  { path: "settlementPosition (3 escrows: funded/partially-released/released)", ops: benchSettlementPosition() },
 ];
 
 console.log("path                                              throughput");
