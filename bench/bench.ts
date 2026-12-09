@@ -2117,6 +2117,31 @@
  *      `settlement requires a FUND amount …` error instead of
  *      reading complete, and a DISPUTED escrow (funded, then
  *      disputed — non-terminal) must read false.
+ * 115. Minor-unit conversion, major to minor — `toMinorUnits`
+ *      over the fixed 12-vector corpus (the same amounts the
+ *      #1165 display/parse row formats, in major units — zero, a
+ *      single cent, the sub-yuan and one-yuan boundaries, the
+ *      golden 10,630, their negatives, a large 12,345,678,901.23,
+ *      and the safe-range boundary 90,071,992,547,409.91, whose
+ *      literal collapses to the double 90,071,992,547,409.9):
+ *      one conversion per measured op, rotating through the
+ *      corpus, each result pinned against its hand-computed
+ *      minor-unit count — the cost a caller pays to turn one
+ *      float dollar amount into integer cents. Outside the
+ *      timed loop, the 0.333 rounding probe (33, never truncate),
+ *      a non-finite input, and an amount past the safe-integer
+ *      range are pinned to their exact errors. Pure, so no
+ *      fixture rebuild is needed. No network, no randomness, and
+ *      no wall clock.
+ * 116. Minor-unit conversion, minor to major — `fromMinorUnits`
+ *      over the same fixed 12-vector corpus: one conversion per
+ *      measured op, rotating through the corpus, each result
+ *      pinned against its hand-computed major-unit amount
+ *      (including the boundary count 9,007,199,254,740,990
+ *      restoring to 90,071,992,547,409.9). Outside the timed
+ *      loop, a fractional minor-unit input is pinned to the
+ *      exact integer error. Pure, so no fixture rebuild is
+ *      needed. No network, no randomness, and no wall clock.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2175,6 +2200,7 @@ import {
   expireOverdueEscrows,
   exportSignedQuorumSnapshot,
   formatMinorUnits,
+  fromMinorUnits,
   historyFromNdjson,
   historyToNdjson,
   isOverdue,
@@ -2221,6 +2247,7 @@ import {
   stuckEscrows,
   transitionTable,
   transitionTableJson,
+  toMinorUnits,
   truncateOutboxError,
   summarizeSettlementReports,
   transition,
@@ -17393,6 +17420,190 @@ function benchFormatMinorUnitsParseMinorUnitsRoundTrip(): number {
   }, ITERATIONS);
 }
 
+// Minor-unit conversion fixture (backlog #1642): the conversion
+// counterpart of the #1165 display/parse row — the same fixed
+// 12-vector corpus in major units (the amounts the #1165 row
+// formats), so the two rows read the same money. Hand-pinned
+// expectations (NOT produced by the implementation — each count
+// was written out by hand from the exact-decimal rule in
+// `toMinorUnits` and cross-checked against
+// `test/toMinorUnits.test.ts`):
+//   - 0 -> 0 (zero converts to zero, never -0);
+//   - 0.01 -> 1 (a single cent);
+//   - 0.99 -> 99 (largest sub-yuan amount);
+//   - 1 -> 100 (one-yuan boundary);
+//   - 1.01 -> 101 (just over one yuan);
+//   - 100.98 -> 10098 (the golden deposit, dollars);
+//   - 10630 -> 1063000 (the golden deposit in cents);
+//   - -0.01 -> -1 (negative cent keeps its minus);
+//   - -1 -> -100 (negative one yuan);
+//   - -100.98 -> -10098 (negative golden);
+//   - 12345678901.23 -> 1234567890123 (large amount, exact
+//     through integer arithmetic, never float multiply);
+//   - 90071992547409.91 -> 9007199254740990 (the safe-range
+//     boundary: the literal collapses to the double
+//     90071992547409.9 — double spacing is 0.015625 at this
+//     magnitude — so the count is one cent below
+//     Number.MAX_SAFE_INTEGER, the largest reachable
+//     conversion).
+// The dataquest sibling benchmarks the two directions on one row
+// (4 vectors both ways per op); here they are separate rows
+// because the item asks for one conversion per measured op, so
+// each direction gets its own throughput number — the cost a
+// caller pays for a single conversion, not for a round-trip.
+// The 0.333 vector is a rounding probe, not a round-trip vector
+// — `toMinorUnits(0.333)` rounds to 33 while
+// `fromMinorUnits(33)` is 0.33 — so it is pinned separately
+// below instead of as a (major, minor) pair (the same split the
+// dataquest conversion row makes).
+const MINOR_UNITS_CONVERSION_CASES: Array<{
+  major: number;
+  minor: number;
+}> = [
+  { major: 0, minor: 0 },
+  { major: 0.01, minor: 1 },
+  { major: 0.99, minor: 99 },
+  { major: 1, minor: 100 },
+  { major: 1.01, minor: 101 },
+  { major: 100.98, minor: 10098 },
+  { major: 10630, minor: 1063000 },
+  { major: -0.01, minor: -1 },
+  { major: -1, minor: -100 },
+  { major: -100.98, minor: -10098 },
+  { major: 12345678901.23, minor: 1234567890123 },
+  { major: 90071992547409.91, minor: 9007199254740990 },
+];
+if (MINOR_UNITS_CONVERSION_CASES.length !== 12) {
+  throw new Error(
+    "benchmark fixture failed: minor-units conversion corpus size",
+  );
+}
+function checkMinorUnitsConversion(
+  major: number,
+  minor: number,
+  label: string,
+): void {
+  // Fixture-build check only: both directions, so the corpus is
+  // validated once at load; the timed rows below check only
+  // their own direction, one conversion per measured op.
+  const converted = toMinorUnits(major);
+  if (converted !== minor || Object.is(converted, -0)) {
+    throw new Error(
+      `benchmark self-check failed (${label}): toMinorUnits(${major}): expected ${minor}, got ${converted}`,
+    );
+  }
+  const restored = fromMinorUnits(minor);
+  if (restored !== major || Object.is(restored, -0)) {
+    throw new Error(
+      `benchmark self-check failed (${label}): fromMinorUnits(${minor}): expected ${major}, got ${restored}`,
+    );
+  }
+}
+for (const { major, minor } of MINOR_UNITS_CONVERSION_CASES) {
+  checkMinorUnitsConversion(major, minor, "fixture build");
+}
+// Rounding probe (outside the timed loop): a sub-cent amount
+// rounds to the nearest cent, never truncates — the same vector
+// the dataquest conversion row pins — and the 33-cent amount
+// restores to exactly 0.33.
+if (toMinorUnits(0.333) !== 33) {
+  throw new Error(
+    "benchmark self-check failed: toMinorUnits(0.333) rounding",
+  );
+}
+if (fromMinorUnits(33) !== 0.33) {
+  throw new Error(
+    "benchmark self-check failed: fromMinorUnits(33) round-trip",
+  );
+}
+// Illegal-input rejection (outside the timed loop): a non-finite
+// amount and an amount past the safe-integer range fail fast with
+// the exact overflow error, and a fractional "minor unit" fails
+// fast with the exact integer error — never a rounded amount.
+let minorUnitsConversionNonFiniteError = "";
+try {
+  toMinorUnits(Number.NaN);
+} catch (err) {
+  minorUnitsConversionNonFiniteError = (err as Error).message;
+}
+if (
+  minorUnitsConversionNonFiniteError !==
+  "minor units conversion overflowed: amount must be a finite number, got NaN"
+) {
+  throw new Error(
+    "benchmark fixture failed: toMinorUnits non-finite input error mismatch",
+  );
+}
+let minorUnitsConversionRangeError = "";
+try {
+  toMinorUnits(90071992547409.92);
+} catch (err) {
+  minorUnitsConversionRangeError = (err as Error).message;
+}
+if (
+  !minorUnitsConversionRangeError.includes(
+    "minor units conversion overflowed",
+  )
+) {
+  throw new Error(
+    "benchmark fixture failed: toMinorUnits safe-range error mismatch",
+  );
+}
+let minorUnitsConversionFractionalError = "";
+try {
+  fromMinorUnits(1.5);
+} catch (err) {
+  minorUnitsConversionFractionalError = (err as Error).message;
+}
+if (
+  minorUnitsConversionFractionalError !==
+  "minor units must be an integer, got 1.5"
+) {
+  throw new Error(
+    "benchmark fixture failed: fromMinorUnits fractional input error mismatch",
+  );
+}
+
+let toMinorUnitsCursor = 0;
+function benchToMinorUnits(): number {
+  return measure(() => {
+    // One conversion per measured op, rotating through the fixed
+    // 12-vector corpus so every vector is timed: the cost a
+    // caller pays to turn one float dollar amount into integer
+    // cents. Pure, so no fixture rebuild is needed.
+    const { major, minor } =
+      MINOR_UNITS_CONVERSION_CASES[toMinorUnitsCursor]!;
+    toMinorUnitsCursor =
+      (toMinorUnitsCursor + 1) % MINOR_UNITS_CONVERSION_CASES.length;
+    const converted = toMinorUnits(major);
+    if (converted !== minor || Object.is(converted, -0)) {
+      throw new Error(
+        `benchmark self-check failed: toMinorUnits(${major}): expected ${minor}, got ${converted}`,
+      );
+    }
+  }, ITERATIONS);
+}
+
+let fromMinorUnitsCursor = 0;
+function benchFromMinorUnits(): number {
+  return measure(() => {
+    // One conversion per measured op, rotating through the fixed
+    // 12-vector corpus so every vector is timed: the cost a
+    // caller pays to turn integer cents back into a float dollar
+    // amount. Pure, so no fixture rebuild is needed.
+    const { major, minor } =
+      MINOR_UNITS_CONVERSION_CASES[fromMinorUnitsCursor]!;
+    fromMinorUnitsCursor =
+      (fromMinorUnitsCursor + 1) % MINOR_UNITS_CONVERSION_CASES.length;
+    const restored = fromMinorUnits(minor);
+    if (restored !== major || Object.is(restored, -0)) {
+      throw new Error(
+        `benchmark self-check failed: fromMinorUnits(${minor}): expected ${major}, got ${restored}`,
+      );
+    }
+  }, ITERATIONS);
+}
+
 // Quorum approval-statement construction fixture (backlog #1166):
 // the fixed 5-of-9 quorum's five approvers (the first five of the
 // bench's 9-signer set, dao-1..dao-5 — the same signers the quorum
@@ -19798,6 +20009,8 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "releasedAmountFromHistory (4-shape corpus)", ops: benchReleasedAmountFromHistory() },
   { path: "lockedBalanceFromHistory (2-shape corpus)", ops: benchLockedBalanceFromHistory() },
   { path: "isSettlementComplete (3 escrows: released/refunded/funded)", ops: benchIsSettlementComplete() },
+  { path: "toMinorUnits (12-vector corpus)", ops: benchToMinorUnits() },
+  { path: "fromMinorUnits (12-vector corpus)", ops: benchFromMinorUnits() },
 ];
 
 console.log("path                                              throughput");
