@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3421 tests, all local
+npm test   # 3435 tests, all local
 ```
 
 ## Quickstart
@@ -915,7 +915,26 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   arbitrated release carries none by construction; missing release
   evidence stays a reconciliation question for
   `unreconciledSettlements`. It mirrors the dataquest lifecycle's
-  `isSettlementComplete(task)` and is pure. Batch totals are
+  `isSettlementComplete(task)` and is pure. The structured
+  single-instance read is `settlementPosition(escrow)`:
+  `{ funded, released, locked }` — the total funded (every FUND
+  entry's amount, initial deposit plus top-ups), the total released
+  in PARTIAL_RELEASE tranches, and the still-locked remainder — so a
+  caller holding one escrow no longer imports the three
+  history-level readers and passes `escrow.history` to each by hand
+  (the dataquest lifecycle's `remainingOwed(task)` is the same shape
+  of read on that side). It is pure delegation, no new summation
+  logic, and it inherits the terminal locked-is-0 model: before any
+  terminal event the triple adds up (`funded === released +
+  locked`), but after one it does not — `locked` drops to 0 while
+  `released` stays at the tranche total, because the terminal leg is
+  not a tranche, so a RELEASED escrow with no prior tranches reports
+  `{ funded: 10630, released: 0, locked: 0 }` and the amount that
+  left on the terminal leg is visible only in the settlement report.
+  A never-funded escrow throws the readers' named
+  `settlement requires a FUND amount` error instead of reporting a
+  guessed zero position, and a non-`Escrow` argument throws a named
+  `invalid settlementPosition` error. Batch totals are
   `totalDeposited(escrows)` / `totalReleased(escrows)`: the sum of
   `depositAmountFromHistory` / the per-escrow released total over a
   batch, for a reconciliation screen that needs one locked-in and one
@@ -2689,7 +2708,7 @@ over the escrow's own history.
 
 ## Reproducibility
 
-`npm test` runs 3421 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3435 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

@@ -642,6 +642,87 @@ export function lockedBalanceFromHistory(
 }
 
 /**
+ * The three money figures for one escrow, read from its audit
+ * history: how much was funded, how much was released in tranches,
+ * and how much is still locked.
+ */
+export interface SettlementPosition {
+  /** Total funded: the sum of every FUND entry's amount (initial deposit plus top-ups). */
+  funded: number;
+  /**
+   * Total released in PARTIAL_RELEASE tranches so far. The terminal
+   * leg is deliberately NOT counted here: a full RELEASE, an
+   * arbitrated release / split / refund, or an expiry moves the
+   * still-locked remainder out without recording a tranche, so a
+   * RELEASED escrow with no prior tranches reports `released: 0`.
+   * Callers that need the terminal leg included use
+   * `totalReleased`'s per-escrow rule instead.
+   */
+  released: number;
+  /**
+   * Still-locked remainder: the deposit minus every released
+   * tranche, or 0 once a terminal settlement event has landed
+   * (see {@link lockedBalanceFromHistory}).
+   */
+  locked: number;
+}
+
+/**
+ * Structured single-instance settlement position: the funded /
+ * released / locked triple for one escrow, so a caller holding an
+ * instance no longer has to import the three history-level readers
+ * and pass `escrow.history` to each by hand — the dataquest
+ * lifecycle's `remainingOwed(task)` is the same shape of read on
+ * that side.
+ *
+ * Pure delegation, no new summation logic: `funded` is
+ * {@link depositAmountFromHistory}, `released` is
+ * {@link releasedAmountFromHistory}, `locked` is
+ * {@link lockedBalanceFromHistory}, each over the escrow's own
+ * history and labelled with its id. The terminal locked-is-0 model
+ * is inherited as-is from `lockedBalanceFromHistory`.
+ *
+ * Two honest consequences of that delegation, pinned by the tests
+ * rather than left implicit:
+ *
+ * - Before any terminal settlement event, the three figures add up:
+ *   `funded === released + locked` (cent-rounded, the same
+ *   `round2` the locked reader applies). After a terminal event
+ *   they do not: `locked` drops to 0 while `released` stays at the
+ *   tranche total, because the terminal leg is not a tranche — a
+ *   RELEASED escrow with no prior tranches reports
+ *   `{ funded: 10630, released: 0, locked: 0 }`, and the 10630 that
+ *   left on the terminal leg is visible only in the settlement
+ *   report, not in this triple. Do not read `funded - released` as
+ *   "still locked" after settlement; read `locked`.
+ * - An escrow that was never funded throws the same named error as
+ *   `depositAmountFromHistory` (`settlement requires a FUND amount
+ *   for <id>: no FUND event in the audit history`) instead of
+ *   reporting a zero position — a zero funded figure would be a
+ *   guess, not a reading. A non-`Escrow` argument throws
+ *   `invalid settlementPosition: escrow must be an Escrow, got …`
+ *   (the same `instanceof Escrow` rule the batch selectors and
+ *   `isSettlementComplete` use).
+ *
+ * Pure: reads the escrow's history, never mutates or dispatches,
+ * and returns a fresh object on every call — mutating the returned
+ * triple cannot touch the escrow.
+ */
+export function settlementPosition(escrow: Escrow): SettlementPosition {
+  if (!(escrow instanceof Escrow)) {
+    throw new Error(
+      `invalid settlementPosition: escrow must be an Escrow, got ${escrow === null ? "null" : typeof escrow}`,
+    );
+  }
+  const history = escrow.history;
+  return {
+    funded: depositAmountFromHistory(history, escrow.id),
+    released: releasedAmountFromHistory(history, escrow.id),
+    locked: lockedBalanceFromHistory(history, escrow.id),
+  };
+}
+
+/**
  * Batch guard for the batch-total readers below: the same shape rule
  * the batch selectors use (`assertEscrowBatch` in
  * `src/stateMachine.ts`, which is private to that module, so this is
