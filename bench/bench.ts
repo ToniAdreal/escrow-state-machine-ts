@@ -2072,6 +2072,32 @@
  *      really re-validates the chain. No network, no randomness,
  *      and no wall clock: the fixture is built once on fixed
  *      timestamps.
+ * 113. single-target settlement webhook delivery with injected
+ *      transport and sleep — `deliverSettlementWebhook(url, webhook)`
+ *      to the same fixed endpoint as the plain single-target row
+ *      (#34) over the same fixed signed webhook, but through the
+ *      injected `fetchImpl` / `sleepImpl` options (#1625) instead of
+ *      the global `fetch` and the default `setTimeout` sleep: the
+ *      fake fetch records the call and answers 200 immediately, the
+ *      injected sleep is a no-op that records every wait it is asked
+ *      for. Every timed iteration checks the result is
+ *      `{ status: 200, attempts: 1 }`, exactly one captured call went
+ *      to the pinned URL, its body is byte-identical to the signed
+ *      body, its `X-Signature` equals the `buildSettlementWebhook`
+ *      product's signature and verifies over the captured body, and
+ *      the injected sleep was never asked to wait. The per-iteration
+ *      verification is part of the measured op, so the number is a
+ *      delivery-plus-verify cost, not a bare POST — the same shape
+ *      as the plain row, so the two numbers isolate the cost of the
+ *      injection points themselves. Outside the timed loop, a
+ *      persistent-500 script (backoffMs 0, retries 2) is pinned to
+ *      throw the exact exhaustion message `webhook delivery to <url>
+ *      failed after 3 attempts: server responded with status 500`
+ *      after exactly 3 captured calls, with the injected sleep asked
+ *      for exactly the two backoff waits (0 ms each) — proving the
+ *      retry path really went through the injected sleep instead of
+ *      the default timer. Zero network, zero randomness, and no real
+ *      waiting (backoffMs 0 on the timed path too).
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2209,6 +2235,7 @@ import {
   type SettlementReportsSummary,
   type SettlementReportInputs,
   type SettlementWebhookEndpoint,
+  type SettlementWebhookFetchImpl,
   type SettlementWebhookOutboxSignedSnapshotEnvelope,
   type SettlementWebhookOutboxSnapshot,
   type TransitionEdge,
@@ -5237,6 +5264,116 @@ if (
   ) {
     throw new Error(
       "benchmark fixture failed: deliverSettlementWebhook exhaustion shape",
+    );
+  }
+}
+
+// Single-target injected-sleep delivery fixture (backlog #1632): the
+// same settled report's signed webhook (`webhook`, built once above
+// via `buildSettlementWebhook`) delivered alone to the same fixed
+// endpoint as the plain single-target row, but through the injected
+// `fetchImpl` / `sleepImpl` options (#1625) instead of the global
+// `fetch` and the default `setTimeout` sleep: the fake fetch records
+// the call and answers 200 immediately, the injected sleep is a no-op
+// that records every wait it is asked for. No network, no randomness,
+// and no retry sleep is ever reached on a 200 (backoffMs 0 and an
+// injected no-op sleep regardless) — the difference from the plain
+// row is that the timed path now exercises the injection points a
+// caller with a custom transport or clock actually uses, so the two
+// numbers isolate the cost of the injection points themselves.
+let injectedSleepCalls: Array<{ url: string; body: string; signature: string }> =
+  [];
+const injectedSleepFetch: SettlementWebhookFetchImpl = async (url, init) => {
+  injectedSleepCalls.push({
+    url,
+    body: String(init.body ?? ""),
+    signature: String(new Headers(init.headers).get("x-signature") ?? ""),
+  });
+  return new Response("{}", {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+};
+const injectedSleeps: number[] = [];
+const injectedNoSleep = async (ms: number) => {
+  injectedSleeps.push(ms);
+};
+
+async function runSingleDeliveryInjectedSleep() {
+  injectedSleepCalls = [];
+  injectedSleeps.length = 0;
+  const result = await deliverSettlementWebhook(SINGLE_DELIVERY_URL, webhook, {
+    fetchImpl: injectedSleepFetch,
+    sleepImpl: injectedNoSleep,
+    backoffMs: 0,
+  });
+  if (
+    result.attempts !== 1 ||
+    result.status !== 200 ||
+    injectedSleepCalls.length !== 1 ||
+    injectedSleepCalls[0]!.url !== SINGLE_DELIVERY_URL ||
+    injectedSleepCalls[0]!.body !== webhookBody ||
+    injectedSleepCalls[0]!.signature !== webhook.signature ||
+    !verifySettlementWebhook(
+      injectedSleepCalls[0]!.body,
+      injectedSleepCalls[0]!.signature,
+      WEBHOOK_SECRET,
+    ) ||
+    injectedSleeps.length !== 0
+  ) {
+    throw new Error(
+      "benchmark self-check failed: deliverSettlementWebhook injected sleep",
+    );
+  }
+  return result;
+}
+
+// One-time fixture validation (outside the timed loop): the captured
+// signature verifies over the captured body under the bench secret,
+// and the 200 path never asked the injected sleep to wait.
+await runSingleDeliveryInjectedSleep();
+
+// Retry-exhaustion check (outside the timed loop, never timed): a
+// persistent-500 script with retries 2 and backoffMs 0 must throw the
+// exact hand-pinned exhaustion message after exactly 3 attempts —
+// and the injected sleep must have been asked for exactly the two
+// backoff waits (0 ms each), proving the retry path really went
+// through the injected sleep instead of the default timer.
+{
+  let injectedExhaustedCalls = 0;
+  const injectedExhaustedFetch: SettlementWebhookFetchImpl = async () => {
+    injectedExhaustedCalls++;
+    return new Response("boom", {
+      status: 500,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const injectedExhaustedSleeps: number[] = [];
+  let injectedExhaustedError: unknown;
+  try {
+    await deliverSettlementWebhook(SINGLE_DELIVERY_URL, webhook, {
+      fetchImpl: injectedExhaustedFetch,
+      sleepImpl: async (ms: number) => {
+        injectedExhaustedSleeps.push(ms);
+      },
+      retries: 2,
+      backoffMs: 0,
+    });
+  } catch (err) {
+    injectedExhaustedError = err;
+  }
+  const expectedInjectedExhausted =
+    `webhook delivery to ${SINGLE_DELIVERY_URL} failed after 3 attempts: ` +
+    "server responded with status 500";
+  if (
+    !(injectedExhaustedError instanceof Error) ||
+    injectedExhaustedError.message !== expectedInjectedExhausted ||
+    injectedExhaustedCalls !== 3 ||
+    injectedExhaustedSleeps.length !== 2 ||
+    injectedExhaustedSleeps.some((ms) => ms !== 0)
+  ) {
+    throw new Error(
+      "benchmark fixture failed: deliverSettlementWebhook injected-sleep exhaustion shape",
     );
   }
 }
@@ -13968,6 +14105,12 @@ async function benchDeliverSettlementWebhook(): Promise<number> {
   }, ITERATIONS);
 }
 
+async function benchDeliverSettlementWebhookInjectedSleep(): Promise<number> {
+  return measureAsync(async () => {
+    await runSingleDeliveryInjectedSleep();
+  }, ITERATIONS);
+}
+
 async function benchDeliverSettlementWebhookEd25519(): Promise<number> {
   return measureAsync(async () => {
     await runSingleDeliveryEd25519();
@@ -19408,6 +19551,7 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "deliverSettlementWebhookToMany (fan-out limits, maxEndpoints/overallDeadlineMs)", ops: await benchDeliverSettlementWebhookToManyLimits() },
   { path: "deliverSettlementWebhookToMany (fan-out limits x SettlementEventDedupe receiver flow)", ops: await benchDeliverSettlementWebhookToManyLimitsDedupe() },
   { path: "deliverSettlementWebhook (single endpoint)", ops: await benchDeliverSettlementWebhook() },
+  { path: "deliverSettlementWebhook (injected sleep)", ops: await benchDeliverSettlementWebhookInjectedSleep() },
   { path: "deliverSettlementWebhook Ed25519 (signingKey)", ops: await benchDeliverSettlementWebhookEd25519() },
   { path: "deliverSettlementWebhookToMany Ed25519 fan-out (3 endpoints, 1 bad credential)", ops: await benchDeliverSettlementWebhookToManyEd25519() },
   { path: "deliverSettlementWebhook (loopback header check, 500→200 retry)", ops: await benchDeliverSettlementWebhookHeaders() },
