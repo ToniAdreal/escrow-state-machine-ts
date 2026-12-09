@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3473 tests, all local
+npm test   # 3497 tests, all local
 ```
 
 ## Quickstart
@@ -2697,7 +2697,18 @@ imports, `renderReportJson` for APIs and storage — and the import is
 structural validation only, not a re-verification of the audit chain:
 a hand-built document with consistent fields parses, and chain
 verification still belongs to `verifyHistoryChain` over the escrow's own
-history.
+history. The JSON form also has a keyed mode for that hop: pass
+`{ auditKey }` to `renderReportJson` / `parseSettlementReportJson` and
+the report travels as an HMAC-SHA256 envelope `{ v: 1, report, mac }`
+instead of the bare report — the same `auditKey` shape the keyed audit
+hash chain takes, the same `{ v: 1, <payload>, mac }` envelope shape as
+the keyed summary JSON, and the MAC is over the canonical JSON of the
+report compared in constant time. A wrong key, a tampered report or
+MAC, a non-`1` version, or any extra envelope field all fail closed,
+and the two forms never accept each other, so a signed import cannot
+silently downgrade to the unkeyed form. The MAC authenticates the
+document only: it still does not re-verify the audit history, and the
+key itself is never written into the text.
 
 For a whole batch at once — a day-end file for a log pipeline or an
 auditor — `settlementReportsToNdjson(results)` renders one canonical
@@ -2730,7 +2741,7 @@ over the escrow's own history.
 
 ## Reproducibility
 
-`npm test` runs 3473 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3497 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

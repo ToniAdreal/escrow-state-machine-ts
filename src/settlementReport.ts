@@ -4349,10 +4349,52 @@ function assertReportShape(
  * plausible-looking JSON document.
  *
  * Pure: the report is only read, never mutated.
+ *
+ * Keyed mode: pass `{ auditKey }` (`opts` is
+ * {@link SettlementReportJsonOptions}, the same `auditKey` shape the
+ * keyed audit hash chain takes) and the report is wrapped in an
+ * HMAC-SHA256 envelope instead — `{ v: 1, report, mac }`, where `mac`
+ * is the hex digest over the canonical JSON of the report (keys sorted
+ * recursively, so a reordered document still carries the same MAC, and
+ * rendering the same report twice is byte-identical). The envelope's
+ * `report` is the canonical-order copy of the report, so the keyed
+ * text is deterministic regardless of the caller's key order. The key
+ * is a non-empty string or `Buffer` and is never written into the
+ * text; an empty or mistyped key is a configuration error, thrown
+ * before anything is rendered. Without `auditKey` the plain form above
+ * is rendered, exactly as before. This is the single-report mirror of
+ * the keyed summary JSON (`renderSettlementReportsSummaryJson`,
+ * backlog #1634), and the per-report batch audit chain
+ * (`settlementReportsBatchAuditKey`) is a different layer: that one
+ * chains the individual reports, this one MACs the report document
+ * itself.
  */
-export function renderReportJson(report: SettlementReport): string {
+export function renderReportJson(
+  report: SettlementReport,
+  opts?: SettlementReportJsonOptions,
+): string {
+  const key = opts?.auditKey;
+  if (key === undefined) {
+    assertReportShape(report);
+    return JSON.stringify(report);
+  }
+  assertReportMacKey(key, "cannot render settlement report JSON");
   assertReportShape(report);
-  return JSON.stringify(report);
+  // `JSON.parse(JSON.stringify(...))` drops explicit `undefined`
+  // fields the way the plain renderer does, so a report the plain
+  // form accepts never fails canonicalization here; the canonical
+  // string is then the MAC input and the envelope payload is its
+  // parsed form, so the keyed text is deterministic regardless of
+  // the caller's key order.
+  const canonical = canonicalJsonForSettlementReports(
+    JSON.parse(JSON.stringify(report)) as unknown,
+  );
+  const keyed: KeyedSettlementReportJson = {
+    v: 1,
+    report: JSON.parse(canonical) as SettlementReport,
+    mac: computeSettlementReportMac(JSON.parse(canonical) as unknown, key),
+  };
+  return JSON.stringify(keyed);
 }
 
 /**
@@ -4378,23 +4420,214 @@ export function renderReportJson(report: SettlementReport): string {
  * verification still belongs to `verifyHistoryChain` over the escrow's own
  * history, not to this import.
  *
+ * Honest limit, shared with `renderReportJson`: this is structural
+ * validation only. Importing a report does not re-verify the audit chain
+ * it claims to summarize — a hand-built document with internally
+ * consistent fields passes, just as it would serialize. Chain
+ * verification still belongs to `verifyHistoryChain` over the escrow's own
+ * history, not to this import.
+ *
+ * Keyed mode: pass `{ auditKey }` (`opts` is
+ * {@link SettlementReportJsonOptions}, the same `auditKey` shape the
+ * keyed audit hash chain takes) and the input must be the keyed
+ * envelope `renderReportJson` writes with the same key —
+ * `{ v: 1, report, mac }`. The envelope is checked before any report
+ * parsing (exactly the three fields, `v` exactly `1`, `mac` a
+ * 64-character lowercase hex string), the MAC is compared in constant
+ * time against the HMAC-SHA256 of the canonical JSON of the enclosed
+ * report, and only then is the enclosed report run through the shape
+ * check above — so a correctly-signed but malformed report still
+ * reports a shape error, never a silent accept. A wrong key, a missing
+ * key, a tampered report or MAC, a non-`1` version, or any extra
+ * envelope field (including a smuggled key) all throw
+ * `cannot parse settlement report JSON: …`. The two forms never accept
+ * each other: a keyed document parsed without a key fails the shape
+ * check on its envelope fields, and a plain document parsed with a key
+ * fails the envelope check — a signed import cannot silently downgrade
+ * to the unkeyed form. The MAC authenticates the document; it does not
+ * re-verify the audit history the report claims to summarize. A report
+ * figure that cannot be canonicalized (notably a non-finite number,
+ * which `JSON.parse` reads from `1e999`) can never carry a valid MAC,
+ * so it reports as a MAC mismatch rather than leaking a
+ * canonicalization error.
+ *
  * Pure: the input string is only read, never mutated, and the returned
  * report is a fresh object graph (a second parse of the same text yields
  * an independent copy).
  */
-export function parseSettlementReportJson(text: string): SettlementReport {
+export function parseSettlementReportJson(
+  text: string,
+  opts?: SettlementReportJsonOptions,
+): SettlementReport {
+  const key = opts?.auditKey;
+  if (key === undefined) {
+    if (typeof text !== "string")
+      throw new Error("cannot parse settlement report JSON: input must be a JSON string");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (err) {
+      throw new Error(
+        `cannot parse settlement report JSON: invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    assertReportShape(parsed, "cannot parse settlement report JSON");
+    return parsed;
+  }
+  assertReportMacKey(key, "cannot parse settlement report JSON");
   if (typeof text !== "string")
     throw new Error("cannot parse settlement report JSON: input must be a JSON string");
-  let parsed: unknown;
+  let envelope: unknown;
   try {
-    parsed = JSON.parse(text);
+    envelope = JSON.parse(text);
   } catch (err) {
     throw new Error(
       `cannot parse settlement report JSON: invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  assertReportShape(parsed, "cannot parse settlement report JSON");
-  return parsed;
+  const fail = (reason: string): never => {
+    throw new Error(`cannot parse settlement report JSON: ${reason}`);
+  };
+  if (!isRecord(envelope)) {
+    fail("keyed report envelope must be an object");
+  }
+  // TS does not narrow on the `never`-returning arrow `fail()` above
+  // (same quirk `assertSettlementReportResultEnvelope` works around),
+  // so the record is cast explicitly.
+  const env = envelope as Record<string, unknown>;
+  for (const field of KEYED_REPORT_ENVELOPE_FIELDS) {
+    if (!(field in env)) {
+      fail(`keyed report envelope is missing field ${JSON.stringify(field)}`);
+    }
+  }
+  for (const field of Object.keys(env)) {
+    if (!(KEYED_REPORT_ENVELOPE_FIELDS as readonly string[]).includes(field)) {
+      fail(`keyed report envelope has unknown field ${JSON.stringify(field)}`);
+    }
+  }
+  if (env.v !== 1) {
+    fail(`unsupported keyed report version ${JSON.stringify(env.v)}`);
+  }
+  if (typeof env.mac !== "string" || !REPORT_MAC_HEX.test(env.mac)) {
+    // Direct `throw` here, not the `fail()` arrow: TS does not narrow
+    // `env.mac` to `string` across a `never`-returning arrow call, and
+    // the constant-time comparison below needs a `string`.
+    throw new Error(
+      "cannot parse settlement report JSON: keyed report envelope mac must be a 64-character lowercase hex string",
+    );
+  }
+  let expectedMac: string;
+  try {
+    expectedMac = computeSettlementReportMac(env.report, key);
+  } catch {
+    // A report that cannot be canonicalized (a non-finite figure)
+    // can never carry a valid MAC. Direct `throw` here, not the
+    // `fail()` arrow: TS does not narrow the definite assignment of
+    // `expectedMac` across a `never`-returning arrow call.
+    throw new Error("cannot parse settlement report JSON: mac mismatch");
+  }
+  if (!constantTimeReportMacEqual(expectedMac, env.mac)) {
+    fail("mac mismatch");
+  }
+  assertReportShape(env.report, "cannot parse settlement report JSON");
+  return env.report;
+}
+
+/**
+ * The keyed (MAC-authenticated) form of a settlement report as
+ * rendered by {@link renderReportJson} with an `auditKey`: the report
+ * plus a version tag and an HMAC-SHA256 hex digest over the canonical
+ * JSON of the report. The shape mirrors the sibling signed-snapshot
+ * envelopes and the keyed summary JSON
+ * (`KeyedSettlementReportsSummaryJson`): `{ v: 1, <payload>, mac }`,
+ * with the version outside the MAC coverage and the key never in the
+ * text.
+ */
+export interface KeyedSettlementReportJson {
+  v: 1;
+  report: SettlementReport;
+  mac: string;
+}
+
+/**
+ * Options for the keyed form of {@link renderReportJson} /
+ * {@link parseSettlementReportJson}: the same `auditKey` shape the
+ * keyed audit hash chain takes (`EscrowOptions.auditKey`), so a
+ * caller already holding the report's audit key reuses it here.
+ * Omit the whole options object (or the key) for the plain form.
+ */
+export interface SettlementReportJsonOptions {
+  /**
+   * Key for the HMAC-SHA256 envelope MAC: a non-empty string or
+   * Buffer. Never written into the rendered text.
+   */
+  auditKey?: AuditKey;
+}
+
+/** The envelope fields, in the order they are written. */
+const KEYED_REPORT_ENVELOPE_FIELDS = ["v", "report", "mac"] as const;
+
+/** A hex HMAC-SHA256 digest: exactly 64 lowercase hex characters. */
+const REPORT_MAC_HEX = /^[0-9a-f]{64}$/;
+
+/**
+ * Validate a report-MAC key: it must be a non-empty string or
+ * Buffer (mirrors the hash-chain `assertAuditKey` fail-fast style in
+ * `src/stateMachine.ts` — an empty key would silently provide no MAC
+ * security at all, so it is a caller configuration error, never a
+ * verification result).
+ */
+function assertReportMacKey(
+  key: unknown,
+  tag: string,
+): asserts key is AuditKey {
+  if (typeof key !== "string" && !Buffer.isBuffer(key)) {
+    throw new Error(
+      `${tag}: auditKey must be a non-empty string or Buffer, got ${typeof key}`,
+    );
+  }
+  if (key.length === 0) {
+    throw new Error(
+      `${tag}: auditKey must not be empty (an empty key provides no MAC security)`,
+    );
+  }
+}
+
+/**
+ * HMAC-SHA256 (hex) over the canonical JSON of a report, with the
+ * key as raw bytes — a string key and a `Buffer` holding the same
+ * bytes produce the same MAC, so the two key shapes are
+ * interchangeable on both sides of the envelope. The canonical form
+ * sorts object keys recursively (see
+ * {@link canonicalJsonForSettlementReports}), so a JSON round-trip
+ * that reorders keys still verifies against the same MAC.
+ */
+function computeSettlementReportMac(
+  report: unknown,
+  key: AuditKey,
+): string {
+  return createHmac("sha256", key)
+    .update(canonicalJsonForSettlementReports(report), "utf8")
+    .digest("hex");
+}
+
+/**
+ * Compare a report MAC in constant time.
+ *
+ * `timingSafeEqual` throws on length mismatch, and the envelope
+ * check only requires `mac` to be a 64-character lowercase hex
+ * string — so guard the decoded length first: a forged or truncated
+ * digest is a mismatch, never a throw. Mirrors the comparison
+ * discipline in the keyed hash chain (`src/stateMachine.ts`) and
+ * `verifySettlementWebhook` (`src/webhooks.ts`).
+ */
+function constantTimeReportMacEqual(
+  expected: string,
+  actual: string,
+): boolean {
+  const a = Buffer.from(expected, "hex");
+  const b = Buffer.from(actual, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**

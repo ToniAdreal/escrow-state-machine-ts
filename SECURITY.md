@@ -384,6 +384,20 @@ keep a dedupe alive past its expiry; restore rejects an expired
 envelope (`now > expiresAt`) after the MAC check and before any
 snapshot parsing. An envelope without `expiresAt` never expires.
 
+Single-report JSON gets the same envelope as an opt-in layer:
+`renderReportJson(report, { auditKey })` wraps the report in an
+HMAC-SHA256 envelope `{ v: 1, report, mac }` (the MAC is over the
+canonical JSON of the report, compared in constant time, and the
+key is never written into the text), and
+`parseSettlementReportJson(text, { auditKey })` verifies the MAC
+before any report parsing — the same `{ v: 1, <payload>, mac }`
+shape as the keyed summary JSON (`renderSettlementReportsSummaryJson`).
+The two forms never accept each other, so a signed import cannot
+silently downgrade to the unkeyed form, and a correctly-signed but
+malformed report still reports a shape error. The MAC authenticates
+the document only: it does not re-verify the audit history the
+report claims to summarize, and it carries no expiry.
+
 Escrow snapshots get the same treatment at the snapshot level:
 `Escrow.exportSignedSnapshot(secret)` wraps the whole
 `EscrowSnapshot` in an HMAC-SHA256 envelope `{ v: 1, snapshot, mac }`
