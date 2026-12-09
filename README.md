@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3435 tests, all local
+npm test   # 3453 tests, all local
 ```
 
 ## Quickstart
@@ -2367,7 +2367,19 @@ RFC 4180 quoted fields are transport artifacts and parse. Top-level
 totals still sum raw figures across currencies — read `byCurrency`,
 not the top-level totals, when the batch may mix currencies — and
 import is structural validation only, not a re-verification of the
-audit histories the summary claims to summarize.
+audit histories the summary claims to summarize. The JSON form also
+has a keyed mode for that hop: pass `{ auditKey }` to
+`renderSettlementReportsSummaryJson` / `parseSettlementReportsSummaryJson`
+and the summary travels as an HMAC-SHA256 envelope
+`{ v: 1, summary, mac }` instead of the bare summary — the same
+`auditKey` shape the keyed audit hash chain takes, the same
+`{ v: 1, <payload>, mac }` envelope shape as the signed snapshots,
+and the MAC is compared in constant time. A wrong key, a tampered
+summary or MAC, a non-`1` version, or any extra envelope field all
+fail closed, and the two forms never accept each other, so a signed
+import cannot silently downgrade to the unkeyed form. The MAC
+authenticates the document only: it still does not re-verify the
+audit histories, and the key itself is never written into the text.
 
 Against an external payment ledger, `reconcileSettlements(reports, ledger)`
 pairs reports with ledger rows by `escrowId` and returns five groups —
@@ -2708,7 +2720,7 @@ over the escrow's own history.
 
 ## Reproducibility
 
-`npm test` runs 3435 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3453 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

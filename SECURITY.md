@@ -411,6 +411,25 @@ restore rejects an expired envelope (`now > expiresAt`) after the
 MAC check and before any snapshot parsing. An envelope without
 `expiresAt` never expires.
 
+Settlement-reports summaries get the same treatment at the document
+level: `renderSettlementReportsSummaryJson(summary, { auditKey })`
+wraps the summary in an HMAC-SHA256 envelope
+`{ v: 1, summary, mac }` (same shape and canonical form as the
+snapshot envelopes), and `parseSettlementReportsSummaryJson(text,
+{ auditKey })` verifies the MAC in constant time before any summary
+parsing. This closes the gap the plain summary JSON leaves open: a
+hand-built document with internally consistent fields passes the
+structural check, so without the envelope a rewritten summary file
+could restate a batch's totals — or a single party's net — and still
+import as a plausible-looking summary; with the envelope, any such
+rewrite fails closed at import. The two forms never accept each
+other, so a signed import cannot silently downgrade to the unkeyed
+form, and the key is never written into the text. The MAC
+authenticates the document only: it does not re-verify the audit
+histories the summary claims to summarize, and — unlike the snapshot
+envelopes — it carries no expiry, so a stale but correctly-signed
+summary still imports; freshness stays the caller's job.
+
 Outbox snapshots get the same treatment:
 `SettlementWebhookOutbox.exportSignedSnapshot(secret)` wraps the
 unsigned `{ v: 1, entries }` snapshot in an HMAC-SHA256 envelope

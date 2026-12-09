@@ -73,6 +73,7 @@
  *   splitting it would double-count. See README "Limitations (honest)".
  */
 
+import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   Escrow,
   MAX_ESCROW_ID_LENGTH,
@@ -5554,6 +5555,104 @@ export function parseSettlementReportsSummaryCsv(
 }
 
 /**
+ * The keyed (MAC-authenticated) form of a settlement-reports summary
+ * as rendered by {@link renderSettlementReportsSummaryJson} with an
+ * `auditKey`: the summary plus a version tag and an HMAC-SHA256 hex
+ * digest over the canonical JSON of the summary. The shape mirrors
+ * the sibling signed-snapshot envelopes (`SettlementEventDedupe`,
+ * `Escrow`, and dataquest's `KeyedTaskSettlementsSummaryJson`):
+ * `{ v: 1, <payload>, mac }`, with the version outside the MAC
+ * coverage and the key never in the text.
+ */
+export interface KeyedSettlementReportsSummaryJson {
+  v: 1;
+  summary: SettlementReportsSummary;
+  mac: string;
+}
+
+/**
+ * Options for the keyed form of
+ * {@link renderSettlementReportsSummaryJson} /
+ * {@link parseSettlementReportsSummaryJson}: the same `auditKey`
+ * shape the keyed audit hash chain takes (`EscrowOptions.auditKey`),
+ * so a caller already holding the batch's audit key reuses it here.
+ * Omit the whole options object (or the key) for the plain form.
+ */
+export interface SettlementReportsSummaryJsonOptions {
+  /**
+   * Key for the HMAC-SHA256 envelope MAC: a non-empty string or
+   * Buffer. Never written into the rendered text.
+   */
+  auditKey?: AuditKey;
+}
+
+/** The envelope fields, in the order they are written. */
+const KEYED_SUMMARY_ENVELOPE_FIELDS = ["v", "summary", "mac"] as const;
+
+/** A hex HMAC-SHA256 digest: exactly 64 lowercase hex characters. */
+const SUMMARY_MAC_HEX = /^[0-9a-f]{64}$/;
+
+/**
+ * Validate a summary-MAC key: it must be a non-empty string or
+ * Buffer (mirrors the hash-chain `assertAuditKey` fail-fast style in
+ * `src/stateMachine.ts` — an empty key would silently provide no MAC
+ * security at all, so it is a caller configuration error, never a
+ * verification result).
+ */
+function assertSummaryMacKey(
+  key: unknown,
+  tag: string,
+): asserts key is AuditKey {
+  if (typeof key !== "string" && !Buffer.isBuffer(key)) {
+    throw new Error(
+      `${tag}: auditKey must be a non-empty string or Buffer, got ${typeof key}`,
+    );
+  }
+  if (key.length === 0) {
+    throw new Error(
+      `${tag}: auditKey must not be empty (an empty key provides no MAC security)`,
+    );
+  }
+}
+
+/**
+ * HMAC-SHA256 (hex) over the canonical JSON of a summary, with the
+ * key as raw bytes — a string key and a `Buffer` holding the same
+ * bytes produce the same MAC, so the two key shapes are
+ * interchangeable on both sides of the envelope. The canonical form
+ * sorts object keys recursively (see
+ * {@link canonicalJsonForSettlementReports}), so a JSON round-trip
+ * that reorders keys still verifies against the same MAC.
+ */
+function computeSettlementReportsSummaryMac(
+  summary: unknown,
+  key: AuditKey,
+): string {
+  return createHmac("sha256", key)
+    .update(canonicalJsonForSettlementReports(summary), "utf8")
+    .digest("hex");
+}
+
+/**
+ * Compare a summary MAC in constant time.
+ *
+ * `timingSafeEqual` throws on length mismatch, and the envelope
+ * check only requires `mac` to be a 64-character lowercase hex
+ * string — so guard the decoded length first: a forged or truncated
+ * digest is a mismatch, never a throw. Mirrors the comparison
+ * discipline in the keyed hash chain (`src/stateMachine.ts`) and
+ * `verifySettlementWebhook` (`src/webhooks.ts`).
+ */
+function constantTimeSummaryMacEqual(
+  expected: string,
+  actual: string,
+): boolean {
+  const a = Buffer.from(expected, "hex");
+  const b = Buffer.from(actual, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
  * Render a settlement-reports summary as JSON — the text form for the
  * API/storage hop: a caller that stored a summary with this function
  * gets a document whose fields are numbers, not strings, so a
@@ -5572,16 +5671,51 @@ export function parseSettlementReportsSummaryCsv(
  * figure would otherwise leave this function as a plausible-looking
  * `null` and corrupt a downstream import.
  *
+ * Keyed mode: pass `{ auditKey }` (`opts` is
+ * {@link SettlementReportsSummaryJsonOptions}, the same `auditKey`
+ * shape the hash-chain functions take) and the summary is wrapped
+ * in an HMAC-SHA256 envelope instead — `{ v: 1, summary, mac }`,
+ * where `mac` is the hex digest over the canonical JSON of the
+ * summary (keys sorted, so a reordered document still carries the
+ * same MAC). The key is a non-empty string or `Buffer` and is never
+ * written into the text; an empty or mistyped key is a configuration
+ * error, thrown before anything is rendered. Without `auditKey` the
+ * plain form above is rendered, exactly as before. This is the
+ * escrow-side mirror of dataquest's keyed task-settlements summary
+ * (backlog #1622), and the per-report batch audit chain
+ * (`settlementReportsBatchAuditKey`) is a different layer: that one
+ * chains the individual reports, this one MACs the summary document
+ * itself.
+ *
  * Pure: the summary is only read, never mutated.
  */
 export function renderSettlementReportsSummaryJson(
   summary: SettlementReportsSummary,
+  opts?: SettlementReportsSummaryJsonOptions,
 ): string {
+  const key = opts?.auditKey;
+  if (key === undefined) {
+    assertSettlementReportsSummary(
+      summary,
+      "cannot render settlement reports summary as JSON",
+    );
+    return JSON.stringify(canonicalSettlementReportsSummary(summary));
+  }
+  assertSummaryMacKey(
+    key,
+    "cannot render settlement reports summary as JSON",
+  );
   assertSettlementReportsSummary(
     summary,
     "cannot render settlement reports summary as JSON",
   );
-  return JSON.stringify(canonicalSettlementReportsSummary(summary));
+  const canonical = canonicalSettlementReportsSummary(summary);
+  const keyed: KeyedSettlementReportsSummaryJson = {
+    v: 1,
+    summary: canonical,
+    mac: computeSettlementReportsSummaryMac(canonical, key),
+  };
+  return JSON.stringify(keyed);
 }
 
 /**
@@ -5614,30 +5748,130 @@ export function renderSettlementReportsSummaryJson(
  * serialize. Chain verification still belongs to `verifyHistoryChain`
  * over the escrows' own histories, not to this import.
  *
+ * Keyed mode: pass `{ auditKey }` (`opts` is
+ * {@link SettlementReportsSummaryJsonOptions}, the same `auditKey`
+ * shape the hash-chain functions take) and the input must be the
+ * keyed envelope `renderSettlementReportsSummaryJson` writes with
+ * the same key — `{ v: 1, summary, mac }`. The envelope is checked
+ * before any summary parsing (exactly the three fields, `v`
+ * exactly `1`, `mac` a 64-character lowercase hex string), the MAC
+ * is compared in constant time against the HMAC-SHA256 of the
+ * canonical JSON of the enclosed summary, and only then is the
+ * enclosed summary run through the shape check above — so a
+ * correctly-signed but malformed summary still reports a shape
+ * error, never a silent accept. A wrong key, a missing key, a
+ * tampered summary or MAC, a non-`1` version, or any extra envelope
+ * field (including a smuggled key) all throw
+ * `cannot parse settlement reports summary JSON: …`. The two forms
+ * never accept each other: a keyed document parsed without a key
+ * fails the shape check on its envelope fields, and a plain
+ * document parsed with a key fails the envelope check — a signed
+ * import cannot silently downgrade to the unkeyed form. The MAC
+ * authenticates the document; it does not re-verify the audit
+ * histories the summary claims to summarize. A summary figure that
+ * cannot be canonicalized (notably a non-finite number, which
+ * `JSON.parse` reads from `1e999`) can never carry a valid MAC, so
+ * it reports as a MAC mismatch rather than leaking a
+ * canonicalization error.
+ *
  * Pure: the input string is only read, never mutated, and the
  * returned summary is a fresh object graph (a second parse of the
  * same text yields an independent copy).
  */
 export function parseSettlementReportsSummaryJson(
   text: string,
+  opts?: SettlementReportsSummaryJsonOptions,
 ): SettlementReportsSummary {
+  const key = opts?.auditKey;
+  if (key === undefined) {
+    if (typeof text !== "string")
+      throw new Error(
+        "cannot parse settlement reports summary JSON: input must be a JSON string",
+      );
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (err) {
+      throw new Error(
+        `cannot parse settlement reports summary JSON: invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    assertSettlementReportsSummary(
+      parsed,
+      "cannot parse settlement reports summary JSON",
+    );
+    return canonicalSettlementReportsSummary(parsed);
+  }
+  assertSummaryMacKey(key, "cannot parse settlement reports summary JSON");
   if (typeof text !== "string")
     throw new Error(
       "cannot parse settlement reports summary JSON: input must be a JSON string",
     );
-  let parsed: unknown;
+  let envelope: unknown;
   try {
-    parsed = JSON.parse(text);
+    envelope = JSON.parse(text);
   } catch (err) {
     throw new Error(
       `cannot parse settlement reports summary JSON: invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+  const fail = (reason: string): never => {
+    throw new Error(`cannot parse settlement reports summary JSON: ${reason}`);
+  };
+  if (!isRecord(envelope)) {
+    fail("keyed summary envelope must be an object");
+  }
+  // TS does not narrow on the `never`-returning arrow `fail()` above
+  // (same quirk `assertSettlementReportResultEnvelope` works around),
+  // so the record is cast explicitly.
+  const env = envelope as Record<string, unknown>;
+  for (const field of KEYED_SUMMARY_ENVELOPE_FIELDS) {
+    if (!(field in env)) {
+      fail(
+        `keyed summary envelope is missing field ${JSON.stringify(field)}`,
+      );
+    }
+  }
+  for (const field of Object.keys(env)) {
+    if (
+      !(KEYED_SUMMARY_ENVELOPE_FIELDS as readonly string[]).includes(field)
+    ) {
+      fail(
+        `keyed summary envelope has unknown field ${JSON.stringify(field)}`,
+      );
+    }
+  }
+  if (env.v !== 1) {
+    fail(`unsupported keyed summary version ${JSON.stringify(env.v)}`);
+  }
+  if (typeof env.mac !== "string" || !SUMMARY_MAC_HEX.test(env.mac)) {
+    // Direct `throw` here, not the `fail()` arrow: TS does not narrow
+    // `env.mac` to `string` across a `never`-returning arrow call, and
+    // the constant-time comparison below needs a `string`.
+    throw new Error(
+      "cannot parse settlement reports summary JSON: keyed summary envelope mac must be a 64-character lowercase hex string",
+    );
+  }
+  let expectedMac: string;
+  try {
+    expectedMac = computeSettlementReportsSummaryMac(env.summary, key);
+  } catch {
+    // A summary that cannot be canonicalized (a non-finite figure)
+    // can never carry a valid MAC. Direct `throw` here, not the
+    // `fail()` arrow: TS does not narrow the definite assignment of
+    // `expectedMac` across a `never`-returning arrow call.
+    throw new Error(
+      "cannot parse settlement reports summary JSON: mac mismatch",
+    );
+  }
+  if (!constantTimeSummaryMacEqual(expectedMac, env.mac)) {
+    fail("mac mismatch");
+  }
   assertSettlementReportsSummary(
-    parsed,
+    env.summary,
     "cannot parse settlement reports summary JSON",
   );
-  return canonicalSettlementReportsSummary(parsed);
+  return canonicalSettlementReportsSummary(env.summary);
 }
 
 /**
