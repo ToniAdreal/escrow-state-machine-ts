@@ -4813,10 +4813,35 @@ function assertReportLedgerArithmetic(
  * producing a file the import would refuse. The input batch is only
  * read, never mutated, and the caller keeps its own key order: the
  * canonical form is computed per line, not by reordering the input.
+ *
+ * Keyed mode: pass `{ auditKey }` ({@link SettlementReportsNdjsonOptions},
+ * the same `auditKey` shape the keyed audit hash chain takes) and each
+ * line is wrapped in an HMAC-SHA256 envelope instead —
+ * `{ v: 1, escrowId, report, mac }` for a success entry,
+ * `{ v: 1, escrowId, error, mac }` for a failure entry — where `mac`
+ * is the hex digest over the canonical JSON of the line without the
+ * `mac` field, so the version, the envelope `escrowId`, and the
+ * payload are all MAC-covered and rendering the same batch twice is
+ * byte-identical. The key is a non-empty string or `Buffer` and is
+ * never written into the text; an empty or mistyped key is a
+ * configuration error, thrown before anything is rendered. An empty
+ * batch still exports to the empty string. Without `auditKey` the
+ * plain form above is rendered, exactly as before. This closes the
+ * last report exit without a keyed form: the single report
+ * ({@link renderReportJson}) and the batch summary
+ * (`renderSettlementReportsSummaryJson`) already MAC their documents,
+ * and the per-report batch audit chain
+ * (`settlementReportsBatchAuditKey`) is a different layer — that one
+ * chains the individual reports, this one MACs each NDJSON line.
  */
 export function settlementReportsToNdjson(
   results: readonly SettlementReportResult[],
+  opts?: SettlementReportsNdjsonOptions,
 ): string {
+  const key = opts?.auditKey;
+  if (key !== undefined) {
+    assertReportMacKey(key, "cannot render settlement reports as NDJSON");
+  }
   assertBatchArray("settlementReportsToNdjson", "results", results);
   if (results.length === 0) return "";
   const lines: string[] = [];
@@ -4835,9 +4860,107 @@ export function settlementReportsToNdjson(
         "cannot render settlement reports as NDJSON",
       );
     }
-    lines.push(canonicalJsonForSettlementReports(result));
+    if (key === undefined) {
+      lines.push(canonicalJsonForSettlementReports(result));
+    } else {
+      const unsigned =
+        result.report !== undefined
+          ? { v: 1, escrowId: result.escrowId, report: result.report }
+          : { v: 1, escrowId: result.escrowId, error: result.error };
+      lines.push(
+        canonicalJsonForSettlementReports({
+          ...unsigned,
+          mac: computeSettlementReportMac(unsigned, key),
+        }),
+      );
+    }
   }
   return lines.join("\n") + "\n";
+}
+
+/**
+ * Options for the keyed form of {@link settlementReportsToNdjson} /
+ * {@link settlementReportsFromNdjson}: the same `auditKey` shape the
+ * keyed audit hash chain takes (`EscrowOptions.auditKey`), so a
+ * caller already holding the batch's audit key reuses it here.
+ * Omit the whole options object (or the key) for the plain form.
+ */
+export interface SettlementReportsNdjsonOptions {
+  /**
+   * Key for the per-line HMAC-SHA256 envelope MAC: a non-empty
+   * string or Buffer. Never written into the rendered text.
+   */
+  auditKey?: AuditKey;
+}
+
+/** The keyed NDJSON line fields: the plain result envelope plus `v` and `mac`. */
+const KEYED_NDJSON_LINE_FIELDS: ReadonlySet<string> = new Set([
+  "v",
+  "escrowId",
+  "report",
+  "error",
+  "mac",
+]);
+
+/**
+ * Verify one keyed NDJSON line and return the plain
+ * {@link SettlementReportResult} it carries: the envelope shape first
+ * (only the {@link KEYED_NDJSON_LINE_FIELDS} keys, `v` exactly `1`,
+ * `mac` a 64-character lowercase hex string), then the MAC in
+ * constant time over the canonical JSON of the line without `mac`,
+ * and only then is the stripped result handed to the caller's
+ * envelope / shape / arithmetic checks — so a correctly-signed but
+ * malformed line still reports those errors, never a silent accept.
+ * A line that cannot be canonicalized (a non-finite figure, which
+ * `JSON.parse` reads from `1e999`) can never carry a valid MAC, so
+ * it reports as a MAC mismatch. Every failure throws `<prefix>: …`.
+ */
+function unwrapKeyedNdjsonLine(
+  value: unknown,
+  prefix: string,
+  key: AuditKey,
+): unknown {
+  if (!isRecord(value)) {
+    throw new Error(`${prefix}: keyed line must be an object`);
+  }
+  const line = value as Record<string, unknown>;
+  assertKnownReportFields(prefix, line, KEYED_NDJSON_LINE_FIELDS);
+  for (const field of ["v", "escrowId", "mac"]) {
+    if (!(field in line)) {
+      throw new Error(
+        `${prefix}: keyed line is missing field ${JSON.stringify(field)}`,
+      );
+    }
+  }
+  if (line.v !== 1) {
+    throw new Error(
+      `${prefix}: unsupported keyed line version ${JSON.stringify(line.v)}`,
+    );
+  }
+  if (typeof line.mac !== "string" || !REPORT_MAC_HEX.test(line.mac)) {
+    throw new Error(
+      `${prefix}: keyed line mac must be a 64-character lowercase hex string`,
+    );
+  }
+  const unsigned: Record<string, unknown> = {
+    v: line.v,
+    escrowId: line.escrowId,
+  };
+  if (line.report !== undefined) unsigned.report = line.report;
+  if (line.error !== undefined) unsigned.error = line.error;
+  let expectedMac: string;
+  try {
+    expectedMac = computeSettlementReportMac(unsigned, key);
+  } catch {
+    throw new Error(`${prefix}: mac mismatch`);
+  }
+  if (!constantTimeReportMacEqual(expectedMac, line.mac)) {
+    throw new Error(`${prefix}: mac mismatch`);
+  }
+  const result: Record<string, unknown> = { escrowId: line.escrowId };
+  if (line.report !== undefined) result.report = line.report;
+  if (line.error !== undefined) result.error = line.error;
+  return result;
 }
 
 /**
@@ -4889,13 +5012,44 @@ export function settlementReportsToNdjson(
  * escrow (the dataquest side gained the same check in backlog
  * #1651).
  *
+ * Keyed mode: pass `{ auditKey }` ({@link SettlementReportsNdjsonOptions},
+ * the same `auditKey` shape the keyed audit hash chain takes) and
+ * every line must be the keyed envelope
+ * {@link settlementReportsToNdjson} writes with the same key —
+ * `{ v: 1, escrowId, report|error, mac }`. Each line's envelope is
+ * checked before any result parsing (only the envelope fields, `v`
+ * exactly `1`, `mac` a 64-character lowercase hex string), the MAC
+ * is compared in constant time against the HMAC-SHA256 of the
+ * canonical JSON of the line without `mac`, and only then does the
+ * stripped result go through the envelope / shape / arithmetic /
+ * duplicate / `escrowId` cross-checks above — so a correctly-signed
+ * but malformed line still reports those errors, never a silent
+ * accept. A wrong key, a missing key, a tampered amount, `error`,
+ * `escrowId`, version, or MAC, or any extra line field (including a
+ * smuggled key) all throw `invalid ndjson: line N: …`. The two
+ * forms never accept each other: a keyed line parsed without a key
+ * fails the plain envelope check on its `v` / `mac` fields, and a
+ * plain line parsed with a key fails the keyed envelope check — a
+ * signed import cannot silently downgrade to the unkeyed form. An
+ * empty document still throws, keyed or not: an empty batch exports
+ * to the empty string, but an empty document on import is a
+ * truncated or missing file, not a file of zero reports. The MAC
+ * authenticates each line; it does not re-verify the audit
+ * histories the reports claim to summarize, and it carries no
+ * expiry.
+ *
  * Pure: the input string is only read, never mutated, and the
  * returned results are fresh objects (a second parse of the same
  * text yields independent copies).
  */
 export function settlementReportsFromNdjson(
   text: string,
+  opts?: SettlementReportsNdjsonOptions,
 ): SettlementReportResult[] {
+  const key = opts?.auditKey;
+  if (key !== undefined) {
+    assertReportMacKey(key, "invalid ndjson");
+  }
   if (typeof text !== "string") {
     throw new Error("invalid ndjson: input must be a string");
   }
@@ -4922,9 +5076,12 @@ export function settlementReportsFromNdjson(
   const seen = new Set<string>();
   const results: SettlementReportResult[] = [];
   for (let i = 0; i < values.length; i++) {
-    const value = values[i];
     const lineNo = lineOf[i] ?? i + 1;
     const prefix = `invalid ndjson: line ${lineNo}`;
+    const value =
+      key === undefined
+        ? values[i]
+        : unwrapKeyedNdjsonLine(values[i], prefix, key);
     assertSettlementReportResultEnvelope(value, prefix);
     const result = value as SettlementReportResult;
     if (seen.has(result.escrowId)) {

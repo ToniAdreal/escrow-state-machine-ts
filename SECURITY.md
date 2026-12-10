@@ -398,6 +398,28 @@ malformed report still reports a shape error. The MAC authenticates
 the document only: it does not re-verify the audit history the
 report claims to summarize, and it carries no expiry.
 
+The NDJSON batch transport gets the same treatment per line:
+`settlementReportsToNdjson(results, { auditKey })` wraps each result
+in an HMAC-SHA256 envelope `{ v: 1, escrowId, report|error, mac }`
+(the MAC is over the canonical JSON of the line without `mac`, so
+the version, the envelope `escrowId`, and the payload are all
+covered, and the key is never written into the text), and
+`settlementReportsFromNdjson(text, { auditKey })` verifies each
+line's MAC in constant time before the envelope / shape /
+ledger-arithmetic / duplicate / `escrowId` cross-checks run. This
+closes the gap the plain batch file leaves open: a hand-built batch
+whose ledgers happen to add up passes the structural import, so
+without the envelope a rewritten day-end file could restate a
+report's figures — or an error entry — and still import; with the
+envelope, any such rewrite fails closed naming the line. The two
+forms never accept each other, so a signed import cannot silently
+downgrade to the unkeyed form, and a correctly-signed but malformed
+line still reports the structural error. The MAC authenticates each
+line only: it does not re-verify the audit histories the reports
+claim to summarize, and it carries no expiry, so a stale but
+correctly-signed batch still imports; freshness stays the caller's
+job.
+
 Escrow snapshots get the same treatment at the snapshot level:
 `Escrow.exportSignedSnapshot(secret)` wraps the whole
 `EscrowSnapshot` in an HMAC-SHA256 envelope `{ v: 1, snapshot, mac }`

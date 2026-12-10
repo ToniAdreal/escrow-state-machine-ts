@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3507 tests, all local
+npm test   # 3525 tests, all local
 ```
 
 ## Quickstart
@@ -2742,11 +2742,26 @@ and is unaffected). That
 recomputation is still structural, not a re-verification of the audit
 chain: a hand-built document whose ledgers happen to add up still
 parses, and chain verification still belongs to `verifyHistoryChain`
-over the escrow's own history.
+over the escrow's own history. The batch transport also has a keyed
+mode for that hop: pass `{ auditKey }` to
+`settlementReportsToNdjson` / `settlementReportsFromNdjson` and each
+line travels as an HMAC-SHA256 envelope
+`{ v: 1, escrowId, report|error, mac }` instead of the bare result —
+the same `auditKey` shape the keyed audit hash chain takes, and the
+MAC is over the canonical JSON of the line without `mac`, compared
+in constant time before any result parsing. A wrong key, a tampered
+amount, `error`, `escrowId`, version, or MAC, or any extra line
+field all fail closed naming the line, the two forms never accept
+each other (so a signed import cannot silently downgrade to the
+unkeyed form), and an empty batch still exports to the empty string
+while an empty document still throws on import. The MAC
+authenticates each line only: it still does not re-verify the audit
+histories, carries no expiry, and the key itself is never written
+into the text.
 
 ## Reproducibility
 
-`npm test` runs 3507 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3525 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
