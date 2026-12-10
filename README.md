@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3497 tests, all local
+npm test   # 3507 tests, all local
 ```
 
 ## Quickstart
@@ -2733,7 +2733,12 @@ and — beyond the single-report JSON import — the import recomputes the
 ledger arithmetic: every party `net` must equal its `inflow − outflow`
 and the totals must equal the sums over the party ledgers, so a line
 whose amount was tampered with throws `invalid ndjson: line N: …`
-instead of flowing into a summary as plausible-looking totals. That
+instead of flowing into a summary as plausible-looking totals. A success
+line's envelope `escrowId` must also match the report's own
+`escrowId`, so a line that names one escrow on the envelope and
+another inside the report is rejected instead of filing the
+figures under the wrong escrow (a failure entry carries no report
+and is unaffected). That
 recomputation is still structural, not a re-verification of the audit
 chain: a hand-built document whose ledgers happen to add up still
 parses, and chain verification still belongs to `verifyHistoryChain`
@@ -2741,7 +2746,7 @@ over the escrow's own history.
 
 ## Reproducibility
 
-`npm test` runs 3497 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3507 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

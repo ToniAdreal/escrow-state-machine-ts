@@ -4864,6 +4864,13 @@ export function settlementReportsToNdjson(
  *    contains two reports for one escrow (the batch builder and the
  *    summarizer both fail closed on duplicates), so a duplicated
  *    line would double-count in summaries;
+ *  - a success line's envelope `escrowId` must match the report's
+ *    own `escrowId` — a line whose envelope names one escrow and
+ *    whose report names another throws
+ *    `invalid ndjson: line N: envelope escrowId "A" does not match
+ *    report escrowId "B"` instead of filing the figures under the
+ *    wrong escrow; a failure entry carries no report, so it is
+ *    unaffected;
  *  - CRLF input is accepted: a trailing `\r` is stripped from each
  *    line before parsing. Blank lines are skipped, and line numbers
  *    always count physical lines.
@@ -4874,7 +4881,13 @@ export function settlementReportsToNdjson(
  * summarize — a hand-built document whose ledgers happen to add up
  * still parses — and chain verification still belongs to
  * `verifyHistoryChain` over the escrow's own history, not to this
- * import.
+ * import. The import does additionally cross-check the envelope
+ * `escrowId` against the report's own `escrowId` (in
+ * `settlementReportsFromNdjson`, after the recomputation): a line
+ * whose envelope names one escrow and whose report names another is
+ * rejected at the boundary instead of being filed under the wrong
+ * escrow (the dataquest side gained the same check in backlog
+ * #1651).
  *
  * Pure: the input string is only read, never mutated, and the
  * returned results are fresh objects (a second parse of the same
@@ -4923,6 +4936,11 @@ export function settlementReportsFromNdjson(
     if (result.report !== undefined) {
       assertReportShape(result.report, prefix);
       assertReportLedgerArithmetic(result.report, prefix);
+      if (result.report.escrowId !== result.escrowId) {
+        throw new Error(
+          `${prefix}: envelope escrowId ${JSON.stringify(result.escrowId)} does not match report escrowId ${JSON.stringify(result.report.escrowId)}`,
+        );
+      }
     }
     results.push(result);
   }
