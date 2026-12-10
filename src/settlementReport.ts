@@ -957,6 +957,64 @@ export function totalReleased(escrows: readonly Escrow[]): number {
   return total;
 }
 
+/**
+ * Total still locked across a batch of escrows: the sum of
+ * {@link lockedBalanceFromHistory} over each escrow's audit history
+ * — the still-held counterpart to {@link totalDeposited} (money
+ * locked in, terminal included) and {@link totalReleased} (money
+ * paid out, terminal leg included), for a reconciliation screen
+ * that needs "how much is still held across these escrows" without
+ * hand-rolling the loop and its guards. It is also the batch form
+ * of `settlementPosition(escrow).locked`.
+ *
+ * - An escrow with no FUND event contributes 0: it holds no money,
+ *   and that is not an error (the same rule `totalDeposited`
+ *   applies). A FUND recorded without an amount is different — the
+ *   still-held slice is unknowable, so the delegated reader's
+ *   `settlement requires a FUND amount` throws instead of silently
+ *   treating the unknown slice as zero.
+ * - A terminal escrow contributes 0 whatever its outcome — RELEASED,
+ *   split, REFUNDED, or EXPIRED: the terminal leg moved the whole
+ *   remainder out, so nothing is still held even when the tranches
+ *   released so far sum to less than the deposit. A non-terminal
+ *   escrow contributes its deposit (initial FUND plus top-ups)
+ *   minus the PARTIAL_RELEASE tranches paid out so far.
+ * - A repeated escrow id throws before any figure is summed: a
+ *   duplicated entry would double-count one escrow's money. The
+ *   same batch guards as `totalDeposited` / `totalReleased` apply
+ *   (non-array / non-`Escrow` entry fails fast with a named error).
+ * - Pure: no escrow is read except through its public `history`
+ *   getter, and nothing is dispatched or mutated.
+ * - Overflow is fail-fast, not silent: each addition is
+ *   cent-rounded the way the settlement math rounds, and a total
+ *   that stops being finite throws
+ *   `total locked computation overflowed: inputs too large`
+ *   instead of returning `Infinity` and poisoning a reconciliation
+ *   total.
+ * - Escrows carry no currency: a batch mixes currencies only if the
+ *   caller mixes them, and the total is then a raw sum across
+ *   currencies — keep the batch single-currency.
+ *
+ * An empty batch returns 0.
+ */
+export function totalLocked(escrows: readonly Escrow[]): number {
+  assertEscrowBatchForTotals("totalLocked", escrows);
+  assertNoDuplicateEscrowIds("totalLocked", escrows);
+  let total = 0;
+  for (const escrow of escrows) {
+    const history = escrow.history;
+    if (!history.some((entry) => entry.event === "FUND")) continue;
+    const locked = lockedBalanceFromHistory(history, escrow.id);
+    total = round2(total + locked);
+    if (!Number.isFinite(total)) {
+      throw new Error(
+        "total locked computation overflowed: inputs too large",
+      );
+    }
+  }
+  return total;
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }

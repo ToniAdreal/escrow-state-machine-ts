@@ -21,7 +21,9 @@ import {
   depositAmountFromHistory,
   dispatchArbitration,
   releasedAmountFromHistory,
+  settlementPosition,
   totalDeposited,
+  totalLocked,
   totalReleased,
   verifyHistoryChain,
   type EscrowHistoryEntry,
@@ -501,5 +503,138 @@ describe("totalReleased (backlog #1627)", () => {
     for (const escrow of batch) {
       assert.equal(verifyHistoryChain(escrow.history), true);
     }
+  });
+});
+
+describe("totalLocked (backlog #1659)", () => {
+  /** FUNDED escrow with a PARTIAL_RELEASE tranche paid out. */
+  function partiallyReleased(id = "esc-1", tranche = 4000): Escrow {
+    const escrow = fundedEscrow(id);
+    escrow.dispatch("PARTIAL_RELEASE", undefined, tranche, { at: T2 });
+    return escrow;
+  }
+
+  it("empty batch returns 0", () => {
+    assert.equal(totalLocked([]), 0);
+  });
+
+  it("unfunded escrows contribute 0, not an error", () => {
+    assert.equal(totalLocked([new Escrow("a"), new Escrow("b")]), 0);
+    assert.equal(totalLocked([fundedEscrow("c", 250.5), new Escrow("d")]), 250.5);
+  });
+
+  it("sums a mixed batch by hand: funded + partial, terminal states 0", () => {
+    const batch = [
+      fundedEscrow("fun"),
+      partiallyReleased("part"),
+      releasedEscrow("rel"),
+      refundedWithTranche("ref"),
+      expiredWithTranche("exp"),
+      splitEscrow("spl"),
+    ];
+    assert.equal(totalLocked(batch), 10630 + 6630);
+  });
+
+  it("top-ups count toward the still-locked balance", () => {
+    const escrow = fundedEscrow("top");
+    escrow.dispatch("FUND", undefined, 500, { at: T2 });
+    escrow.dispatch("PARTIAL_RELEASE", undefined, 130, { at: T3 });
+    assert.equal(totalLocked([escrow]), 10630 + 500 - 130);
+  });
+
+  it("a disputed escrow still holds its full deposit", () => {
+    assert.equal(totalLocked([disputedEscrow("dis")]), 10630);
+  });
+
+  it("non-array batch throws a named error", () => {
+    assert.throws(
+      () => totalLocked("nope" as never),
+      /invalid totalLocked: escrows must be an array/,
+    );
+    assert.throws(
+      () => totalLocked(null as never),
+      /invalid totalLocked: escrows must be an array/,
+    );
+  });
+
+  it("non-Escrow entry throws a named error with its index", () => {
+    assert.throws(
+      () => totalLocked([fundedEscrow("ok"), { id: "fake" } as never]),
+      /invalid totalLocked: escrows\[1\] must be an Escrow, got object/,
+    );
+  });
+
+  it("duplicate escrow id throws before any figure is summed", () => {
+    const escrow = fundedEscrow("dup");
+    assert.throws(
+      () => totalLocked([escrow, escrow]),
+      /invalid totalLocked: duplicate escrow "dup" in batch/,
+    );
+    assert.throws(
+      () => totalLocked([fundedEscrow("same"), fundedEscrow("same")]),
+      /invalid totalLocked: duplicate escrow "same" in batch/,
+    );
+  });
+
+  it("FUND recorded without an amount throws, not silently zero", () => {
+    const escrow = new Escrow("no-amount");
+    escrow.dispatch("FUND", undefined, undefined, { at: T1 });
+    assert.equal(escrow.state, "FUNDED");
+    assert.throws(
+      () => totalLocked([escrow]),
+      /settlement requires a FUND amount for no-amount/,
+    );
+  });
+
+  it("legacy giant rehydrated via fromHistory overflows (single path)", () => {
+    const giant = fromLegacyHistory("giant", (history) => {
+      history[0]!.amount = 1e308;
+    });
+    assert.throws(
+      () => totalLocked([giant]),
+      /total locked computation overflowed: inputs too large/,
+    );
+  });
+
+  it("cumulative batch overflow: two individually finite giants", () => {
+    const make = (id: string) =>
+      fromLegacyHistory(id, (history) => {
+        history[0]!.amount = 1e306;
+      });
+    assert.throws(
+      () => totalLocked([make("big-1"), make("big-2")]),
+      /total locked computation overflowed: inputs too large/,
+    );
+  });
+
+  it("identity: total equals the sum of settlementPosition(e).locked", () => {
+    const batch = [
+      fundedEscrow("a"),
+      partiallyReleased("b", 1000),
+      releasedEscrow("c"),
+      refundedWithTranche("d"),
+      expiredWithTranche("e"),
+      splitWithTranche("f"),
+    ];
+    assert.equal(
+      totalLocked(batch),
+      batch.reduce((sum, e) => sum + settlementPosition(e).locked, 0),
+    );
+  });
+
+  it("is pure: no escrow is mutated and the hash chain still verifies", () => {
+    const batch = [partiallyReleased("a"), releasedEscrow("b")];
+    const before = batch.map((e) => JSON.stringify(e.history));
+    const states = batch.map((e) => e.state);
+    assert.equal(totalLocked(batch), 6630);
+    assert.deepEqual(batch.map((e) => JSON.stringify(e.history)), before);
+    assert.deepEqual(batch.map((e) => e.state), states);
+    for (const escrow of batch) {
+      assert.equal(verifyHistoryChain(escrow.history), true);
+    }
+  });
+
+  it("cent-exact accumulation: 0.1 + 0.2 totals 0.3, not float dust", () => {
+    assert.equal(totalLocked([fundedEscrow("a", 0.1), fundedEscrow("b", 0.2)]), 0.3);
   });
 });

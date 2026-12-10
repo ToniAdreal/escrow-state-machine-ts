@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3525 tests, all local
+npm test   # 3539 tests, all local
 ```
 
 ## Quickstart
@@ -945,11 +945,15 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   `settlement requires a FUND amount` error instead of reporting a
   guessed zero position, and a non-`Escrow` argument throws a named
   `invalid settlementPosition` error. Batch totals are
-  `totalDeposited(escrows)` / `totalReleased(escrows)`: the sum of
-  `depositAmountFromHistory` / the per-escrow released total over a
-  batch, for a reconciliation screen that needs one locked-in and one
-  paid-out figure without hand-rolling the loop and its guards. An
-  unfunded escrow contributes 0 to the deposited total; a RELEASED
+  `totalDeposited(escrows)` / `totalReleased(escrows)` /
+  `totalLocked(escrows)`: the sum of `depositAmountFromHistory` /
+  the per-escrow released total / `lockedBalanceFromHistory` over a
+  batch, for a reconciliation screen that needs one locked-in, one
+  paid-out, and one still-held figure without hand-rolling the loop
+  and its guards. An unfunded escrow contributes 0 to the deposited
+  and still-locked totals, and a terminal escrow (RELEASED, split,
+  REFUNDED, or EXPIRED) contributes 0 to the still-locked total —
+  the terminal leg moved the whole remainder out; a RELEASED
   escrow counts its full deposit as released, a split counts its
   tranches plus the creator's share (the sponsor's share was
   refunded, and a split whose shares do not sum to the still-locked
@@ -2761,7 +2765,7 @@ into the text.
 
 ## Reproducibility
 
-`npm test` runs 3525 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3539 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
