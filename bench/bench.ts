@@ -2159,7 +2159,20 @@
  *      a tranche, so `locked` reads 0 while `released` stays 0
  *      and the triple does not add up after settlement. Pure, so
  *      no fixture rebuild is needed. No network, no randomness,
- *      and no wall clock.
+ *      and no wall clock;
+ * 118. settlement-report NDJSON transport — one whole-batch
+ *      `settlementReportsToNdjson(results)` export and one
+ *      whole-batch `settlementReportsFromNdjson(text)` import per
+ *      timed pass, over a fixed 5-result mixed batch (released /
+ *      refunded / partially-released / expired, each on the golden
+ *      10,630 deposit, plus one per-entry error for a still-FUNDED
+ *      escrow — the escrow-side peer of dataquest's NDJSON rows).
+ *      The export row pins the emitted text byte-identical to the
+ *      module-load fixture on every iteration; the import row pins
+ *      every result's id, outcome, deposit, balance flag, the
+ *      partial remainder, and the error text against hand-written
+ *      expectations. Outside the timed loops, export -> import ->
+ *      export is pinned byte-stable.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2258,6 +2271,8 @@ import {
   settlementAging,
   SettlementEventDedupe,
   settlementPosition,
+  settlementReportsFromNdjson,
+  settlementReportsToNdjson,
   SettlementWebhookOutbox,
   staleEscrows,
   stateAtFromHistory,
@@ -17750,6 +17765,154 @@ function benchSettlementPosition(): number {
   }, ITERATIONS);
 }
 
+// ---------------------------------------------------------------------
+// settlementReportsToNdjson / settlementReportsFromNdjson fixture
+// (backlog #1662): the batch settlement-report NDJSON transport,
+// measured on two rows of its own — one whole-batch export and one
+// whole-batch import per timed pass. The batch is the mixed shape
+// the NDJSON tests round-trip, trimmed to five results:
+//   - BENCH-SRND-01: RELEASED on the golden 10,630 -> "released";
+//   - BENCH-SRND-02: REFUNDED on the golden 10,630 -> "refunded";
+//   - BENCH-SRND-03: FUNDED with a 1,000 partial release at
+//     500 bps -> "partially-released", remaining 10,630 - 1,000 =
+//     9,630;
+//   - BENCH-SRND-04: EXPIRED after funding -> "expired";
+//   - BENCH-SRND-05: still FUNDED, never settled -> the per-entry
+//     error, carried verbatim.
+// Every successful report is balanced on the golden deposit.
+// Expectations are hand-written from those lifecycles, never
+// derived by calling the NDJSON pair itself; the export text is
+// pinned once at module load, and export -> import -> export is
+// pinned byte-stable outside the timed loops.
+// ---------------------------------------------------------------------
+const settlementReportsNdjsonPartial = new Escrow("BENCH-SRND-03");
+settlementReportsNdjsonPartial.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+  at: new Date(BASE_MS).toISOString(),
+});
+const settlementReportsNdjsonExpired = new Escrow("BENCH-SRND-04");
+settlementReportsNdjsonExpired.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+  at: new Date(BASE_MS).toISOString(),
+});
+settlementReportsNdjsonExpired.dispatch("EXPIRE", undefined, undefined, {
+  at: new Date(BASE_MS + 1000).toISOString(),
+});
+const settlementReportsNdjsonOpen = new Escrow("BENCH-SRND-05");
+settlementReportsNdjsonOpen.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+  at: new Date(BASE_MS).toISOString(),
+});
+const settlementReportsNdjsonBatch = buildSettlementReports([
+  settlementInputsFor(runReleasedLifecycle("BENCH-SRND-01")),
+  settlementInputsFor(runRefundedLifecycle("BENCH-SRND-02")),
+  {
+    ...settlementInputsFor(settlementReportsNdjsonPartial),
+    partialRelease: { released: 1000, proFeeBps: 500 },
+  },
+  settlementInputsFor(settlementReportsNdjsonExpired),
+  settlementInputsFor(settlementReportsNdjsonOpen),
+]);
+const SETTLEMENT_REPORTS_NDJSON_EXPECTED: Array<{
+  escrowId: string;
+  outcome?: string;
+  remaining?: number;
+}> = [
+  { escrowId: "BENCH-SRND-01", outcome: "released" },
+  { escrowId: "BENCH-SRND-02", outcome: "refunded" },
+  { escrowId: "BENCH-SRND-03", outcome: "partially-released", remaining: 9630 },
+  { escrowId: "BENCH-SRND-04", outcome: "expired" },
+  { escrowId: "BENCH-SRND-05" },
+];
+const SETTLEMENT_REPORTS_NDJSON_ERROR =
+  "cannot build settlement report for BENCH-SRND-05: escrow is in FUNDED, no settlement has happened yet";
+function checkSettlementReportsNdjsonBatch(
+  results: ReturnType<typeof buildSettlementReports>,
+  where: string,
+): void {
+  if (results.length !== SETTLEMENT_REPORTS_NDJSON_EXPECTED.length) {
+    throw new Error(
+      `benchmark self-check failed (${where}): settlementReports NDJSON batch size`,
+    );
+  }
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i]!;
+    const expected = SETTLEMENT_REPORTS_NDJSON_EXPECTED[i]!;
+    if (result.escrowId !== expected.escrowId) {
+      throw new Error(
+        `benchmark self-check failed (${where}): settlementReports NDJSON order at ${i}`,
+      );
+    }
+    if (expected.outcome === undefined) {
+      if (
+        result.report !== undefined ||
+        result.error !== SETTLEMENT_REPORTS_NDJSON_ERROR
+      ) {
+        throw new Error(
+          `benchmark self-check failed (${where}): settlementReports NDJSON error entry`,
+        );
+      }
+    } else if (
+      result.error !== undefined ||
+      result.report?.outcome !== expected.outcome ||
+      result.report?.deposit.deposit !== DEPOSIT_AMOUNT ||
+      result.report?.balanced !== true ||
+      result.report?.remaining !== expected.remaining
+    ) {
+      throw new Error(
+        `benchmark self-check failed (${where}): settlementReports NDJSON report ${expected.escrowId}`,
+      );
+    }
+  }
+}
+checkSettlementReportsNdjsonBatch(
+  settlementReportsNdjsonBatch,
+  "settlementReports NDJSON fixture",
+);
+const settlementReportsNdjsonFixture = settlementReportsToNdjson(
+  settlementReportsNdjsonBatch,
+);
+if (
+  settlementReportsNdjsonFixture.split("\n").length !== 6 ||
+  !settlementReportsNdjsonFixture.endsWith("\n")
+) {
+  throw new Error(
+    "benchmark fixture failed: settlementReports NDJSON line shape",
+  );
+}
+checkSettlementReportsNdjsonBatch(
+  settlementReportsFromNdjson(settlementReportsNdjsonFixture),
+  "settlementReports NDJSON import fixture",
+);
+if (
+  settlementReportsToNdjson(
+    settlementReportsFromNdjson(settlementReportsNdjsonFixture),
+  ) !== settlementReportsNdjsonFixture
+) {
+  throw new Error(
+    "benchmark fixture failed: settlementReports NDJSON export/import/export not byte-stable",
+  );
+}
+
+function benchSettlementReportsToNdjson(): number {
+  return measure(() => {
+    if (
+      settlementReportsToNdjson(settlementReportsNdjsonBatch) !==
+      settlementReportsNdjsonFixture
+    ) {
+      throw new Error(
+        "benchmark self-check failed: settlementReportsToNdjson",
+      );
+    }
+  }, ITERATIONS);
+}
+
+function benchSettlementReportsFromNdjson(): number {
+  return measure(() => {
+    checkSettlementReportsNdjsonBatch(
+      settlementReportsFromNdjson(settlementReportsNdjsonFixture),
+      "settlementReportsFromNdjson",
+    );
+  }, ITERATIONS);
+}
+
 // Quorum approval-statement construction fixture (backlog #1166):
 // the fixed 5-of-9 quorum's five approvers (the first five of the
 // bench's 9-signer set, dao-1..dao-5 — the same signers the quorum
@@ -20158,6 +20321,8 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "toMinorUnits (12-vector corpus)", ops: benchToMinorUnits() },
   { path: "fromMinorUnits (12-vector corpus)", ops: benchFromMinorUnits() },
   { path: "settlementPosition (3 escrows: funded/partially-released/released)", ops: benchSettlementPosition() },
+  { path: "settlementReportsToNdjson (batch 5 results)", ops: benchSettlementReportsToNdjson() },
+  { path: "settlementReportsFromNdjson (batch 5 results)", ops: benchSettlementReportsFromNdjson() },
 ];
 
 console.log("path                                              throughput");
