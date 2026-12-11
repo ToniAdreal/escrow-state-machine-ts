@@ -398,6 +398,24 @@ malformed report still reports a shape error. The MAC authenticates
 the document only: it does not re-verify the audit history the
 report claims to summarize, and it carries no expiry.
 
+Single-report CSV gets the same treatment as a trailer line:
+`renderReportCsv(report, { auditKey })` appends `#mac:v1:<hex>` after
+the `TOTAL` row — an HMAC-SHA256 over the domain-separated input
+`settlement-report-csv:v1\n` plus the plain CSV text, compared in
+constant time, the key never written into the text — and
+`parseSettlementReportCsv(text, { auditKey })` verifies the MAC
+(after normalizing the BOM / CRLF / trailing-blank transport noise
+the plain parser tolerates) before any CSV parsing, so a
+correctly-signed but arithmetically wrong CSV still reports the
+arithmetic error. This closes the gap the plain CSV leaves open: a
+hand-edited bookkeeping file whose rows still add up passes the
+structural import, so without the trailer a rewritten figure could
+still import; with it, any such rewrite fails closed. The two forms
+never accept each other, so a signed import cannot silently
+downgrade to the unkeyed form. The MAC authenticates the CSV text
+only: it does not re-verify the audit history the report claims to
+summarize, and it carries no expiry.
+
 The NDJSON batch transport gets the same treatment per line:
 `settlementReportsToNdjson(results, { auditKey })` wraps each result
 in an HMAC-SHA256 envelope `{ v: 1, escrowId, report|error, mac }`

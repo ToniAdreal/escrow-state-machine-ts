@@ -3681,10 +3681,33 @@ function csvField(value: string): string {
  * fields are checked the same way, and its `totalInflow`/
  * `totalOutflow`/`balanced`, when present, must be finite/boolean or
  * the render throws too.
+ *
+ * Keyed mode: pass `{ auditKey }` (`opts` is
+ * {@link SettlementReportCsvOptions}, the same `auditKey` shape the
+ * keyed audit hash chain takes) and a MAC trailer line is appended
+ * after the `TOTAL` row — `#mac:v1:<hex>`, where `<hex>` is the
+ * HMAC-SHA256 digest over the domain-separated input
+ * `settlement-report-csv:v1\n` followed by the plain CSV text exactly
+ * as rendered above (no trailing newline). The plain rows stay
+ * byte-identical, so a human or spreadsheet can still read the
+ * figures; the trailer is what makes a silent edit to any figure
+ * detectable at import. The key is a non-empty string or `Buffer`
+ * and is never written into the text; an empty or mistyped key is a
+ * configuration error, thrown before anything is rendered. Without
+ * `auditKey` the plain form above is rendered, exactly as before.
+ * This is the CSV mirror of the keyed single-report JSON
+ * ({@link renderReportJson}): that one MACs the canonical JSON
+ * document, this one MACs the CSV text itself, because the CSV's
+ * bytes are already the deterministic rendering.
  */
 export function renderReportCsv(
   report: SettlementReport | SettlementReportCsv,
+  opts?: SettlementReportCsvOptions,
 ): string {
+  const key = opts?.auditKey;
+  if (key !== undefined) {
+    assertReportMacKey(key, "cannot render settlement report as CSV");
+  }
   assertReportCsvFields(report, "cannot render settlement report as CSV");
   const lines: string[] = ["escrowId,outcome,currency,settlementRef,refundRef,role,inflow,outflow,net"];
   let totalInflow = 0;
@@ -3721,7 +3744,45 @@ export function renderReportCsv(
       csvMoney(totalNet),
     ].join(","),
   );
-  return lines.join("\n");
+  const plain = lines.join("\n");
+  if (key === undefined) return plain;
+  return `${plain}\n#mac:v1:${computeReportCsvMac(plain, key)}`;
+}
+
+/**
+ * Options for the keyed form of {@link renderReportCsv} /
+ * {@link parseSettlementReportCsv}: the same `auditKey` shape the
+ * keyed audit hash chain takes (`EscrowOptions.auditKey`), so a
+ * caller already holding the report's audit key reuses it here.
+ * Omit the whole options object (or the key) for the plain form.
+ */
+export interface SettlementReportCsvOptions {
+  /**
+   * Key for the HMAC-SHA256 MAC trailer: a non-empty string or
+   * Buffer. Never written into the rendered text.
+   */
+  auditKey?: AuditKey;
+}
+
+/** The keyed CSV MAC trailer line: `#mac:v1:` plus a hex digest. */
+const REPORT_CSV_MAC_TRAILER = /^#mac:v1:([0-9a-f]{64})$/;
+
+/** A MAC trailer of some other version, for the version error. */
+const REPORT_CSV_MAC_TRAILER_VERSION = /^#mac:v([0-9]+):/;
+
+/**
+ * HMAC-SHA256 (hex) over the domain-separated keyed-CSV input: the
+ * fixed tag `settlement-report-csv:v1`, a newline, then the plain
+ * CSV text exactly as {@link renderReportCsv} renders it (lines
+ * joined by `\n`, no trailing newline). The tag keeps this MAC
+ * distinct from every other HMAC the same key might produce over
+ * text that happens to start with the CSV header. A string key and
+ * a `Buffer` holding the same bytes produce the same MAC.
+ */
+function computeReportCsvMac(plainCsv: string, key: AuditKey): string {
+  return createHmac("sha256", key)
+    .update(`settlement-report-csv:v1\n${plainCsv}`, "utf8")
+    .digest("hex");
 }
 
 /**
@@ -3967,8 +4028,71 @@ function parseCsvMoney(
  * Pure: the input string is only read, never mutated, and the returned
  * value is a fresh object graph (a second parse of the same text yields
  * an independent copy).
+ *
+ * Keyed mode: pass `{ auditKey }` (`opts` is
+ * {@link SettlementReportCsvOptions}, the same `auditKey` shape the
+ * keyed audit hash chain takes) and the input must carry the MAC
+ * trailer {@link renderReportCsv} writes with the same key — a final
+ * `#mac:v1:<hex>` line. The trailer is checked before any CSV
+ * parsing: transport noise the plain parser already tolerates (a
+ * UTF-8 BOM, CRLF/CR line endings, trailing blank lines) is
+ * normalized away first, then the MAC is compared in constant time
+ * against the HMAC-SHA256 of the domain-separated plain text above
+ * the trailer, and only then do the structural and arithmetic
+ * checks above run — so a correctly-signed but arithmetically
+ * wrong CSV still reports the arithmetic error, never a silent
+ * accept. A wrong key, a tampered figure or MAC, a missing trailer,
+ * or a non-`v1` trailer all throw
+ * `cannot parse settlement report CSV: …`. The two forms never
+ * accept each other: a keyed document parsed without a key fails
+ * the record count (the trailer is a seventh record), and a plain
+ * document parsed with a key fails the trailer check — a signed
+ * import cannot silently downgrade to the unkeyed form. The MAC
+ * authenticates the CSV text; it does not re-verify the audit
+ * history the report claims to summarize.
  */
-export function parseSettlementReportCsv(text: string): SettlementReportCsv {
+export function parseSettlementReportCsv(
+  text: string,
+  opts?: SettlementReportCsvOptions,
+): SettlementReportCsv {
+  const key = opts?.auditKey;
+  if (key !== undefined) {
+    assertReportMacKey(key, "cannot parse settlement report CSV");
+    if (typeof text !== "string") {
+      throw new Error("cannot parse settlement report CSV: input must be a CSV string");
+    }
+    // Normalize the transport noise the plain parser tolerates (BOM,
+    // CRLF/CR endings, trailing blank lines) so the MAC input is the
+    // plain text exactly as the renderer wrote it.
+    const normalized = text
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n?/g, "\n")
+      .replace(/\n+$/, "");
+    const trailerStart = normalized.lastIndexOf("\n");
+    const trailer =
+      trailerStart === -1 ? normalized : normalized.slice(trailerStart + 1);
+    const match = REPORT_CSV_MAC_TRAILER.exec(trailer);
+    if (match === null) {
+      const version = REPORT_CSV_MAC_TRAILER_VERSION.exec(trailer);
+      if (version !== null && version[1] !== "1") {
+        throw new Error(
+          `cannot parse settlement report CSV: unsupported mac trailer version ${JSON.stringify(`v${version[1]}`)}`,
+        );
+      }
+      throw new Error(
+        "cannot parse settlement report CSV: keyed CSV must end with a #mac:v1:<hex> trailer line",
+      );
+    }
+    const plain = normalized.slice(0, trailerStart);
+    const mac = match[1];
+    if (
+      mac === undefined ||
+      !constantTimeReportMacEqual(computeReportCsvMac(plain, key), mac)
+    ) {
+      throw new Error("cannot parse settlement report CSV: mac mismatch");
+    }
+    return parseSettlementReportCsv(plain);
+  }
   if (typeof text !== "string") {
     throw new Error("cannot parse settlement report CSV: input must be a CSV string");
   }

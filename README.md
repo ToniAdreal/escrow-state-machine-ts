@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3545 tests, all local
+npm test   # 3566 tests, all local
 ```
 
 ## Quickstart
@@ -2675,7 +2675,23 @@ a parsed value re-renders byte-identically through `renderReportCsv`
 (a legacy 7- or 8-column file re-renders in the new 9-column shape)
 but must not be read as the original breakdown. As with the JSON import,
 this is structural validation only, not a re-verification of the audit
-chain.
+chain. The CSV form also has a keyed mode for that hop: pass
+`{ auditKey }` to `renderReportCsv` / `parseSettlementReportCsv` and a
+MAC trailer line `#mac:v1:<hex>` is appended after the `TOTAL` row —
+an HMAC-SHA256 over the domain-separated input
+`settlement-report-csv:v1\n` plus the plain CSV text, with the same
+`auditKey` shape the keyed audit hash chain takes. The plain rows stay
+byte-identical and readable; the trailer makes a silent edit to any
+figure detectable. Import normalizes the transport noise the plain
+parser tolerates (BOM, CRLF/CR endings, trailing blank lines), compares
+the MAC in constant time before any CSV parsing, and only then runs the
+structural and arithmetic checks, so a correctly-signed but
+arithmetically wrong CSV still fails arithmetic. A wrong key, a
+tampered figure or MAC, a missing trailer, or a non-`v1` trailer all
+fail closed, and the two forms never accept each other, so a signed
+import cannot silently downgrade to the unkeyed form. The MAC
+authenticates the CSV text only: it still does not re-verify the audit
+history, and the key itself is never written into the text.
 
 For programmatic consumers instead of imports, `renderReportJson(report)`
 renders the same report as JSON — `JSON.stringify` of the report itself,
@@ -2765,7 +2781,7 @@ into the text.
 
 ## Reproducibility
 
-`npm test` runs 3545 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3566 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
