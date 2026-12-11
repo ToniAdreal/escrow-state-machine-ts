@@ -512,10 +512,11 @@
  * asserted outside the printing against hand-pinned
  * expectations.
  * The demo then shows a caller-string-length-limits
- * segment: the five caller-supplied short-identifier caps the
+ * segment: the seven caller-supplied string caps the
  * library enforces (dispatch `actor`, webhook `eventId`,
  * escrow id, quorum approval `evidence`, dispatch
- * `idempotencyKey`) are each shown refusing a one-over-the-cap
+ * `idempotencyKey`, dispatch `note`, dispatch
+ * `settlementRef`) are each shown refusing a one-over-the-cap
  * value with its pinned error and zero residue, then accepting
  * the exact at-cap value — the at-cap FUND also proves an
  * idempotency replay is a no-op, and the at-cap eventId builds
@@ -599,7 +600,9 @@ import {
   MAX_EVENT_ID_LENGTH,
   MAX_EVIDENCE_LENGTH,
   MAX_IDEMPOTENCY_KEY_LENGTH,
+  MAX_NOTE_LENGTH,
   MAX_OUTBOX_ERROR_LENGTH,
+  MAX_SETTLEMENT_REF_LENGTH,
   nextEscrowDeadline,
   parseEscrowHistory,
   parseMinorUnits,
@@ -3430,12 +3433,13 @@ export const DEMO_OUTBOX_ERROR_MARKER = "…[truncated]";
 export const DEMO_OUTBOX_TRUNCATION_EVENT_ID = "evt_demo_outbox_005";
 
 /**
- * Caller-string-length-limits fixtures (backlog #1069): the five
- * caller-supplied short identifiers the library caps, each shown
- * once over the cap (rejected) and once exactly at the cap
+ * Caller-string-length-limits fixtures (backlog #1069, extended
+ * #1692): the seven caller-supplied strings the library caps, each
+ * shown once over the cap (rejected) and once exactly at the cap
  * (accepted verbatim). The overlong values are one character past
- * their cap — `actor` / escrow id / `eventId` / `idempotencyKey`
- * cap at 256, quorum `evidence` at 32,768 — built by repeating one
+ * their cap — `actor` / escrow id / `eventId` / `idempotencyKey` /
+ * `settlementRef` cap at 256, quorum `evidence` and dispatch
+ * `note` at 32,768 — built by repeating one
  * character, so the strings are deterministic and the printed
  * output never carries them in full (only their lengths and the
  * pinned errors). The pinned errors are hand-written from the
@@ -3443,14 +3447,17 @@ export const DEMO_OUTBOX_TRUNCATION_EVENT_ID = "evt_demo_outbox_005";
  * `src/quorum.ts` and cross-checked against
  * `test/maxActorLength.test.ts`, `test/maxEscrowIdLength.test.ts`,
  * `test/maxEventIdLength.test.ts`,
- * `test/idempotencyKeyLength.test.ts`, and
- * `test/maxQuorumEvidenceLength.test.ts`; the segment asserts
+ * `test/idempotencyKeyLength.test.ts`,
+ * `test/maxQuorumEvidenceLength.test.ts`,
+ * `test/maxNoteLength.test.ts`, and
+ * `test/settlementRef.test.ts`; the segment asserts
  * each one verbatim, so a wording drift fails the demo itself.
  * The `eventId` error names the main report's escrow
  * ({@link DEMO_ESCROW_ID}), because the segment builds its
  * webhooks over that report.
  */
 export const DEMO_LIMITS_ESCROW_ID = "demo-limits";
+export const DEMO_LIMITS_REF_ESCROW_ID = "demo-limits-ref";
 export const DEMO_LIMITS_FUND_AT = "2026-03-10T10:00:00.000Z";
 export const DEMO_LIMITS_FUND_AMOUNT = 100;
 export const DEMO_LIMITS_QUORUM_AT = "2026-03-10T10:00:00.000Z";
@@ -3476,11 +3483,21 @@ export const DEMO_LIMITS_OVERLONG_IDEMPOTENCY_KEY = "k".repeat(
 export const DEMO_LIMITS_AT_LIMIT_IDEMPOTENCY_KEY = "k".repeat(
   MAX_IDEMPOTENCY_KEY_LENGTH,
 );
+export const DEMO_LIMITS_OVERLONG_NOTE = "n".repeat(MAX_NOTE_LENGTH + 1);
+export const DEMO_LIMITS_AT_LIMIT_NOTE = "n".repeat(MAX_NOTE_LENGTH);
+export const DEMO_LIMITS_OVERLONG_SETTLEMENT_REF = "r".repeat(
+  MAX_SETTLEMENT_REF_LENGTH + 1,
+);
+export const DEMO_LIMITS_AT_LIMIT_SETTLEMENT_REF = "r".repeat(
+  MAX_SETTLEMENT_REF_LENGTH,
+);
 export const DEMO_LIMITS_ACTOR_ERROR = `invalid dispatch options: actor must be at most ${MAX_ACTOR_LENGTH} characters, got ${MAX_ACTOR_LENGTH + 1}`;
 export const DEMO_LIMITS_EVENT_ID_ERROR = `cannot build settlement webhook: 'eventId' must be at most ${MAX_EVENT_ID_LENGTH} characters, got ${MAX_EVENT_ID_LENGTH + 1} for ${DEMO_ESCROW_ID}`;
 export const DEMO_LIMITS_ESCROW_ID_ERROR = `invalid escrow: id must be at most ${MAX_ESCROW_ID_LENGTH} characters, got ${MAX_ESCROW_ID_LENGTH + 1}`;
 export const DEMO_LIMITS_EVIDENCE_ERROR = `quorum approval evidence must be at most ${MAX_EVIDENCE_LENGTH} characters, got ${MAX_EVIDENCE_LENGTH + 1}`;
 export const DEMO_LIMITS_IDEMPOTENCY_KEY_ERROR = `invalid dispatch options: idempotencyKey must be at most ${MAX_IDEMPOTENCY_KEY_LENGTH} characters, got ${MAX_IDEMPOTENCY_KEY_LENGTH + 1}`;
+export const DEMO_LIMITS_NOTE_ERROR = `invalid dispatch: note must be at most ${MAX_NOTE_LENGTH} characters, got ${MAX_NOTE_LENGTH + 1}`;
+export const DEMO_LIMITS_SETTLEMENT_REF_ERROR = `invalid dispatch: settlementRef must be at most ${MAX_SETTLEMENT_REF_LENGTH} characters, got ${MAX_SETTLEMENT_REF_LENGTH + 1}`;
 
 /**
  * Event-level RBAC fixtures (backlog #1247): the pinned policy
@@ -6653,6 +6670,29 @@ export interface DemoResult {
    * evidence was refused before anything was recorded.
    */
   limitsQuorumApprovalCount: number;
+  /**
+   * The exact error the overlong-note FUND threw
+   * ({@link DEMO_LIMITS_NOTE_ERROR}), hand-pinned from the
+   * dispatch guard wording and cross-checked against
+   * `test/maxNoteLength.test.ts`. The at-cap note is the note
+   * on {@link limitsEscrow}'s single FUND entry.
+   */
+  limitsNoteError: string;
+  /**
+   * The limits segment's settlement-ref branch escrow
+   * ({@link DEMO_LIMITS_REF_ESCROW_ID}): RELEASED with 4
+   * history entries — the overlong-ref RELEASE left it
+   * VERIFIED, then the at-cap ref released it and is recorded
+   * verbatim on the RELEASE entry.
+   */
+  limitsRefEscrow: Escrow;
+  /**
+   * The exact error the overlong-`settlementRef` RELEASE threw
+   * ({@link DEMO_LIMITS_SETTLEMENT_REF_ERROR}), hand-pinned
+   * from the dispatch guard wording and cross-checked against
+   * `test/settlementRef.test.ts`.
+   */
+  limitsSettlementRefError: string;
   /**
    * The event-level RBAC segment's policy escrow
    * ({@link DEMO_ROLE_POLICY_ESCROW_ID}), constructed with the
@@ -16727,11 +16767,12 @@ export async function runDemo(): Promise<DemoResult> {
     `  dry run rehearsal on event ${DEMO_OUTBOX_RETRY_DRYRUN_EVENT_ID}: 1 pending pair, wouldRetry 1 — attempted 0, acknowledged 0, ledger unchanged (pending 1, attempts 1)`,
   );
 
-  // --- Caller string length limits: caller-supplied short identifiers (final closing) ---
-  // The five caps the library enforces on caller-supplied short
-  // identifiers — dispatch `actor` (256), webhook `eventId`
+  // --- Caller string length limits: caller-supplied strings (final closing) ---
+  // The seven caps the library enforces on caller-supplied
+  // strings — dispatch `actor` (256), webhook `eventId`
   // (256), escrow id (256), quorum approval `evidence` (32,768),
-  // dispatch `idempotencyKey` (256) — are each shown twice on a
+  // dispatch `idempotencyKey` (256), dispatch `note` (32,768),
+  // dispatch `settlementRef` (256) — are each shown twice on a
   // branch escrow / the main report / a fresh quorum: once one
   // character over the cap (rejected with the pinned error and
   // zero residue) and once exactly at the cap (accepted
@@ -16748,6 +16789,36 @@ export async function runDemo(): Promise<DemoResult> {
   // (the quorum's clock is pinned; the overlong strings are
   // never printed in full, only their lengths).
   const limitsEscrow = new Escrow(DEMO_LIMITS_ESCROW_ID);
+  // Overlong note: rejected before any state moves. The at-cap
+  // note below is the note on the successful FUND.
+  let limitsNoteError: string | undefined;
+  try {
+    limitsEscrow.dispatch(
+      "FUND",
+      DEMO_LIMITS_OVERLONG_NOTE,
+      DEMO_LIMITS_FUND_AMOUNT,
+      { actor: "sponsor", at: DEMO_LIMITS_FUND_AT },
+    );
+  } catch (err) {
+    limitsNoteError = err instanceof Error ? err.message : String(err);
+  }
+  if (limitsNoteError !== DEMO_LIMITS_NOTE_ERROR) {
+    throw new Error(
+      `demo fixture broken: overlong note FUND did not throw the pinned note length error (got ${JSON.stringify(
+        limitsNoteError,
+      )})`,
+    );
+  }
+  const limitsAfterNoteRejectState = limitsEscrow.state;
+  const limitsAfterNoteRejectLen = limitsEscrow.history.length;
+  if (
+    limitsAfterNoteRejectState !== "CREATED" ||
+    limitsAfterNoteRejectLen !== 0
+  ) {
+    throw new Error(
+      "demo fixture broken: rejected overlong-note FUND left state/history residue",
+    );
+  }
   // Overlong actor: rejected before any state moves.
   let limitsActorError: string | undefined;
   try {
@@ -16842,7 +16913,7 @@ export async function runDemo(): Promise<DemoResult> {
   // same FUND with the same key is a no-op (history stays 1).
   const limitsFundState = limitsEscrow.dispatch(
     "FUND",
-    "Deposit locked (wire received)",
+    DEMO_LIMITS_AT_LIMIT_NOTE,
     DEMO_LIMITS_FUND_AMOUNT,
     {
       actor: DEMO_LIMITS_AT_LIMIT_ACTOR,
@@ -16855,15 +16926,16 @@ export async function runDemo(): Promise<DemoResult> {
   if (
     limitsFundState !== "FUNDED" ||
     limitsAfterFundState !== "FUNDED" ||
-    limitsAfterFundLen !== 1
+    limitsAfterFundLen !== 1 ||
+    limitsEscrow.history[0]?.note?.length !== MAX_NOTE_LENGTH
   ) {
     throw new Error(
-      "demo fixture broken: at-cap actor/key FUND did not reach FUNDED with 1 history entry",
+      "demo fixture broken: at-cap actor/key/note FUND did not reach FUNDED with 1 history entry carrying the full 32768-character note",
     );
   }
   const limitsReplayState = limitsEscrow.dispatch(
     "FUND",
-    "Deposit locked (wire received)",
+    DEMO_LIMITS_AT_LIMIT_NOTE,
     DEMO_LIMITS_FUND_AMOUNT,
     {
       actor: DEMO_LIMITS_AT_LIMIT_ACTOR,
@@ -16983,6 +17055,68 @@ export async function runDemo(): Promise<DemoResult> {
       "demo fixture broken: at-cap evidence approve did not record one approval carrying the full 32768-character evidence",
     );
   }
+  // Overlong settlementRef: a branch escrow driven to VERIFIED
+  // refuses the RELEASE and stays VERIFIED; the at-cap ref then
+  // releases it and is recorded verbatim.
+  const limitsRefEscrow = new Escrow(DEMO_LIMITS_REF_ESCROW_ID);
+  limitsRefEscrow.dispatch(
+    "FUND",
+    "Deposit locked (wire received)",
+    DEMO_LIMITS_FUND_AMOUNT,
+    { actor: "sponsor", at: DEMO_LIMITS_FUND_AT },
+  );
+  limitsRefEscrow.dispatch("SUBMIT_MILESTONE", "Milestone 1 delivered", undefined, {
+    at: DEMO_LIMITS_FUND_AT,
+  });
+  limitsRefEscrow.dispatch("VERIFY_PASS", "Milestone 1 verified", undefined, {
+    at: DEMO_LIMITS_FUND_AT,
+  });
+  let limitsSettlementRefError: string | undefined;
+  try {
+    limitsRefEscrow.dispatch("RELEASE", "Funds released", undefined, {
+      at: DEMO_LIMITS_FUND_AT,
+      settlementRef: DEMO_LIMITS_OVERLONG_SETTLEMENT_REF,
+    });
+  } catch (err) {
+    limitsSettlementRefError =
+      err instanceof Error ? err.message : String(err);
+  }
+  if (limitsSettlementRefError !== DEMO_LIMITS_SETTLEMENT_REF_ERROR) {
+    throw new Error(
+      `demo fixture broken: overlong settlementRef RELEASE did not throw the pinned settlementRef length error (got ${JSON.stringify(
+        limitsSettlementRefError,
+      )})`,
+    );
+  }
+  const limitsAfterRefRejectState = limitsRefEscrow.state;
+  const limitsAfterRefRejectLen = limitsRefEscrow.history.length;
+  if (
+    limitsAfterRefRejectState !== "VERIFIED" ||
+    limitsAfterRefRejectLen !== 3
+  ) {
+    throw new Error(
+      "demo fixture broken: rejected overlong-settlementRef RELEASE left state/history residue",
+    );
+  }
+  const limitsRefReleaseState = limitsRefEscrow.dispatch(
+    "RELEASE",
+    "Funds released",
+    undefined,
+    {
+      at: DEMO_LIMITS_FUND_AT,
+      settlementRef: DEMO_LIMITS_AT_LIMIT_SETTLEMENT_REF,
+    },
+  );
+  if (
+    limitsRefReleaseState !== "RELEASED" ||
+    limitsRefEscrow.history.length !== 4 ||
+    limitsRefEscrow.history[3]?.settlementRef?.length !==
+      MAX_SETTLEMENT_REF_LENGTH
+  ) {
+    throw new Error(
+      "demo fixture broken: at-cap settlementRef RELEASE did not reach RELEASED carrying the full 256-character ref",
+    );
+  }
   lines.push(
     "",
     "Caller string length limits (caller-supplied identifiers are capped, never truncated):",
@@ -16991,6 +17125,8 @@ export async function runDemo(): Promise<DemoResult> {
     `  escrow id: ${MAX_ESCROW_ID_LENGTH + 1} chars rejected — "${limitsEscrowIdError}" — nothing constructed; ${MAX_ESCROW_ID_LENGTH} chars accepted`,
     `  quorum evidence: ${MAX_EVIDENCE_LENGTH + 1} chars rejected — "${limitsEvidenceError}" — approval log unchanged; ${MAX_EVIDENCE_LENGTH} chars accepted (approvalCount ${limitsQuorumApprovalCount})`,
     `  idempotencyKey: ${MAX_IDEMPOTENCY_KEY_LENGTH + 1} chars rejected — "${limitsIdempotencyKeyError}" — key not consumed, history unchanged; ${MAX_IDEMPOTENCY_KEY_LENGTH} chars accepted and a replay with the same key is a no-op`,
+    `  note: ${MAX_NOTE_LENGTH + 1} chars rejected — "${limitsNoteError}" — state/history unchanged; ${MAX_NOTE_LENGTH} chars accepted on the FUND entry`,
+    `  settlementRef: ${MAX_SETTLEMENT_REF_LENGTH + 1} chars rejected — "${limitsSettlementRefError}" — escrow stayed VERIFIED; ${MAX_SETTLEMENT_REF_LENGTH} chars accepted and recorded on the RELEASE entry`,
   );
 
   // --- Event-level RBAC: rolePolicy gates covered events to the listed actors (final closing) ---
@@ -18186,6 +18322,9 @@ export async function runDemo(): Promise<DemoResult> {
     limitsIdempotencyKeyError,
     limitsAtLimitWebhookVerified,
     limitsQuorumApprovalCount,
+    limitsNoteError,
+    limitsRefEscrow,
+    limitsSettlementRefError,
     rolePolicyEscrow,
     rolePolicy: DEMO_ROLE_POLICY,
     rolePolicyFundUnauthorizedError,

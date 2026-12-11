@@ -306,6 +306,8 @@ import {
   DEMO_LIMITS_AT_LIMIT_EVENT_ID,
   DEMO_LIMITS_AT_LIMIT_EVIDENCE,
   DEMO_LIMITS_AT_LIMIT_IDEMPOTENCY_KEY,
+  DEMO_LIMITS_AT_LIMIT_NOTE,
+  DEMO_LIMITS_AT_LIMIT_SETTLEMENT_REF,
   DEMO_LIMITS_ESCROW_ID,
   DEMO_LIMITS_ESCROW_ID_ERROR,
   DEMO_LIMITS_EVENT_ID_ERROR,
@@ -313,12 +315,17 @@ import {
   DEMO_LIMITS_FUND_AMOUNT,
   DEMO_LIMITS_FUND_AT,
   DEMO_LIMITS_IDEMPOTENCY_KEY_ERROR,
+  DEMO_LIMITS_NOTE_ERROR,
   DEMO_LIMITS_OVERLONG_ACTOR,
   DEMO_LIMITS_OVERLONG_ESCROW_ID,
   DEMO_LIMITS_OVERLONG_EVENT_ID,
   DEMO_LIMITS_OVERLONG_EVIDENCE,
   DEMO_LIMITS_OVERLONG_IDEMPOTENCY_KEY,
+  DEMO_LIMITS_OVERLONG_NOTE,
+  DEMO_LIMITS_OVERLONG_SETTLEMENT_REF,
   DEMO_LIMITS_QUORUM_AT,
+  DEMO_LIMITS_REF_ESCROW_ID,
+  DEMO_LIMITS_SETTLEMENT_REF_ERROR,
   DEMO_LOCKED_BALANCE_ESCROW_ID,
   DEMO_RETRY_AFTER_DELIVERY_HINT,
   DEMO_RETRY_AFTER_DELIVERY_HINT_MS,
@@ -6501,8 +6508,8 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
     ),
   );
   // Caller-string-length-limits tail: the segment refuses
-  // one-over-the-cap values for all five caller-supplied short
-  // identifiers and accepts the exact at-cap values; it is
+  // one-over-the-cap values for all seven caller-supplied
+  // strings and accepts the exact at-cap values; it is
   // followed by the event-level RBAC segment that now closes
   // the demo, and the demo ends on the no-policy line.
   assert.match(
@@ -6532,6 +6539,16 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
   assert.ok(
     out.includes(
       `  idempotencyKey: 257 chars rejected — "${DEMO_LIMITS_IDEMPOTENCY_KEY_ERROR}" — key not consumed, history unchanged; 256 chars accepted and a replay with the same key is a no-op`,
+    ),
+  );
+  assert.ok(
+    out.includes(
+      `  note: 32769 chars rejected — "${DEMO_LIMITS_NOTE_ERROR}" — state/history unchanged; 32768 chars accepted on the FUND entry`,
+    ),
+  );
+  assert.ok(
+    out.includes(
+      `  settlementRef: 257 chars rejected — "${DEMO_LIMITS_SETTLEMENT_REF_ERROR}" — escrow stayed VERIFIED; 256 chars accepted and recorded on the RELEASE entry`,
     ),
   );
   // Event-level RBAC tail: the closing segment gates FUND /
@@ -13747,7 +13764,7 @@ test("demo webhook-outbox-redrive segment is deterministic: two runs print byte-
   assert.deepEqual(a.outboxDeadAfterRedrive, b.outboxDeadAfterRedrive);
 });
 
-test("demo shows caller string length limits: five caps refuse one-over and accept exactly-at-cap", async () => {
+test("demo shows caller string length limits: seven caps refuse one-over and accept exactly-at-cap", async () => {
   const {
     limitsEscrow,
     limitsActorError,
@@ -13757,11 +13774,14 @@ test("demo shows caller string length limits: five caps refuse one-over and acce
     limitsIdempotencyKeyError,
     limitsAtLimitWebhookVerified,
     limitsQuorumApprovalCount,
+    limitsNoteError,
+    limitsRefEscrow,
+    limitsSettlementRefError,
     lines,
   } = await runDemo();
   const text = lines.join("\n");
 
-  // Hand-pinned fixtures: one branch escrow, one fixed FUND
+  // Hand-pinned fixtures: two branch escrows, one fixed FUND
   // instant, one fixed quorum clock.
   assert.equal(DEMO_LIMITS_ESCROW_ID, "demo-limits");
   assert.equal(DEMO_LIMITS_FUND_AT, "2026-03-10T10:00:00.000Z");
@@ -13777,8 +13797,13 @@ test("demo shows caller string length limits: five caps refuse one-over and acce
   assert.equal(DEMO_LIMITS_AT_LIMIT_EVIDENCE.length, 32768);
   assert.equal(DEMO_LIMITS_OVERLONG_IDEMPOTENCY_KEY.length, 257);
   assert.equal(DEMO_LIMITS_AT_LIMIT_IDEMPOTENCY_KEY.length, 256);
+  assert.equal(DEMO_LIMITS_OVERLONG_NOTE.length, 32769);
+  assert.equal(DEMO_LIMITS_AT_LIMIT_NOTE.length, 32768);
+  assert.equal(DEMO_LIMITS_OVERLONG_SETTLEMENT_REF.length, 257);
+  assert.equal(DEMO_LIMITS_AT_LIMIT_SETTLEMENT_REF.length, 256);
+  assert.equal(DEMO_LIMITS_REF_ESCROW_ID, "demo-limits-ref");
 
-  // The five rejections, pinned verbatim against the guard
+  // The seven rejections, pinned verbatim against the guard
   // wording (and against the guard unit tests, which pin the
   // same strings from the library side).
   assert.equal(limitsActorError, DEMO_LIMITS_ACTOR_ERROR);
@@ -13806,6 +13831,16 @@ test("demo shows caller string length limits: five caps refuse one-over and acce
     limitsIdempotencyKeyError,
     "invalid dispatch options: idempotencyKey must be at most 256 characters, got 257",
   );
+  assert.equal(limitsNoteError, DEMO_LIMITS_NOTE_ERROR);
+  assert.equal(
+    limitsNoteError,
+    "invalid dispatch: note must be at most 32768 characters, got 32769",
+  );
+  assert.equal(limitsSettlementRefError, DEMO_LIMITS_SETTLEMENT_REF_ERROR);
+  assert.equal(
+    limitsSettlementRefError,
+    "invalid dispatch: settlementRef must be at most 256 characters, got 257",
+  );
 
   // The branch escrow: one successful FUND (at-cap actor + at-cap
   // key) and a no-op replay of that same FUND — FUNDED with exactly
@@ -13816,6 +13851,18 @@ test("demo shows caller string length limits: five caps refuse one-over and acce
   assert.equal(limitsEscrow.history[0]?.event, "FUND");
   assert.equal(limitsEscrow.history[0]?.actor, DEMO_LIMITS_AT_LIMIT_ACTOR);
   assert.equal(limitsEscrow.history[0]?.at, DEMO_LIMITS_FUND_AT);
+  assert.equal(limitsEscrow.history[0]?.note, DEMO_LIMITS_AT_LIMIT_NOTE);
+
+  // The settlement-ref branch escrow: the overlong-ref RELEASE
+  // left it VERIFIED, then the at-cap ref released it verbatim.
+  assert.equal(limitsRefEscrow.id, DEMO_LIMITS_REF_ESCROW_ID);
+  assert.equal(limitsRefEscrow.state, "RELEASED");
+  assert.equal(limitsRefEscrow.history.length, 4);
+  assert.equal(limitsRefEscrow.history[3]?.event, "RELEASE");
+  assert.equal(
+    limitsRefEscrow.history[3]?.settlementRef,
+    DEMO_LIMITS_AT_LIMIT_SETTLEMENT_REF,
+  );
 
   // The at-cap eventId builds a webhook that still verifies, and
   // the at-cap evidence was recorded once.
@@ -13866,6 +13913,16 @@ test("demo shows caller string length limits: five caps refuse one-over and acce
       `  idempotencyKey: 257 chars rejected — "${DEMO_LIMITS_IDEMPOTENCY_KEY_ERROR}" — key not consumed, history unchanged; 256 chars accepted and a replay with the same key is a no-op`,
     ),
   );
+  assert.ok(
+    text.includes(
+      `  note: 32769 chars rejected — "${DEMO_LIMITS_NOTE_ERROR}" — state/history unchanged; 32768 chars accepted on the FUND entry`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  settlementRef: 257 chars rejected — "${DEMO_LIMITS_SETTLEMENT_REF_ERROR}" — escrow stayed VERIFIED; 256 chars accepted and recorded on the RELEASE entry`,
+    ),
+  );
 });
 
 test("demo caller-string-length-limits segment is deterministic: two runs print byte-identical limits lines", async () => {
@@ -13881,10 +13938,11 @@ test("demo caller-string-length-limits segment is deterministic: two runs print 
   const a = await runDemo();
   const b = await runDemo();
   // Blank + header + actor + eventId + escrow-id + evidence +
-  // idempotencyKey lines; every printed value derives from the
-  // pinned fixtures alone, so no normalization is needed.
+  // idempotencyKey + note + settlementRef lines; every printed
+  // value derives from the pinned fixtures alone, so no
+  // normalization is needed.
   const segA = segment(a.lines);
-  assert.equal(segA.length, 7);
+  assert.equal(segA.length, 9);
   assert.deepEqual(segA, segment(b.lines));
   assert.deepEqual(a.limitsEscrow.history, b.limitsEscrow.history);
   assert.equal(a.limitsActorError, b.limitsActorError);
@@ -13897,6 +13955,9 @@ test("demo caller-string-length-limits segment is deterministic: two runs print 
     b.limitsAtLimitWebhookVerified,
   );
   assert.equal(a.limitsQuorumApprovalCount, b.limitsQuorumApprovalCount);
+  assert.equal(a.limitsNoteError, b.limitsNoteError);
+  assert.deepEqual(a.limitsRefEscrow.history, b.limitsRefEscrow.history);
+  assert.equal(a.limitsSettlementRefError, b.limitsSettlementRefError);
 });
 
 test("demo shows the event-level RBAC segment in-process: allowlisted actors advance, wrong or missing actors are rejected without a trace, uncovered events and policy-free escrows are unrestricted", async () => {
