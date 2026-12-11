@@ -619,10 +619,12 @@ import {
   restoreQuorum,
   restoreSignedQuorumSnapshot,
   retrySettlementWebhookOutbox,
+  settleArbitrationSplit,
   settleArbitrationSplitCents,
   settlePartialRelease,
   settlePartialReleaseCents,
   settlePartialReleases,
+  settlePartialReleasesCents,
   settleRefund,
   settleRefundCents,
   settleRelease,
@@ -645,6 +647,7 @@ import {
   verifySettlementWebhook,
   verifySettlementWebhookStrict,
   type ApprovalLogEntry,
+  type ArbitrationSplitSettlement,
   type ArbitrationSplitSettlementCents,
   type BuildSettlementWebhooksResult,
   type DeliverSettlementWebhookToManyResult,
@@ -660,6 +663,7 @@ import {
   type FeeInputsCents,
   type LedgerSettlement,
   type PartialReleases,
+  type PartialReleasesCents,
   type PartialSettlement,
   type PartialSettlementCents,
   type Quorum,
@@ -3571,6 +3575,28 @@ export const DEMO_MINOR_UNIT_CONVERSION_VECTORS: ReadonlyArray<{
     roundTripped: 0.3,
   },
 ];
+
+/**
+ * Arbitration-split + staged partial-releases fixtures (backlog
+ * #1683): the closing segment divides the golden 10,630 deposit
+ * 70/30 in float dollars through `settleArbitrationSplit` (the
+ * dollar twin of the cents split shown earlier — creator 7,441,
+ * sponsor 3,189, fee on the creator share only) and settles three
+ * staged tranches against the same deposit in integer cents
+ * through `settlePartialReleasesCents`, the last tranche clearing
+ * the locked balance exactly. Every printed figure is hand-pinned
+ * in the segment; it throws if either path drifts.
+ */
+export const DEMO_ARBITRATION_SPLIT_INPUTS = {
+  gross: 10630,
+  creator: 7441,
+  proFeeBps: DEMO_PRO_FEE_BPS,
+};
+export const DEMO_PARTIAL_RELEASES_CENTS_INPUTS = {
+  grossCents: 1063000,
+  releasesCents: [425200, 318900, 318900],
+  proFeeBps: DEMO_PRO_FEE_BPS,
+};
 
 export interface DemoResult {
   escrow: Escrow;
@@ -6772,6 +6798,23 @@ export interface DemoResult {
     complete: boolean;
     exactComplete: boolean;
   }>;
+  /**
+   * The arbitration-split segment's dollar settlement of
+   * {@link DEMO_ARBITRATION_SPLIT_INPUTS}: creator gross 7441,
+   * sponsor 3189, proFee 372.05 on the creator share only,
+   * creatorNet 7068.95, totalOutflow 10630, balanced — agreeing
+   * with the earlier cents split at exactly x100.
+   */
+  arbitrationSplitDollarSettlement: ArbitrationSplitSettlement;
+  /**
+   * The staged partial-releases segment's cents batch over
+   * {@link DEMO_PARTIAL_RELEASES_CENTS_INPUTS}: tranches 425200 /
+   * 318900 / 318900 with fees 21260 / 15945 / 15945 and nets
+   * 403940 / 302955 / 302955, totalReleasedCents 1063000,
+   * totalProFeeCents 53150, totalNetCents 1009850,
+   * remainingCents 0.
+   */
+  partialReleasesCentsBatch: PartialReleasesCents;
   lines: string[];
 }
 
@@ -17418,6 +17461,78 @@ export async function runDemo(): Promise<DemoResult> {
     `  isSettlementComplete(${settlementCompleteReadings[2]!.escrowId} ${settlementCompleteReadings[2]!.state}) = ${settlementCompleteReadings[2]!.complete}; with { exact: true } = ${settlementCompleteReadings[2]!.exactComplete} (still funded, nothing settled yet)`,
   );
 
+  // --- Arbitration split + staged partial releases (final closing) ---
+  // The arbitrated-split segment above settled the 70/30 split in
+  // integer cents (`settleArbitrationSplitCents`); the dollar twin
+  // `settleArbitrationSplit` — the form dollar-denominated callers
+  // actually invoke — never appeared. This segment runs it on the
+  // same golden split and pins every party figure, so the two
+  // paths are shown agreeing to the cent. It then settles three
+  // staged tranches in one `settlePartialReleasesCents` batch
+  // against the same deposit, printing cumulative released and
+  // remaining per tranche until the final tranche clears the
+  // locked balance exactly — conservation and the cumulative
+  // guard read off real output, not prose.
+  const arbitrationSplitDollarSettlement = settleArbitrationSplit(
+    DEMO_ARBITRATION_SPLIT_INPUTS,
+  );
+  const partialReleasesCentsBatch = settlePartialReleasesCents({
+    ...DEMO_PARTIAL_RELEASES_CENTS_INPUTS,
+    releasesCents: [...DEMO_PARTIAL_RELEASES_CENTS_INPUTS.releasesCents],
+  });
+  const partialReleasesCumulative: number[] = [];
+  for (const tranche of partialReleasesCentsBatch.releases) {
+    partialReleasesCumulative.push(
+      (partialReleasesCumulative.at(-1) ?? 0) + tranche.releasedCents,
+    );
+  }
+  if (
+    arbitrationSplitDollarSettlement.gross !== 10630 ||
+    arbitrationSplitDollarSettlement.creator !== 7441 ||
+    arbitrationSplitDollarSettlement.sponsor !== 3189 ||
+    arbitrationSplitDollarSettlement.proFee !== 372.05 ||
+    arbitrationSplitDollarSettlement.referralCredits !== 0 ||
+    arbitrationSplitDollarSettlement.creatorNet !== 7068.95 ||
+    arbitrationSplitDollarSettlement.totalOutflow !== 10630 ||
+    arbitrationSplitDollarSettlement.balanced !== true ||
+    partialReleasesCentsBatch.grossCents !== 1063000 ||
+    partialReleasesCentsBatch.releases.length !== 3 ||
+    partialReleasesCentsBatch.releases[0]?.releasedCents !== 425200 ||
+    partialReleasesCentsBatch.releases[0]?.proFeeCents !== 21260 ||
+    partialReleasesCentsBatch.releases[0]?.netCents !== 403940 ||
+    partialReleasesCentsBatch.releases[0]?.remainingCents !== 637800 ||
+    partialReleasesCentsBatch.releases[1]?.releasedCents !== 318900 ||
+    partialReleasesCentsBatch.releases[1]?.proFeeCents !== 15945 ||
+    partialReleasesCentsBatch.releases[1]?.netCents !== 302955 ||
+    partialReleasesCentsBatch.releases[1]?.remainingCents !== 318900 ||
+    partialReleasesCentsBatch.releases[2]?.releasedCents !== 318900 ||
+    partialReleasesCentsBatch.releases[2]?.proFeeCents !== 15945 ||
+    partialReleasesCentsBatch.releases[2]?.netCents !== 302955 ||
+    partialReleasesCentsBatch.releases[2]?.remainingCents !== 0 ||
+    partialReleasesCumulative[0] !== 425200 ||
+    partialReleasesCumulative[1] !== 744100 ||
+    partialReleasesCumulative[2] !== 1063000 ||
+    partialReleasesCentsBatch.totalReleasedCents !== 1063000 ||
+    partialReleasesCentsBatch.totalProFeeCents !== 53150 ||
+    partialReleasesCentsBatch.totalReferralCreditsCents !== 0 ||
+    partialReleasesCentsBatch.totalNetCents !== 1009850 ||
+    partialReleasesCentsBatch.remainingCents !== 0
+  ) {
+    throw new Error(
+      "demo fixture broken: arbitration-split + staged partial-releases segment does not match the pinned shape (settleArbitrationSplit gross 10630 creator 7441 sponsor 3189 proFee 372.05 creatorNet 7068.95 totalOutflow 10630 balanced; settlePartialReleasesCents tranches 425200/318900/318900 fees 21260/15945/15945 nets 403940/302955/302955 cumulative 425200/744100/1063000 remaining 637800/318900/0, totals released 1063000 fee 53150 net 1009850 remaining 0)",
+    );
+  }
+  lines.push(
+    "",
+    "Arbitration split + staged partial releases (settleArbitrationSplit / settlePartialReleasesCents):",
+    `  arbitration split: settleArbitrationSplit(gross ${arbitrationSplitDollarSettlement.gross}, creator ${arbitrationSplitDollarSettlement.creator}, proFeeBps ${DEMO_ARBITRATION_SPLIT_INPUTS.proFeeBps}) -> creatorNet ${arbitrationSplitDollarSettlement.creatorNet}, proFee ${arbitrationSplitDollarSettlement.proFee}, sponsor ${arbitrationSplitDollarSettlement.sponsor}, referralCredits ${arbitrationSplitDollarSettlement.referralCredits}, totalOutflow ${arbitrationSplitDollarSettlement.totalOutflow}, balanced ${arbitrationSplitDollarSettlement.balanced} (fee on the creator share only; creatorNet + proFee + sponsor conserves the gross to the cent, agreeing with the cents split above at exactly x100)`,
+    `  staged releases: settlePartialReleasesCents(grossCents ${partialReleasesCentsBatch.grossCents}, releasesCents [${DEMO_PARTIAL_RELEASES_CENTS_INPUTS.releasesCents.join(", ")}], proFeeBps ${DEMO_PARTIAL_RELEASES_CENTS_INPUTS.proFeeBps}) -> ${partialReleasesCentsBatch.releases.length} tranches, totalReleasedCents ${partialReleasesCentsBatch.totalReleasedCents}, totalProFeeCents ${partialReleasesCentsBatch.totalProFeeCents}, totalNetCents ${partialReleasesCentsBatch.totalNetCents}, remainingCents ${partialReleasesCentsBatch.remainingCents}`,
+    ...partialReleasesCentsBatch.releases.map(
+      (tranche, i) =>
+        `  tranche ${i + 1}: releasedCents ${tranche.releasedCents}, proFeeCents ${tranche.proFeeCents}, netCents ${tranche.netCents}, cumulativeReleasedCents ${partialReleasesCumulative[i]}, remainingCents ${tranche.remainingCents}${i === partialReleasesCentsBatch.releases.length - 1 ? " (final tranche clears the locked balance; cumulative never exceeds the gross)" : ""}`,
+    ),
+  );
+
   return {
     escrow,
     report,
@@ -17918,6 +18033,8 @@ export async function runDemo(): Promise<DemoResult> {
     reportsNdjsonTamperedError,
     minorUnitConversions,
     settlementCompleteReadings,
+    arbitrationSplitDollarSettlement,
+    partialReleasesCentsBatch,
     lines,
   };
 }

@@ -351,7 +351,9 @@ import {
   DEMO_REPORTS_NDJSON_AUDIT_KEY,
   DEMO_REPORTS_NDJSON_PARTIAL_RELEASED,
   DEMO_REPORTS_NDJSON_TAMPERED_ERROR,
+  DEMO_ARBITRATION_SPLIT_INPUTS,
   DEMO_MINOR_UNIT_CONVERSION_VECTORS,
+  DEMO_PARTIAL_RELEASES_CENTS_INPUTS,
   DEMO_SINGLE_DELIVERY_SCRIPTED_STATUSES,
   DEMO_SINGLE_DELIVERY_URL,
   DEMO_EVENT_ID_HEADER_FANOUT_AT,
@@ -6616,10 +6618,27 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
     ),
   );
   assert.ok(
+    out.includes(
+      `  isSettlementComplete(${DEMO_PENDING_ESCROW_ID} FUNDED) = false; with { exact: true } = false (still funded, nothing settled yet)`,
+    ),
+  );
+  // Arbitration-split + staged partial-releases tail: the closing
+  // segment divides the golden deposit in dollars and settles
+  // three staged tranches in cents until the balance clears.
+  assert.match(
+    out,
+    /Arbitration split \+ staged partial releases \(settleArbitrationSplit \/ settlePartialReleasesCents\):/,
+  );
+  assert.ok(
+    out.includes(
+      "  arbitration split: settleArbitrationSplit(gross 10630, creator 7441, proFeeBps 500) -> creatorNet 7068.95, proFee 372.05, sponsor 3189, referralCredits 0, totalOutflow 10630, balanced true (fee on the creator share only; creatorNet + proFee + sponsor conserves the gross to the cent, agreeing with the cents split above at exactly x100)",
+    ),
+  );
+  assert.ok(
     out
       .trimEnd()
       .endsWith(
-        `  isSettlementComplete(${DEMO_PENDING_ESCROW_ID} FUNDED) = false; with { exact: true } = false (still funded, nothing settled yet)`,
+        "  tranche 3: releasedCents 318900, proFeeCents 15945, netCents 302955, cumulativeReleasedCents 1063000, remainingCents 0 (final tranche clears the locked balance; cumulative never exceeds the gross)",
       ),
   );
 });
@@ -14459,18 +14478,19 @@ test("demo shows the minor-unit conversion + settlement-completeness segment in-
     ),
   );
   assert.ok(
-    text
-      .trimEnd()
-      .endsWith(
-        `  isSettlementComplete(${DEMO_PENDING_ESCROW_ID} FUNDED) = false; with { exact: true } = false (still funded, nothing settled yet)`,
-      ),
+    text.includes(
+      `  isSettlementComplete(${DEMO_PENDING_ESCROW_ID} FUNDED) = false; with { exact: true } = false (still funded, nothing settled yet)`,
+    ),
   );
 });
 
 test("demo minor-unit conversion + settlement-completeness segment is deterministic: two runs print byte-identical lines", async () => {
   const header =
     "Minor-unit conversion + settlement completeness (toMinorUnits / fromMinorUnits / isSettlementComplete):";
-  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const splitHeader =
+    "Arbitration split + staged partial releases (settleArbitrationSplit / settlePartialReleasesCents):";
+  const segment = (ls: string[]) =>
+    ls.slice(ls.indexOf(header) - 1, ls.indexOf(splitHeader) - 1);
   const a = await runDemo();
   const b = await runDemo();
   const segA = segment(a.lines);
@@ -14478,4 +14498,114 @@ test("demo minor-unit conversion + settlement-completeness segment is determinis
   assert.deepEqual(segA, segment(b.lines));
   assert.deepEqual(a.minorUnitConversions, b.minorUnitConversions);
   assert.deepEqual(a.settlementCompleteReadings, b.settlementCompleteReadings);
+});
+
+test("demo shows the arbitration-split + staged partial-releases segment in-process: party figures conserve, tranches clear the balance", async () => {
+  const { arbitrationSplitDollarSettlement, partialReleasesCentsBatch, lines } =
+    await runDemo();
+  const text = lines.join("\n");
+
+  // Hand-pinned fixtures: golden 70/30 split in dollars, three
+  // staged tranches in cents against the same deposit.
+  assert.deepEqual(DEMO_ARBITRATION_SPLIT_INPUTS, {
+    gross: 10630,
+    creator: 7441,
+    proFeeBps: 500,
+  });
+  assert.deepEqual(DEMO_PARTIAL_RELEASES_CENTS_INPUTS, {
+    grossCents: 1063000,
+    releasesCents: [425200, 318900, 318900],
+    proFeeBps: 500,
+  });
+  assert.deepEqual(arbitrationSplitDollarSettlement, {
+    gross: 10630,
+    creator: 7441,
+    sponsor: 3189,
+    proFee: 372.05,
+    referralCredits: 0,
+    creatorNet: 7068.95,
+    totalOutflow: 10630,
+    balanced: true,
+  });
+  assert.deepEqual(partialReleasesCentsBatch, {
+    grossCents: 1063000,
+    releases: [
+      {
+        releasedCents: 425200,
+        proFeeCents: 21260,
+        referralCreditsCents: 0,
+        netCents: 403940,
+        remainingCents: 637800,
+      },
+      {
+        releasedCents: 318900,
+        proFeeCents: 15945,
+        referralCreditsCents: 0,
+        netCents: 302955,
+        remainingCents: 318900,
+      },
+      {
+        releasedCents: 318900,
+        proFeeCents: 15945,
+        referralCreditsCents: 0,
+        netCents: 302955,
+        remainingCents: 0,
+      },
+    ],
+    totalReleasedCents: 1063000,
+    totalProFeeCents: 53150,
+    totalReferralCreditsCents: 0,
+    totalNetCents: 1009850,
+    remainingCents: 0,
+  });
+
+  const header =
+    "Arbitration split + staged partial releases (settleArbitrationSplit / settlePartialReleasesCents):";
+  assert.ok(
+    text.indexOf(header) >
+      text.indexOf(
+        "Minor-unit conversion + settlement completeness (toMinorUnits / fromMinorUnits / isSettlementComplete):",
+      ),
+    "split segment must follow the minor-unit segment",
+  );
+  assert.ok(
+    text.includes(
+      "  arbitration split: settleArbitrationSplit(gross 10630, creator 7441, proFeeBps 500) -> creatorNet 7068.95, proFee 372.05, sponsor 3189, referralCredits 0, totalOutflow 10630, balanced true (fee on the creator share only; creatorNet + proFee + sponsor conserves the gross to the cent, agreeing with the cents split above at exactly x100)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  staged releases: settlePartialReleasesCents(grossCents 1063000, releasesCents [425200, 318900, 318900], proFeeBps 500) -> 3 tranches, totalReleasedCents 1063000, totalProFeeCents 53150, totalNetCents 1009850, remainingCents 0",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  tranche 1: releasedCents 425200, proFeeCents 21260, netCents 403940, cumulativeReleasedCents 425200, remainingCents 637800",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  tranche 2: releasedCents 318900, proFeeCents 15945, netCents 302955, cumulativeReleasedCents 744100, remainingCents 318900",
+    ),
+  );
+  assert.ok(
+    text
+      .trimEnd()
+      .endsWith(
+        "  tranche 3: releasedCents 318900, proFeeCents 15945, netCents 302955, cumulativeReleasedCents 1063000, remainingCents 0 (final tranche clears the locked balance; cumulative never exceeds the gross)",
+      ),
+  );
+});
+
+test("demo arbitration-split + staged partial-releases segment is deterministic: two runs print byte-identical lines", async () => {
+  const header =
+    "Arbitration split + staged partial releases (settleArbitrationSplit / settlePartialReleasesCents):";
+  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  assert.equal(segA.length, 7);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(a.arbitrationSplitDollarSettlement, b.arbitrationSplitDollarSettlement);
+  assert.deepEqual(a.partialReleasesCentsBatch, b.partialReleasesCentsBatch);
 });
