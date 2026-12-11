@@ -641,6 +641,9 @@ import {
   transitionTable,
   transitionTableJson,
   toMinorUnits,
+  totalDeposited,
+  totalLocked,
+  totalReleased,
   truncateOutboxError,
   unreconciledSettlements,
   verifyHistoryChain,
@@ -3597,6 +3600,25 @@ export const DEMO_PARTIAL_RELEASES_CENTS_INPUTS = {
   releasesCents: [425200, 318900, 318900],
   proFeeBps: DEMO_PRO_FEE_BPS,
 };
+
+/**
+ * Batch-totals fixtures (backlog #1686): the closing segment drives
+ * four escrows on a fixed clock — still FUNDED (1000), RELEASED in
+ * full (2500), REFUNDED after a 200 tranche (700 funded, 500
+ * returned), and FUNDED after a 150 tranche (400 funded, 250 still
+ * locked) — and reads the batch through `totalDeposited` /
+ * `totalLocked` / `totalReleased`. Hand-pinned totals: deposited
+ * 4600, locked 1250, released 2850, returned 500, conserving as
+ * 4600 = 1250 + 2850 + 500. The returned slice has no batch reader
+ * of its own; it is the refunded escrow's deposit minus its tranche,
+ * cross-checked against the residual deposited - locked - released.
+ */
+export const DEMO_BATCH_TOTALS_INPUTS = [
+  { id: "DEMO-BATCH-FUNDED", deposit: 1000, tranche: 0 },
+  { id: "DEMO-BATCH-RELEASED", deposit: 2500, tranche: 0 },
+  { id: "DEMO-BATCH-REFUNDED", deposit: 700, tranche: 200 },
+  { id: "DEMO-BATCH-PARTIAL", deposit: 400, tranche: 150 },
+] as const;
 
 export interface DemoResult {
   escrow: Escrow;
@@ -6815,6 +6837,28 @@ export interface DemoResult {
    * remainingCents 0.
    */
   partialReleasesCentsBatch: PartialReleasesCents;
+  /**
+   * The batch-totals segment's readings over
+   * {@link DEMO_BATCH_TOTALS_INPUTS}, in printed order: per-escrow
+   * deposited / locked / released / returned (FUNDED 1000/1000/0/0,
+   * RELEASED 2500/0/2500/0, REFUNDED 700/0/200/500, partial FUNDED
+   * 400/250/150/0) and the batch totals deposited 4600, locked
+   * 1250, released 2850, returned 500.
+   */
+  batchTotals: {
+    escrows: Array<{
+      escrowId: string;
+      state: EscrowState;
+      deposited: number;
+      locked: number;
+      released: number;
+      returned: number;
+    }>;
+    totalDeposited: number;
+    totalLocked: number;
+    totalReleased: number;
+    totalReturned: number;
+  };
   lines: string[];
 }
 
@@ -17533,6 +17577,144 @@ export async function runDemo(): Promise<DemoResult> {
     ),
   );
 
+  // --- Batch totals (final closing) ---
+  // Every segment above read one escrow at a time; the batch
+  // readers an operations dashboard opens with —
+  // `totalDeposited` / `totalLocked` / `totalReleased` over a mixed
+  // batch — never appeared. This segment drives four escrows on a
+  // fixed clock (still FUNDED, RELEASED in full, REFUNDED after a
+  // tranche via a 1-of-1 quorum, FUNDED after a tranche) and pins
+  // the three totals plus the returned slice, so conservation
+  // deposited = locked + released + returned is read off real
+  // output. Note the semantics the pins encode: a RELEASED escrow
+  // still counts in deposited (money that was locked in), a
+  // REFUNDED escrow counts only its pre-refund tranche in released,
+  // and terminal escrows contribute 0 to locked.
+  const batchAt = (hourOffset: number): string =>
+    `2026-03-13T${String(9 + hourOffset).padStart(2, "0")}:00:00.000Z`;
+  const batchFunded = new Escrow(DEMO_BATCH_TOTALS_INPUTS[0].id);
+  batchFunded.dispatch("FUND", undefined, DEMO_BATCH_TOTALS_INPUTS[0].deposit, {
+    at: batchAt(0),
+  });
+  const batchReleased = new Escrow(DEMO_BATCH_TOTALS_INPUTS[1].id);
+  batchReleased.dispatch(
+    "FUND",
+    undefined,
+    DEMO_BATCH_TOTALS_INPUTS[1].deposit,
+    { at: batchAt(1) },
+  );
+  batchReleased.dispatch("SUBMIT_MILESTONE", undefined, undefined, {
+    at: batchAt(2),
+  });
+  batchReleased.dispatch("VERIFY_PASS", undefined, undefined, {
+    at: batchAt(3),
+  });
+  batchReleased.dispatch("RELEASE", undefined, undefined, { at: batchAt(4) });
+  const batchRefunded = new Escrow(DEMO_BATCH_TOTALS_INPUTS[2].id);
+  batchRefunded.dispatch(
+    "FUND",
+    undefined,
+    DEMO_BATCH_TOTALS_INPUTS[2].deposit,
+    { at: batchAt(5) },
+  );
+  batchRefunded.dispatch(
+    "PARTIAL_RELEASE",
+    undefined,
+    DEMO_BATCH_TOTALS_INPUTS[2].tranche,
+    { at: batchAt(6) },
+  );
+  batchRefunded.dispatch("DISPUTE", undefined, undefined, { at: batchAt(7) });
+  const batchQuorum = createQuorum({
+    threshold: 1,
+    signers: ["batch-arbiter"],
+    now: () => Date.parse(batchAt(8)),
+  });
+  batchQuorum.approve("batch-arbiter");
+  dispatchArbitration(batchRefunded, batchQuorum, "refund", undefined, {
+    actor: "batch-arbiter",
+    at: batchAt(8),
+  });
+  const batchPartial = new Escrow(DEMO_BATCH_TOTALS_INPUTS[3].id);
+  batchPartial.dispatch("FUND", undefined, DEMO_BATCH_TOTALS_INPUTS[3].deposit, {
+    at: batchAt(9),
+  });
+  batchPartial.dispatch(
+    "PARTIAL_RELEASE",
+    undefined,
+    DEMO_BATCH_TOTALS_INPUTS[3].tranche,
+    { at: batchAt(10) },
+  );
+  const batchEscrows = [batchFunded, batchReleased, batchRefunded, batchPartial];
+  const batchTotals = {
+    escrows: batchEscrows.map((escrow) => {
+      const deposited = totalDeposited([escrow]);
+      const locked = totalLocked([escrow]);
+      const released = totalReleased([escrow]);
+      return {
+        escrowId: escrow.id,
+        state: escrow.state,
+        deposited,
+        locked,
+        released,
+        returned: Math.round((deposited - locked - released) * 100) / 100,
+      };
+    }),
+    totalDeposited: totalDeposited(batchEscrows),
+    totalLocked: totalLocked(batchEscrows),
+    totalReleased: totalReleased(batchEscrows),
+    totalReturned: 0,
+  };
+  batchTotals.totalReturned =
+    Math.round(
+      (batchTotals.totalDeposited -
+        batchTotals.totalLocked -
+        batchTotals.totalReleased) *
+        100,
+    ) / 100;
+  if (
+    batchTotals.escrows[0]?.state !== "FUNDED" ||
+    batchTotals.escrows[0]?.deposited !== 1000 ||
+    batchTotals.escrows[0]?.locked !== 1000 ||
+    batchTotals.escrows[0]?.released !== 0 ||
+    batchTotals.escrows[0]?.returned !== 0 ||
+    batchTotals.escrows[1]?.state !== "RELEASED" ||
+    batchTotals.escrows[1]?.deposited !== 2500 ||
+    batchTotals.escrows[1]?.locked !== 0 ||
+    batchTotals.escrows[1]?.released !== 2500 ||
+    batchTotals.escrows[1]?.returned !== 0 ||
+    batchTotals.escrows[2]?.state !== "REFUNDED" ||
+    batchTotals.escrows[2]?.deposited !== 700 ||
+    batchTotals.escrows[2]?.locked !== 0 ||
+    batchTotals.escrows[2]?.released !== 200 ||
+    batchTotals.escrows[2]?.returned !== 500 ||
+    batchTotals.escrows[3]?.state !== "FUNDED" ||
+    batchTotals.escrows[3]?.deposited !== 400 ||
+    batchTotals.escrows[3]?.locked !== 250 ||
+    batchTotals.escrows[3]?.released !== 150 ||
+    batchTotals.escrows[3]?.returned !== 0 ||
+    batchTotals.totalDeposited !== 4600 ||
+    batchTotals.totalLocked !== 1250 ||
+    batchTotals.totalReleased !== 2850 ||
+    batchTotals.totalReturned !== 500 ||
+    batchTotals.totalDeposited !==
+      batchTotals.totalLocked +
+        batchTotals.totalReleased +
+        batchTotals.totalReturned
+  ) {
+    throw new Error(
+      "demo fixture broken: batch-totals segment does not match the pinned shape (per-escrow FUNDED 1000/1000/0/0, RELEASED 2500/0/2500/0, REFUNDED 700/0/200/500, partial FUNDED 400/250/150/0; totals deposited 4600, locked 1250, released 2850, returned 500, conserving 4600 = 1250 + 2850 + 500)",
+    );
+  }
+  lines.push(
+    "",
+    "Batch totals (totalDeposited / totalLocked / totalReleased):",
+    ...batchTotals.escrows.map(
+      (row) =>
+        `  ${row.escrowId} (${row.state}): deposited ${row.deposited}, locked ${row.locked}, released ${row.released}, returned ${row.returned}`,
+    ),
+    `  batch of ${batchTotals.escrows.length}: totalDeposited ${batchTotals.totalDeposited}, totalLocked ${batchTotals.totalLocked}, totalReleased ${batchTotals.totalReleased}, returned ${batchTotals.totalReturned} (conservation: deposited ${batchTotals.totalDeposited} = locked ${batchTotals.totalLocked} + released ${batchTotals.totalReleased} + returned ${batchTotals.totalReturned}; terminal escrows hold 0 locked, and the refunded escrow counts only its pre-refund tranche as released)`,
+  );
+
   return {
     escrow,
     report,
@@ -18035,6 +18217,7 @@ export async function runDemo(): Promise<DemoResult> {
     settlementCompleteReadings,
     arbitrationSplitDollarSettlement,
     partialReleasesCentsBatch,
+    batchTotals,
     lines,
   };
 }

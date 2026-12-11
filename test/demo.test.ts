@@ -354,6 +354,7 @@ import {
   DEMO_ARBITRATION_SPLIT_INPUTS,
   DEMO_MINOR_UNIT_CONVERSION_VECTORS,
   DEMO_PARTIAL_RELEASES_CENTS_INPUTS,
+  DEMO_BATCH_TOTALS_INPUTS,
   DEMO_SINGLE_DELIVERY_SCRIPTED_STATUSES,
   DEMO_SINGLE_DELIVERY_URL,
   DEMO_EVENT_ID_HEADER_FANOUT_AT,
@@ -6635,10 +6636,22 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
     ),
   );
   assert.ok(
+    out.includes(
+      "  tranche 3: releasedCents 318900, proFeeCents 15945, netCents 302955, cumulativeReleasedCents 1063000, remainingCents 0 (final tranche clears the locked balance; cumulative never exceeds the gross)",
+    ),
+  );
+  // Batch-totals tail: the closing segment reads a mixed
+  // funded/released/refunded/partial batch through the three
+  // batch total readers.
+  assert.match(
+    out,
+    /Batch totals \(totalDeposited \/ totalLocked \/ totalReleased\):/,
+  );
+  assert.ok(
     out
       .trimEnd()
       .endsWith(
-        "  tranche 3: releasedCents 318900, proFeeCents 15945, netCents 302955, cumulativeReleasedCents 1063000, remainingCents 0 (final tranche clears the locked balance; cumulative never exceeds the gross)",
+        "  batch of 4: totalDeposited 4600, totalLocked 1250, totalReleased 2850, returned 500 (conservation: deposited 4600 = locked 1250 + released 2850 + returned 500; terminal escrows hold 0 locked, and the refunded escrow counts only its pre-refund tranche as released)",
       ),
   );
 });
@@ -14589,18 +14602,19 @@ test("demo shows the arbitration-split + staged partial-releases segment in-proc
     ),
   );
   assert.ok(
-    text
-      .trimEnd()
-      .endsWith(
-        "  tranche 3: releasedCents 318900, proFeeCents 15945, netCents 302955, cumulativeReleasedCents 1063000, remainingCents 0 (final tranche clears the locked balance; cumulative never exceeds the gross)",
-      ),
+    text.includes(
+      "  tranche 3: releasedCents 318900, proFeeCents 15945, netCents 302955, cumulativeReleasedCents 1063000, remainingCents 0 (final tranche clears the locked balance; cumulative never exceeds the gross)",
+    ),
   );
 });
 
 test("demo arbitration-split + staged partial-releases segment is deterministic: two runs print byte-identical lines", async () => {
   const header =
     "Arbitration split + staged partial releases (settleArbitrationSplit / settlePartialReleasesCents):";
-  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const batchHeader =
+    "Batch totals (totalDeposited / totalLocked / totalReleased):";
+  const segment = (ls: string[]) =>
+    ls.slice(ls.indexOf(header) - 1, ls.indexOf(batchHeader) - 1);
   const a = await runDemo();
   const b = await runDemo();
   const segA = segment(a.lines);
@@ -14608,4 +14622,94 @@ test("demo arbitration-split + staged partial-releases segment is deterministic:
   assert.deepEqual(segA, segment(b.lines));
   assert.deepEqual(a.arbitrationSplitDollarSettlement, b.arbitrationSplitDollarSettlement);
   assert.deepEqual(a.partialReleasesCentsBatch, b.partialReleasesCentsBatch);
+});
+
+test("demo shows the batch-totals segment in-process: mixed batch conserves deposited = locked + released + returned", async () => {
+  const { batchTotals, lines } = await runDemo();
+  const text = lines.join("\n");
+
+  assert.deepEqual(DEMO_BATCH_TOTALS_INPUTS, [
+    { id: "DEMO-BATCH-FUNDED", deposit: 1000, tranche: 0 },
+    { id: "DEMO-BATCH-RELEASED", deposit: 2500, tranche: 0 },
+    { id: "DEMO-BATCH-REFUNDED", deposit: 700, tranche: 200 },
+    { id: "DEMO-BATCH-PARTIAL", deposit: 400, tranche: 150 },
+  ]);
+  assert.deepEqual(batchTotals, {
+    escrows: [
+      {
+        escrowId: "DEMO-BATCH-FUNDED",
+        state: "FUNDED",
+        deposited: 1000,
+        locked: 1000,
+        released: 0,
+        returned: 0,
+      },
+      {
+        escrowId: "DEMO-BATCH-RELEASED",
+        state: "RELEASED",
+        deposited: 2500,
+        locked: 0,
+        released: 2500,
+        returned: 0,
+      },
+      {
+        escrowId: "DEMO-BATCH-REFUNDED",
+        state: "REFUNDED",
+        deposited: 700,
+        locked: 0,
+        released: 200,
+        returned: 500,
+      },
+      {
+        escrowId: "DEMO-BATCH-PARTIAL",
+        state: "FUNDED",
+        deposited: 400,
+        locked: 250,
+        released: 150,
+        returned: 0,
+      },
+    ],
+    totalDeposited: 4600,
+    totalLocked: 1250,
+    totalReleased: 2850,
+    totalReturned: 500,
+  });
+  assert.equal(
+    batchTotals.totalDeposited,
+    batchTotals.totalLocked +
+      batchTotals.totalReleased +
+      batchTotals.totalReturned,
+  );
+
+  const header = "Batch totals (totalDeposited / totalLocked / totalReleased):";
+  assert.ok(
+    text.indexOf(header) >
+      text.indexOf(
+        "Arbitration split + staged partial releases (settleArbitrationSplit / settlePartialReleasesCents):",
+      ),
+    "batch-totals segment must follow the split segment",
+  );
+  assert.ok(
+    text.includes(
+      "  DEMO-BATCH-REFUNDED (REFUNDED): deposited 700, locked 0, released 200, returned 500",
+    ),
+  );
+  assert.ok(
+    text
+      .trimEnd()
+      .endsWith(
+        "  batch of 4: totalDeposited 4600, totalLocked 1250, totalReleased 2850, returned 500 (conservation: deposited 4600 = locked 1250 + released 2850 + returned 500; terminal escrows hold 0 locked, and the refunded escrow counts only its pre-refund tranche as released)",
+      ),
+  );
+});
+
+test("demo batch-totals segment is deterministic: two runs print byte-identical lines", async () => {
+  const header = "Batch totals (totalDeposited / totalLocked / totalReleased):";
+  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  assert.equal(segA.length, 7);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(a.batchTotals, b.batchTotals);
 });
