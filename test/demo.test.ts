@@ -351,6 +351,7 @@ import {
   DEMO_REPORTS_NDJSON_AUDIT_KEY,
   DEMO_REPORTS_NDJSON_PARTIAL_RELEASED,
   DEMO_REPORTS_NDJSON_TAMPERED_ERROR,
+  DEMO_MINOR_UNIT_CONVERSION_VECTORS,
   DEMO_SINGLE_DELIVERY_SCRIPTED_STATUSES,
   DEMO_SINGLE_DELIVERY_URL,
   DEMO_EVENT_ID_HEADER_FANOUT_AT,
@@ -6598,10 +6599,27 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
     ),
   );
   assert.ok(
+    out.includes(
+      `  tampered: one flipped MAC character on line 1 -> rejected: "${DEMO_REPORTS_NDJSON_TAMPERED_ERROR}" (a signed import cannot silently accept an edited line)`,
+    ),
+  );
+  // Minor-unit + settlement-completeness tail: the closing
+  // segment round-trips the fixed vectors and prints the
+  // isSettlementComplete truth table.
+  assert.match(
+    out,
+    /Minor-unit conversion \+ settlement completeness \(toMinorUnits \/ fromMinorUnits \/ isSettlementComplete\):/,
+  );
+  assert.ok(
+    out.includes(
+      "  float sum 0.1 + 0.2: amount 0.30000000000000004 -> toMinorUnits(0.30000000000000004) = 30; fromMinorUnits(30) = 0.3 (binary-float dust does not become a 31st cent; round-trip cent-exact)",
+    ),
+  );
+  assert.ok(
     out
       .trimEnd()
       .endsWith(
-        `  tampered: one flipped MAC character on line 1 -> rejected: "${DEMO_REPORTS_NDJSON_TAMPERED_ERROR}" (a signed import cannot silently accept an edited line)`,
+        `  isSettlementComplete(${DEMO_PENDING_ESCROW_ID} FUNDED) = false; with { exact: true } = false (still funded, nothing settled yet)`,
       ),
   );
 });
@@ -14319,18 +14337,19 @@ test("demo shows the settlement-reports NDJSON transport segment in-process: pla
     ),
   );
   assert.ok(
-    text
-      .trimEnd()
-      .endsWith(
-        `  tampered: one flipped MAC character on line 1 -> rejected: "${DEMO_REPORTS_NDJSON_TAMPERED_ERROR}" (a signed import cannot silently accept an edited line)`,
-      ),
+    text.includes(
+      `  tampered: one flipped MAC character on line 1 -> rejected: "${DEMO_REPORTS_NDJSON_TAMPERED_ERROR}" (a signed import cannot silently accept an edited line)`,
+    ),
   );
 });
 
 test("demo settlement-reports NDJSON transport segment is deterministic: two runs print byte-identical lines", async () => {
   const header =
     "Settlement reports NDJSON transport (settlementReportsToNdjson / settlementReportsFromNdjson: ship the day-end batch, plain and keyed):";
-  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const minorHeader =
+    "Minor-unit conversion + settlement completeness (toMinorUnits / fromMinorUnits / isSettlementComplete):";
+  const segment = (ls: string[]) =>
+    ls.slice(ls.indexOf(header) - 1, ls.indexOf(minorHeader) - 1);
   const a = await runDemo();
   const b = await runDemo();
   const segA = segment(a.lines);
@@ -14340,4 +14359,123 @@ test("demo settlement-reports NDJSON transport segment is deterministic: two run
   assert.equal(a.reportsNdjsonKeyedText, b.reportsNdjsonKeyedText);
   assert.deepEqual(a.reportsNdjsonResults, b.reportsNdjsonResults);
   assert.equal(a.reportsNdjsonTamperedError, b.reportsNdjsonTamperedError);
+});
+
+test("demo shows the minor-unit conversion + settlement-completeness segment in-process: cent-exact round-trips, truth table", async () => {
+  const { minorUnitConversions, settlementCompleteReadings, lines } =
+    await runDemo();
+  const text = lines.join("\n");
+
+  // Hand-pinned vectors: whole / cents / negative / float sum.
+  assert.deepEqual(DEMO_MINOR_UNIT_CONVERSION_VECTORS, [
+    {
+      label: "whole amount (golden deposit)",
+      amount: 10630,
+      minorUnits: 1063000,
+      roundTripped: 10630,
+    },
+    {
+      label: "cents amount",
+      amount: 19.99,
+      minorUnits: 1999,
+      roundTripped: 19.99,
+    },
+    {
+      label: "negative amount",
+      amount: -19.99,
+      minorUnits: -1999,
+      roundTripped: -19.99,
+    },
+    {
+      label: "float sum 0.1 + 0.2",
+      amount: 0.1 + 0.2,
+      minorUnits: 30,
+      roundTripped: 0.3,
+    },
+  ]);
+  assert.deepEqual(minorUnitConversions, DEMO_MINOR_UNIT_CONVERSION_VECTORS);
+  assert.equal(minorUnitConversions[3]?.amount, 0.30000000000000004);
+
+  // Hand-pinned truth table: RELEASED / REFUNDED complete,
+  // FUNDED incomplete, exact agreeing on all three.
+  assert.deepEqual(settlementCompleteReadings, [
+    {
+      escrowId: DEMO_ESCROW_ID,
+      state: "RELEASED",
+      complete: true,
+      exactComplete: true,
+    },
+    {
+      escrowId: DEMO_REFUND_ESCROW_ID,
+      state: "REFUNDED",
+      complete: true,
+      exactComplete: true,
+    },
+    {
+      escrowId: DEMO_PENDING_ESCROW_ID,
+      state: "FUNDED",
+      complete: false,
+      exactComplete: false,
+    },
+  ]);
+
+  const header =
+    "Minor-unit conversion + settlement completeness (toMinorUnits / fromMinorUnits / isSettlementComplete):";
+  assert.ok(
+    text.indexOf(header) >
+      text.indexOf(
+        "Settlement reports NDJSON transport (settlementReportsToNdjson / settlementReportsFromNdjson: ship the day-end batch, plain and keyed):",
+      ),
+    "minor-unit segment must follow the NDJSON transport segment",
+  );
+  assert.ok(
+    text.includes(
+      "  whole amount (golden deposit): toMinorUnits(10630) = 1063000; fromMinorUnits(1063000) = 10630 (round-trip cent-exact)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  cents amount: toMinorUnits(19.99) = 1999; fromMinorUnits(1999) = 19.99 (round-trip cent-exact)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  negative amount: toMinorUnits(-19.99) = -1999; fromMinorUnits(-1999) = -19.99 (sign-symmetric mirror of the cents amount, round-trip cent-exact)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  float sum 0.1 + 0.2: amount 0.30000000000000004 -> toMinorUnits(0.30000000000000004) = 30; fromMinorUnits(30) = 0.3 (binary-float dust does not become a 31st cent; round-trip cent-exact)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  isSettlementComplete(${DEMO_ESCROW_ID} RELEASED) = true; with { exact: true } = true (terminal, nothing locked, deposit conserved to the cent)`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  isSettlementComplete(${DEMO_REFUND_ESCROW_ID} REFUNDED) = true; with { exact: true } = true (a full refund is a completed settlement too)`,
+    ),
+  );
+  assert.ok(
+    text
+      .trimEnd()
+      .endsWith(
+        `  isSettlementComplete(${DEMO_PENDING_ESCROW_ID} FUNDED) = false; with { exact: true } = false (still funded, nothing settled yet)`,
+      ),
+  );
+});
+
+test("demo minor-unit conversion + settlement-completeness segment is deterministic: two runs print byte-identical lines", async () => {
+  const header =
+    "Minor-unit conversion + settlement completeness (toMinorUnits / fromMinorUnits / isSettlementComplete):";
+  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  assert.equal(segA.length, 9);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(a.minorUnitConversions, b.minorUnitConversions);
+  assert.deepEqual(a.settlementCompleteReadings, b.settlementCompleteReadings);
 });

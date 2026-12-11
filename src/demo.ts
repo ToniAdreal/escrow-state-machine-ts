@@ -582,6 +582,7 @@ import {
   expireOverdueEscrows,
   exportSignedQuorumSnapshot,
   formatMinorUnits,
+  fromMinorUnits,
   escrowsApproachingDeadline,
   escrowsByActor,
   escrowsByEvent,
@@ -591,6 +592,7 @@ import {
   historyFromNdjson,
   historyToNdjson,
   isOverdue,
+  isSettlementComplete,
   lockedBalanceFromHistory,
   MAX_ACTOR_LENGTH,
   MAX_ESCROW_ID_LENGTH,
@@ -636,6 +638,7 @@ import {
   summarizeSettlementReports,
   transitionTable,
   transitionTableJson,
+  toMinorUnits,
   truncateOutboxError,
   unreconciledSettlements,
   verifyHistoryChain,
@@ -3531,6 +3534,43 @@ export const DEMO_REPORTS_NDJSON_AUDIT_KEY =
 export const DEMO_REPORTS_NDJSON_PARTIAL_RELEASED = 4252;
 export const DEMO_REPORTS_NDJSON_TAMPERED_ERROR =
   "invalid ndjson: line 1: mac mismatch";
+
+/**
+ * Minor-unit conversion vectors (backlog #1674): fixed amounts
+ * round-tripped through `toMinorUnits` / `fromMinorUnits` in the
+ * closing segment — a whole amount (the golden 10,630 deposit), a
+ * cents amount, its negative mirror (the converter is
+ * sign-symmetric), and the classic float sum `0.1 + 0.2`
+ * (0.30000000000000004), whose binary-float dust must not become a
+ * 31st cent. `minorUnits` and `roundTripped` are hand-pinned; the
+ * segment throws if either direction drifts.
+ */
+export const DEMO_MINOR_UNIT_CONVERSION_VECTORS: ReadonlyArray<{
+  label: string;
+  amount: number;
+  minorUnits: number;
+  roundTripped: number;
+}> = [
+  {
+    label: "whole amount (golden deposit)",
+    amount: 10630,
+    minorUnits: 1063000,
+    roundTripped: 10630,
+  },
+  { label: "cents amount", amount: 19.99, minorUnits: 1999, roundTripped: 19.99 },
+  {
+    label: "negative amount",
+    amount: -19.99,
+    minorUnits: -1999,
+    roundTripped: -19.99,
+  },
+  {
+    label: "float sum 0.1 + 0.2",
+    amount: 0.1 + 0.2,
+    minorUnits: 30,
+    roundTripped: 0.3,
+  },
+];
 
 export interface DemoResult {
   escrow: Escrow;
@@ -6707,6 +6747,31 @@ export interface DemoResult {
    * line 1: {@link DEMO_REPORTS_NDJSON_TAMPERED_ERROR}.
    */
   reportsNdjsonTamperedError: string;
+  /**
+   * The minor-unit conversion segment's round-trips, in printed
+   * order: whole 10630 -> 1063000 -> 10630, cents 19.99 -> 1999
+   * -> 19.99, negative -19.99 -> -1999 -> -19.99, and the float
+   * sum 0.1 + 0.2 (0.30000000000000004) -> 30 -> 0.3, each
+   * cent-exact on re-conversion.
+   */
+  minorUnitConversions: Array<{
+    label: string;
+    amount: number;
+    minorUnits: number;
+    roundTripped: number;
+  }>;
+  /**
+   * The `isSettlementComplete` truth table, in printed order:
+   * the main RELEASED escrow and the REFUNDED refund escrow read
+   * complete (default and `{ exact: true }`), the still-FUNDED
+   * pending escrow reads incomplete under both.
+   */
+  settlementCompleteReadings: Array<{
+    escrowId: string;
+    state: EscrowState;
+    complete: boolean;
+    exactComplete: boolean;
+  }>;
   lines: string[];
 }
 
@@ -17277,6 +17342,81 @@ export async function runDemo(): Promise<DemoResult> {
     `  tampered: one flipped MAC character on line 1 -> rejected: "${reportsNdjsonTamperedError}" (a signed import cannot silently accept an edited line)`,
   );
 
+  // --- Minor-unit conversion + settlement completeness (final closing) ---
+  // The amount-strings segment above parses text into cents; this
+  // segment covers the numeric direction callers holding a float
+  // amount use: `toMinorUnits` / `fromMinorUnits` round-tripped
+  // on fixed vectors (whole, cents, negative mirror, and the
+  // 0.1 + 0.2 float sum whose dust must not become a 31st cent),
+  // each re-converted to prove the round-trip is cent-exact.
+  // It then reads `isSettlementComplete` on three escrows the
+  // demo already drove — RELEASED, REFUNDED, and still FUNDED —
+  // under both the default predicate and `{ exact: true }`, so
+  // the truth table is printed from real histories, not asserted
+  // in prose.
+  const minorUnitConversions = DEMO_MINOR_UNIT_CONVERSION_VECTORS.map(
+    ({ label, amount, minorUnits, roundTripped }) => {
+      const converted = toMinorUnits(amount);
+      const back = fromMinorUnits(converted);
+      if (
+        converted !== minorUnits ||
+        back !== roundTripped ||
+        toMinorUnits(back) !== minorUnits
+      ) {
+        throw new Error(
+          `demo fixture broken: minor-unit conversion vector ${label} drifted (toMinorUnits(${amount}) = ${converted}, expected ${minorUnits}; fromMinorUnits(${converted}) = ${back}, expected ${roundTripped}; round-trip must re-convert cent-exact)`,
+        );
+      }
+      return { label, amount, minorUnits: converted, roundTripped: back };
+    },
+  );
+  const settlementCompleteReadings = [
+    escrow,
+    refundEscrow,
+    pendingEscrow,
+  ].map((candidate) => ({
+    escrowId: candidate.id,
+    state: candidate.state,
+    complete: isSettlementComplete(candidate),
+    exactComplete: isSettlementComplete(candidate, { exact: true }),
+  }));
+  if (
+    minorUnitConversions.length !== 4 ||
+    minorUnitConversions[0]?.minorUnits !== 1063000 ||
+    minorUnitConversions[1]?.minorUnits !== 1999 ||
+    minorUnitConversions[2]?.minorUnits !== -1999 ||
+    minorUnitConversions[3]?.amount !== 0.1 + 0.2 ||
+    minorUnitConversions[3]?.minorUnits !== 30 ||
+    minorUnitConversions[3]?.roundTripped !== 0.3 ||
+    settlementCompleteReadings.length !== 3 ||
+    settlementCompleteReadings[0]?.escrowId !== DEMO_ESCROW_ID ||
+    settlementCompleteReadings[0]?.state !== "RELEASED" ||
+    settlementCompleteReadings[0]?.complete !== true ||
+    settlementCompleteReadings[0]?.exactComplete !== true ||
+    settlementCompleteReadings[1]?.escrowId !== DEMO_REFUND_ESCROW_ID ||
+    settlementCompleteReadings[1]?.state !== "REFUNDED" ||
+    settlementCompleteReadings[1]?.complete !== true ||
+    settlementCompleteReadings[1]?.exactComplete !== true ||
+    settlementCompleteReadings[2]?.escrowId !== DEMO_PENDING_ESCROW_ID ||
+    settlementCompleteReadings[2]?.state !== "FUNDED" ||
+    settlementCompleteReadings[2]?.complete !== false ||
+    settlementCompleteReadings[2]?.exactComplete !== false
+  ) {
+    throw new Error(
+      "demo fixture broken: minor-unit conversion + settlement-completeness segment does not match the pinned shape (10630 -> 1063000 -> 10630; 19.99 -> 1999 -> 19.99; -19.99 -> -1999 -> -19.99; 0.1 + 0.2 -> 30 -> 0.3, each cent-exact; isSettlementComplete RELEASED true, REFUNDED true, FUNDED false, exact agreeing on all three)",
+    );
+  }
+  lines.push(
+    "",
+    "Minor-unit conversion + settlement completeness (toMinorUnits / fromMinorUnits / isSettlementComplete):",
+    `  whole amount (golden deposit): toMinorUnits(${minorUnitConversions[0]!.amount}) = ${minorUnitConversions[0]!.minorUnits}; fromMinorUnits(${minorUnitConversions[0]!.minorUnits}) = ${minorUnitConversions[0]!.roundTripped} (round-trip cent-exact)`,
+    `  cents amount: toMinorUnits(${minorUnitConversions[1]!.amount}) = ${minorUnitConversions[1]!.minorUnits}; fromMinorUnits(${minorUnitConversions[1]!.minorUnits}) = ${minorUnitConversions[1]!.roundTripped} (round-trip cent-exact)`,
+    `  negative amount: toMinorUnits(${minorUnitConversions[2]!.amount}) = ${minorUnitConversions[2]!.minorUnits}; fromMinorUnits(${minorUnitConversions[2]!.minorUnits}) = ${minorUnitConversions[2]!.roundTripped} (sign-symmetric mirror of the cents amount, round-trip cent-exact)`,
+    `  float sum 0.1 + 0.2: amount ${minorUnitConversions[3]!.amount} -> toMinorUnits(${minorUnitConversions[3]!.amount}) = ${minorUnitConversions[3]!.minorUnits}; fromMinorUnits(${minorUnitConversions[3]!.minorUnits}) = ${minorUnitConversions[3]!.roundTripped} (binary-float dust does not become a 31st cent; round-trip cent-exact)`,
+    `  isSettlementComplete(${settlementCompleteReadings[0]!.escrowId} ${settlementCompleteReadings[0]!.state}) = ${settlementCompleteReadings[0]!.complete}; with { exact: true } = ${settlementCompleteReadings[0]!.exactComplete} (terminal, nothing locked, deposit conserved to the cent)`,
+    `  isSettlementComplete(${settlementCompleteReadings[1]!.escrowId} ${settlementCompleteReadings[1]!.state}) = ${settlementCompleteReadings[1]!.complete}; with { exact: true } = ${settlementCompleteReadings[1]!.exactComplete} (a full refund is a completed settlement too)`,
+    `  isSettlementComplete(${settlementCompleteReadings[2]!.escrowId} ${settlementCompleteReadings[2]!.state}) = ${settlementCompleteReadings[2]!.complete}; with { exact: true } = ${settlementCompleteReadings[2]!.exactComplete} (still funded, nothing settled yet)`,
+  );
 
   return {
     escrow,
@@ -17776,6 +17916,8 @@ export async function runDemo(): Promise<DemoResult> {
     reportsNdjsonKeyedText,
     reportsNdjsonKeyedImported,
     reportsNdjsonTamperedError,
+    minorUnitConversions,
+    settlementCompleteReadings,
     lines,
   };
 }
