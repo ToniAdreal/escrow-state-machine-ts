@@ -626,6 +626,7 @@ import {
   settleRelease,
   settleReleaseCents,
   settlementAging,
+  settlementPosition,
   staleEscrows,
   stateAtFromHistory,
   stateDiagram,
@@ -673,6 +674,7 @@ import {
   type SettlementEventDedupeStats,
   type SettlementWebhookOutboxEntry,
   type SettlementWebhookOutboxRetrySummary,
+  type SettlementPosition,
   type SettlementReport,
   type SettlementReportCsv,
   type SettlementReportDiff,
@@ -3492,6 +3494,25 @@ export const DEMO_ROLE_POLICY_SUBMIT_AT = "2026-04-07T09:05:00.000Z";
 export const DEMO_ROLE_POLICY_VERIFY_AT = "2026-04-07T09:10:00.000Z";
 export const DEMO_ROLE_POLICY_DISPUTE_AT = "2026-04-07T09:15:00.000Z";
 export const DEMO_ROLE_POLICY_ARBITRATE_AT = "2026-04-07T09:20:00.000Z";
+
+/**
+ * Settlement-position fixtures (backlog #1665): three escrows
+ * mirroring the bench `settlementPosition` fixture (#1644) — a
+ * funded-only escrow, one after a 4,000 PARTIAL_RELEASE tranche,
+ * and a fully RELEASED one, all on the golden 10,630 deposit
+ * under fixed literal timestamps on 2026-04-08, so the closing
+ * segment prints byte-identically on every run.
+ */
+export const DEMO_SETTLEMENT_POSITION_FUNDED_ID = "DEMO-ESC-SP-FUNDED";
+export const DEMO_SETTLEMENT_POSITION_PARTIAL_ID = "DEMO-ESC-SP-PARTIAL";
+export const DEMO_SETTLEMENT_POSITION_RELEASED_ID = "DEMO-ESC-SP-RELEASED";
+export const DEMO_SETTLEMENT_POSITION_FUND_AMOUNT = 10630;
+export const DEMO_SETTLEMENT_POSITION_PARTIAL_AMOUNT = 4000;
+export const DEMO_SETTLEMENT_POSITION_FUND_AT = "2026-04-08T09:00:00.000Z";
+export const DEMO_SETTLEMENT_POSITION_PARTIAL_AT = "2026-04-08T09:05:00.000Z";
+export const DEMO_SETTLEMENT_POSITION_SUBMIT_AT = "2026-04-08T09:10:00.000Z";
+export const DEMO_SETTLEMENT_POSITION_VERIFY_AT = "2026-04-08T09:15:00.000Z";
+export const DEMO_SETTLEMENT_POSITION_RELEASE_AT = "2026-04-08T09:20:00.000Z";
 
 export interface DemoResult {
   escrow: Escrow;
@@ -6609,6 +6630,42 @@ export interface DemoResult {
    * entries, the pre-policy behavior unchanged.
    */
   rolePolicyDefaultEscrow: Escrow;
+  /**
+   * The settlement-position segment's funded-only escrow
+   * ({@link DEMO_SETTLEMENT_POSITION_FUNDED_ID}): FUNDED after
+   * the golden 10,630 deposit, never settled.
+   */
+  settlementPositionFundedEscrow: Escrow;
+  /**
+   * The segment's partially-released escrow
+   * ({@link DEMO_SETTLEMENT_POSITION_PARTIAL_ID}): still FUNDED
+   * after one 4,000 PARTIAL_RELEASE tranche.
+   */
+  settlementPositionPartialEscrow: Escrow;
+  /**
+   * The segment's released escrow
+   * ({@link DEMO_SETTLEMENT_POSITION_RELEASED_ID}): RELEASED
+   * after the full milestone round trip.
+   */
+  settlementPositionReleasedEscrow: Escrow;
+  /**
+   * `settlementPosition` of the funded-only escrow:
+   * `{ funded: 10630, released: 0, locked: 10630 }`.
+   */
+  settlementPositionFunded: SettlementPosition;
+  /**
+   * `settlementPosition` of the partially-released escrow:
+   * `{ funded: 10630, released: 4000, locked: 6630 }` — before
+   * any terminal event the triple adds up.
+   */
+  settlementPositionPartial: SettlementPosition;
+  /**
+   * `settlementPosition` of the released escrow:
+   * `{ funded: 10630, released: 0, locked: 0 }` — the terminal
+   * leg is not a tranche, so after settlement the triple does
+   * not add up; read `locked`, not `funded - released`.
+   */
+  settlementPositionReleased: SettlementPosition;
   lines: string[];
 }
 
@@ -16965,6 +17022,101 @@ export async function runDemo(): Promise<DemoResult> {
     `  no policy, no check (${DEMO_ROLE_POLICY_DEFAULT_ESCROW_ID}): an escrow constructed without rolePolicy is driven FUND -> SUBMIT_MILESTONE -> VERIFY_PASS -> DISPUTE -> ARBITRATE_RELEASE with no actor at all -> RELEASED, history entries: ${rolePolicyDefaultHistoryLength} (omitting the policy preserves the exact pre-policy behavior — no event requires an actor anywhere)`,
   );
 
+  // --- Settlement position: settlementPosition funded/released/locked triple (final closing) ---
+  // Three escrows on the golden 10,630 deposit mirror the bench
+  // fixture (#1644): funded-only, one 4,000 PARTIAL_RELEASE
+  // tranche, and fully RELEASED. The triples are hand-pinned
+  // from settlementPosition's documented semantics, including
+  // the terminal non-additivity the README warns about.
+  const settlementPositionFundedEscrow = new Escrow(
+    DEMO_SETTLEMENT_POSITION_FUNDED_ID,
+  );
+  settlementPositionFundedEscrow.dispatch(
+    "FUND",
+    "Deposit locked (wire received)",
+    DEMO_SETTLEMENT_POSITION_FUND_AMOUNT,
+    { at: DEMO_SETTLEMENT_POSITION_FUND_AT },
+  );
+  const settlementPositionPartialEscrow = new Escrow(
+    DEMO_SETTLEMENT_POSITION_PARTIAL_ID,
+  );
+  settlementPositionPartialEscrow.dispatch(
+    "FUND",
+    "Deposit locked (wire received)",
+    DEMO_SETTLEMENT_POSITION_FUND_AMOUNT,
+    { at: DEMO_SETTLEMENT_POSITION_FUND_AT },
+  );
+  settlementPositionPartialEscrow.dispatch(
+    "PARTIAL_RELEASE",
+    "First tranche released",
+    DEMO_SETTLEMENT_POSITION_PARTIAL_AMOUNT,
+    { at: DEMO_SETTLEMENT_POSITION_PARTIAL_AT },
+  );
+  const settlementPositionReleasedEscrow = new Escrow(
+    DEMO_SETTLEMENT_POSITION_RELEASED_ID,
+  );
+  settlementPositionReleasedEscrow.dispatch(
+    "FUND",
+    "Deposit locked (wire received)",
+    DEMO_SETTLEMENT_POSITION_FUND_AMOUNT,
+    { at: DEMO_SETTLEMENT_POSITION_FUND_AT },
+  );
+  settlementPositionReleasedEscrow.dispatch(
+    "SUBMIT_MILESTONE",
+    "Milestone 1 delivered",
+    undefined,
+    { at: DEMO_SETTLEMENT_POSITION_SUBMIT_AT },
+  );
+  settlementPositionReleasedEscrow.dispatch(
+    "VERIFY_PASS",
+    "Milestone 1 verified",
+    undefined,
+    { at: DEMO_SETTLEMENT_POSITION_VERIFY_AT },
+  );
+  settlementPositionReleasedEscrow.dispatch(
+    "RELEASE",
+    "Funds released to creator",
+    undefined,
+    { at: DEMO_SETTLEMENT_POSITION_RELEASE_AT },
+  );
+  const settlementPositionFunded = settlementPosition(
+    settlementPositionFundedEscrow,
+  );
+  const settlementPositionPartial = settlementPosition(
+    settlementPositionPartialEscrow,
+  );
+  const settlementPositionReleased = settlementPosition(
+    settlementPositionReleasedEscrow,
+  );
+  if (
+    settlementPositionFundedEscrow.state !== "FUNDED" ||
+    settlementPositionFundedEscrow.history.length !== 1 ||
+    settlementPositionPartialEscrow.state !== "FUNDED" ||
+    settlementPositionPartialEscrow.history.length !== 2 ||
+    settlementPositionReleasedEscrow.state !== "RELEASED" ||
+    settlementPositionReleasedEscrow.history.length !== 4 ||
+    settlementPositionFunded.funded !== 10630 ||
+    settlementPositionFunded.released !== 0 ||
+    settlementPositionFunded.locked !== 10630 ||
+    settlementPositionPartial.funded !== 10630 ||
+    settlementPositionPartial.released !== 4000 ||
+    settlementPositionPartial.locked !== 6630 ||
+    settlementPositionReleased.funded !== 10630 ||
+    settlementPositionReleased.released !== 0 ||
+    settlementPositionReleased.locked !== 0
+  ) {
+    throw new Error(
+      "demo fixture broken: settlementPosition triples do not match the hand-pinned contract (funded-only { funded: 10630, released: 0, locked: 10630 }, partially released { funded: 10630, released: 4000, locked: 6630 }, released { funded: 10630, released: 0, locked: 0 } — the terminal leg is not a tranche)",
+    );
+  }
+  lines.push(
+    "",
+    "Settlement position (settlementPosition: the funded / released / locked triple for one escrow):",
+    `  funded (${DEMO_SETTLEMENT_POSITION_FUNDED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} at ${DEMO_SETTLEMENT_POSITION_FUND_AT} -> FUNDED, settlementPosition -> { funded: ${settlementPositionFunded.funded}, released: ${settlementPositionFunded.released}, locked: ${settlementPositionFunded.locked} } (nothing released yet, so funded = released + locked)`,
+    `  partially released (${DEMO_SETTLEMENT_POSITION_PARTIAL_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT}, then PARTIAL_RELEASE ${DEMO_SETTLEMENT_POSITION_PARTIAL_AMOUNT} at ${DEMO_SETTLEMENT_POSITION_PARTIAL_AT} -> still FUNDED, settlementPosition -> { funded: ${settlementPositionPartial.funded}, released: ${settlementPositionPartial.released}, locked: ${settlementPositionPartial.locked} } (before any terminal event the triple adds up)`,
+    `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: ${settlementPositionReleased.funded}, released: ${settlementPositionReleased.released}, locked: ${settlementPositionReleased.locked} } (the terminal leg is not a tranche, so after settlement the triple does not add up — read locked, not funded - released)`,
+  );
+
   return {
     escrow,
     report,
@@ -17451,6 +17603,12 @@ export async function runDemo(): Promise<DemoResult> {
     rolePolicyStateAfterArbitrateRejects,
     rolePolicyHistoryLengthAfterArbitrateRejects,
     rolePolicyDefaultEscrow,
+    settlementPositionFundedEscrow,
+    settlementPositionPartialEscrow,
+    settlementPositionReleasedEscrow,
+    settlementPositionFunded,
+    settlementPositionPartial,
+    settlementPositionReleased,
     lines,
   };
 }

@@ -16,6 +16,10 @@ version changes.
 
 ## [Unreleased]
 
+### Added
+
+- Demo settlement-position segment (2026-12-11, backlog #1665): the demo now closes by printing `settlementPosition` triples for three escrows on the golden 10,630 deposit — funded-only `{ funded: 10630, released: 0, locked: 10630 }`, after a 4,000 PARTIAL_RELEASE tranche `{ funded: 10630, released: 4000, locked: 6630 }`, and fully RELEASED `{ funded: 10630, released: 0, locked: 0 }`, pinning the terminal non-additivity (the terminal leg is not a tranche; read `locked`, not `funded - released`). Readings are exposed on `DemoResult` (`settlementPositionFunded` / `settlementPositionPartial` / `settlementPositionReleased` plus the three escrows); two new demo tests pin the triples, exact lines, order, and double-run determinism. Test counts 3539 -> 3541; README demo narrative and test counts synced.
+
 ### Documentation
 
 - SECURITY.md now states that split amounts are caller-asserted, not quorum-endorsed (2026-12-03, backlog #1554): `QuorumStatementScope` binds only the escrow id and the outcome (`"split"`) — it has no amount field — so a quorum scoped to a split endorses the outcome "split" and never a particular division, and `dispatchArbitration(..., { split })` forwards `opts.split` verbatim, checking only that the two shares sum exactly to the still-locked balance; a caller with dispatch rights can therefore take a quorum that voted "split" and settle 99/1. `buildSettlementReport` likewise trusts the `splitCents` on the `ARBITRATE_SPLIT` entry — its sum check is an arithmetic guardrail, not an endorsement of the division — so the division must be obtained from the arbitration decision record out of band before dispatching, and a balanced report must never be read as approval of the split. Three new tests (`test/splitAmountsCallerAsserted.test.ts`: a split-scoped quorum dispatches 99/1, the same quorum shape dispatches 1/99 as readily, and the report accepts 50/50 legs summing to the locked remainder). No `src/` change: the tests pin by-design behavior. Test counts 3230 -> 3233; README arbitration section mirrors the note.

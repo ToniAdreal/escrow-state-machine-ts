@@ -340,6 +340,14 @@ import {
   DEMO_ROLE_POLICY_FUND_AT,
   DEMO_ROLE_POLICY_SUBMIT_AT,
   DEMO_ROLE_POLICY_VERIFY_AT,
+  DEMO_SETTLEMENT_POSITION_FUND_AMOUNT,
+  DEMO_SETTLEMENT_POSITION_FUND_AT,
+  DEMO_SETTLEMENT_POSITION_FUNDED_ID,
+  DEMO_SETTLEMENT_POSITION_PARTIAL_AMOUNT,
+  DEMO_SETTLEMENT_POSITION_PARTIAL_AT,
+  DEMO_SETTLEMENT_POSITION_PARTIAL_ID,
+  DEMO_SETTLEMENT_POSITION_RELEASE_AT,
+  DEMO_SETTLEMENT_POSITION_RELEASED_ID,
   DEMO_SINGLE_DELIVERY_SCRIPTED_STATUSES,
   DEMO_SINGLE_DELIVERY_URL,
   DEMO_EVENT_ID_HEADER_FANOUT_AT,
@@ -6547,10 +6555,33 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
     ),
   );
   assert.ok(
+    out.includes(
+      `  no policy, no check (${DEMO_ROLE_POLICY_DEFAULT_ESCROW_ID}): an escrow constructed without rolePolicy is driven FUND -> SUBMIT_MILESTONE -> VERIFY_PASS -> DISPUTE -> ARBITRATE_RELEASE with no actor at all -> RELEASED, history entries: 5 (omitting the policy preserves the exact pre-policy behavior — no event requires an actor anywhere)`,
+    ),
+  );
+  // Settlement-position tail: the closing segment prints the
+  // funded / released / locked triple for funded-only,
+  // partially-released, and released escrows, including the
+  // terminal non-additivity.
+  assert.match(
+    out,
+    /Settlement position \(settlementPosition: the funded \/ released \/ locked triple for one escrow\):/,
+  );
+  assert.ok(
+    out.includes(
+      `  funded (${DEMO_SETTLEMENT_POSITION_FUNDED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} at ${DEMO_SETTLEMENT_POSITION_FUND_AT} -> FUNDED, settlementPosition -> { funded: 10630, released: 0, locked: 10630 } (nothing released yet, so funded = released + locked)`,
+    ),
+  );
+  assert.ok(
+    out.includes(
+      `  partially released (${DEMO_SETTLEMENT_POSITION_PARTIAL_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT}, then PARTIAL_RELEASE ${DEMO_SETTLEMENT_POSITION_PARTIAL_AMOUNT} at ${DEMO_SETTLEMENT_POSITION_PARTIAL_AT} -> still FUNDED, settlementPosition -> { funded: 10630, released: 4000, locked: 6630 } (before any terminal event the triple adds up)`,
+    ),
+  );
+  assert.ok(
     out
       .trimEnd()
       .endsWith(
-        `  no policy, no check (${DEMO_ROLE_POLICY_DEFAULT_ESCROW_ID}): an escrow constructed without rolePolicy is driven FUND -> SUBMIT_MILESTONE -> VERIFY_PASS -> DISPUTE -> ARBITRATE_RELEASE with no actor at all -> RELEASED, history entries: 5 (omitting the policy preserves the exact pre-policy behavior — no event requires an actor anywhere)`,
+        `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: 10630, released: 0, locked: 0 } (the terminal leg is not a tranche, so after settlement the triple does not add up — read locked, not funded - released)`,
       ),
   );
 });
@@ -14043,9 +14074,13 @@ test("demo shows the event-level RBAC segment in-process: allowlisted actors adv
 test("demo event-level RBAC segment is deterministic: two runs print byte-identical rolePolicy lines", async () => {
   const header =
     "Event-level RBAC (rolePolicy gates covered events to the listed actors):";
-  // The RBAC section is the demo's last section, so it runs
-  // from the blank line before its header to the end.
-  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const positionHeader =
+    "Settlement position (settlementPosition: the funded / released / locked triple for one escrow):";
+  // The RBAC section is followed by the settlement-position
+  // section, so it runs from the blank line before its header
+  // to the blank line before that header.
+  const segment = (ls: string[]) =>
+    ls.slice(ls.indexOf(header) - 1, ls.indexOf(positionHeader) - 1);
   const a = await runDemo();
   const b = await runDemo();
   // Blank + header + policy-escrow + FUND-rejects + DISPUTE-rejects
@@ -14083,5 +14118,98 @@ test("demo event-level RBAC segment is deterministic: two runs print byte-identi
   assert.deepEqual(
     a.rolePolicyDefaultEscrow.history,
     b.rolePolicyDefaultEscrow.history,
+  );
+});
+
+test("demo shows the settlement-position segment in-process: funded, partially-released, and released triples", async () => {
+  const {
+    settlementPositionFundedEscrow,
+    settlementPositionPartialEscrow,
+    settlementPositionReleasedEscrow,
+    settlementPositionFunded,
+    settlementPositionPartial,
+    settlementPositionReleased,
+    lines,
+  } = await runDemo();
+  const text = lines.join("\n");
+
+  // Hand-pinned fixtures and triples, mirroring the bench
+  // settlementPosition fixture (#1644).
+  assert.equal(DEMO_SETTLEMENT_POSITION_FUND_AMOUNT, 10630);
+  assert.equal(DEMO_SETTLEMENT_POSITION_PARTIAL_AMOUNT, 4000);
+  assert.equal(settlementPositionFundedEscrow.id, DEMO_SETTLEMENT_POSITION_FUNDED_ID);
+  assert.equal(settlementPositionFundedEscrow.state, "FUNDED");
+  assert.equal(settlementPositionFundedEscrow.history.length, 1);
+  assert.deepEqual(settlementPositionFunded, {
+    funded: 10630,
+    released: 0,
+    locked: 10630,
+  });
+  assert.equal(settlementPositionPartialEscrow.id, DEMO_SETTLEMENT_POSITION_PARTIAL_ID);
+  assert.equal(settlementPositionPartialEscrow.state, "FUNDED");
+  assert.equal(settlementPositionPartialEscrow.history.length, 2);
+  assert.deepEqual(settlementPositionPartial, {
+    funded: 10630,
+    released: 4000,
+    locked: 6630,
+  });
+  assert.equal(
+    settlementPositionPartial.funded,
+    settlementPositionPartial.released + settlementPositionPartial.locked,
+  );
+  assert.equal(settlementPositionReleasedEscrow.id, DEMO_SETTLEMENT_POSITION_RELEASED_ID);
+  assert.equal(settlementPositionReleasedEscrow.state, "RELEASED");
+  assert.equal(settlementPositionReleasedEscrow.history.length, 4);
+  // Terminal non-additivity: locked 0 and released 0 after the
+  // terminal leg, which is not a tranche.
+  assert.deepEqual(settlementPositionReleased, {
+    funded: 10630,
+    released: 0,
+    locked: 0,
+  });
+
+  const header =
+    "Settlement position (settlementPosition: the funded / released / locked triple for one escrow):";
+  assert.ok(
+    text.indexOf(header) >
+      text.indexOf(
+        "Event-level RBAC (rolePolicy gates covered events to the listed actors):",
+      ),
+    "settlement-position segment must follow the event-level RBAC segment",
+  );
+  assert.ok(
+    text.includes(
+      `  funded (${DEMO_SETTLEMENT_POSITION_FUNDED_ID}): FUND 10630 at ${DEMO_SETTLEMENT_POSITION_FUND_AT} -> FUNDED, settlementPosition -> { funded: 10630, released: 0, locked: 10630 } (nothing released yet, so funded = released + locked)`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      `  partially released (${DEMO_SETTLEMENT_POSITION_PARTIAL_ID}): FUND 10630, then PARTIAL_RELEASE 4000 at ${DEMO_SETTLEMENT_POSITION_PARTIAL_AT} -> still FUNDED, settlementPosition -> { funded: 10630, released: 4000, locked: 6630 } (before any terminal event the triple adds up)`,
+    ),
+  );
+  assert.ok(
+    text
+      .trimEnd()
+      .endsWith(
+        `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND 10630 -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: 10630, released: 0, locked: 0 } (the terminal leg is not a tranche, so after settlement the triple does not add up — read locked, not funded - released)`,
+      ),
+  );
+});
+
+test("demo settlement-position segment is deterministic: two runs print byte-identical lines", async () => {
+  const header =
+    "Settlement position (settlementPosition: the funded / released / locked triple for one escrow):";
+  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  assert.equal(segA.length, 5);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(a.settlementPositionFunded, b.settlementPositionFunded);
+  assert.deepEqual(a.settlementPositionPartial, b.settlementPositionPartial);
+  assert.deepEqual(a.settlementPositionReleased, b.settlementPositionReleased);
+  assert.deepEqual(
+    a.settlementPositionReleasedEscrow.history,
+    b.settlementPositionReleasedEscrow.history,
   );
 });
