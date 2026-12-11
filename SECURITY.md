@@ -484,6 +484,28 @@ histories the summary claims to summarize, and — unlike the snapshot
 envelopes — it carries no expiry, so a stale but correctly-signed
 summary still imports; freshness stays the caller's job.
 
+The summary CSV gets the same treatment as a trailer line:
+`renderSettlementReportsSummaryCsv(summary, { auditKey })` appends
+`#mac:v1:<hex>` after the last table row — an HMAC-SHA256 over the
+domain-separated input `settlement-reports-summary-csv:v1\n` plus
+the plain CSV text, compared in constant time, the key never
+written into the text — and
+`parseSettlementReportsSummaryCsv(text, { auditKey })` verifies the
+MAC (after normalizing the BOM / CRLF / trailing-blank transport
+noise the plain parser tolerates) before any CSV parsing, so a
+correctly-signed but arithmetically wrong table still reports the
+arithmetic error. The domain tag is distinct from the
+single-report CSV tag (`settlement-report-csv:v1`), so a trailer
+minted for one document kind never verifies as another. This
+closes the gap the plain summary CSV leaves open: a hand-edited
+reconciliation table whose rows still add up passes the structural
+import, so without the trailer a rewritten batch total could still
+import; with it, any such rewrite fails closed. The two forms
+never accept each other, so a signed import cannot silently
+downgrade to the unkeyed form. The MAC authenticates the CSV text
+only: it does not re-verify the audit histories the summary claims
+to summarize, and it carries no expiry.
+
 Outbox snapshots get the same treatment:
 `SettlementWebhookOutbox.exportSignedSnapshot(secret)` wraps the
 unsigned `{ v: 1, entries }` snapshot in an HMAC-SHA256 envelope

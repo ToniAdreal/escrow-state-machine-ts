@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3566 tests, all local
+npm test   # 3589 tests, all local
 ```
 
 ## Quickstart
@@ -2394,6 +2394,23 @@ fail closed, and the two forms never accept each other, so a signed
 import cannot silently downgrade to the unkeyed form. The MAC
 authenticates the document only: it still does not re-verify the
 audit histories, and the key itself is never written into the text.
+The CSV form has the same keyed mode as a trailer line: pass
+`{ auditKey }` to `renderSettlementReportsSummaryCsv` /
+`parseSettlementReportsSummaryCsv` and a `#mac:v1:<hex>` line is
+appended after the last table row — an HMAC-SHA256 over the
+domain-separated input `settlement-reports-summary-csv:v1\n` plus
+the plain CSV text, the same trailer shape as the keyed
+single-report CSV, with a distinct domain tag so a trailer minted
+for one document kind never verifies as another. The plain rows
+stay byte-identical; the parser normalizes the BOM / CRLF /
+trailing-blank transport noise, compares the MAC in constant time
+before any CSV parsing, and only then runs the structural and
+arithmetic checks, so a correctly-signed but arithmetically wrong
+table still fails arithmetic. A wrong key, a tampered total or MAC,
+a missing trailer, or a non-`v1` trailer all fail closed, and the
+two forms never accept each other. The MAC authenticates the CSV
+text only: it does not re-verify the audit histories, carries no
+expiry, and the key is never written into the text.
 
 Against an external payment ledger, `reconcileSettlements(reports, ledger)`
 pairs reports with ledger rows by `escrowId` and returns five groups —
@@ -2781,7 +2798,7 @@ into the text.
 
 ## Reproducibility
 
-`npm test` runs 3566 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3589 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
