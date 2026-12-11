@@ -627,6 +627,8 @@ import {
   settleReleaseCents,
   settlementAging,
   settlementPosition,
+  settlementReportsFromNdjson,
+  settlementReportsToNdjson,
   staleEscrows,
   stateAtFromHistory,
   stateDiagram,
@@ -3513,6 +3515,22 @@ export const DEMO_SETTLEMENT_POSITION_PARTIAL_AT = "2026-04-08T09:05:00.000Z";
 export const DEMO_SETTLEMENT_POSITION_SUBMIT_AT = "2026-04-08T09:10:00.000Z";
 export const DEMO_SETTLEMENT_POSITION_VERIFY_AT = "2026-04-08T09:15:00.000Z";
 export const DEMO_SETTLEMENT_POSITION_RELEASE_AT = "2026-04-08T09:20:00.000Z";
+
+/**
+ * Settlement-reports NDJSON transport fixtures (backlog #1671): the
+ * closing segment ships a three-entry batch — the main released
+ * escrow, the partial-release report escrow reported on its 4,252
+ * tranche, and the still-FUNDED pending escrow as the per-entry
+ * error — as plain NDJSON and again in the keyed (per-line HMAC)
+ * form under this fixed demo-only audit key (printed in the
+ * source, NOT a real credential), then flips one character of the
+ * first keyed line's MAC and pins the rejection verbatim.
+ */
+export const DEMO_REPORTS_NDJSON_AUDIT_KEY =
+  "demo-reports-ndjson-audit-key-001";
+export const DEMO_REPORTS_NDJSON_PARTIAL_RELEASED = 4252;
+export const DEMO_REPORTS_NDJSON_TAMPERED_ERROR =
+  "invalid ndjson: line 1: mac mismatch";
 
 export interface DemoResult {
   escrow: Escrow;
@@ -6666,6 +6684,29 @@ export interface DemoResult {
    * not add up; read `locked`, not `funded - released`.
    */
   settlementPositionReleased: SettlementPosition;
+  /**
+   * The NDJSON transport segment's batch: released report,
+   * partially-released report (remaining 6378), and the pending
+   * escrow's per-entry error, in that order.
+   */
+  reportsNdjsonResults: SettlementReportResult[];
+  /** Plain NDJSON export of {@link reportsNdjsonResults}: 3 lines. */
+  reportsNdjsonText: string;
+  /** Plain import of {@link reportsNdjsonText}: deep-equals the batch. */
+  reportsNdjsonImported: SettlementReportResult[];
+  /**
+   * Keyed NDJSON export of the same batch under
+   * {@link DEMO_REPORTS_NDJSON_AUDIT_KEY}: 3 lines, each carrying
+   * `v: 1` and a 64-hex per-line MAC.
+   */
+  reportsNdjsonKeyedText: string;
+  /** Keyed import of {@link reportsNdjsonKeyedText}: deep-equals the batch. */
+  reportsNdjsonKeyedImported: SettlementReportResult[];
+  /**
+   * Rejection of the keyed text with one MAC character flipped on
+   * line 1: {@link DEMO_REPORTS_NDJSON_TAMPERED_ERROR}.
+   */
+  reportsNdjsonTamperedError: string;
   lines: string[];
 }
 
@@ -17117,6 +17158,126 @@ export async function runDemo(): Promise<DemoResult> {
     `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: ${settlementPositionReleased.funded}, released: ${settlementPositionReleased.released}, locked: ${settlementPositionReleased.locked} } (the terminal leg is not a tranche, so after settlement the triple does not add up — read locked, not funded - released)`,
   );
 
+  // --- Settlement reports NDJSON transport: plain + keyed batch shipping (final closing) ---
+  // The day-end batch above stays in memory; this segment ships
+  // one: released + partially-released (the 4,252 tranche,
+  // remaining 6,378) + the pending escrow's per-entry error, as
+  // plain NDJSON (one canonical JSON object per line) and again
+  // keyed, each line MAC'd under the fixed demo audit key. Both
+  // imports must deep-equal the batch and re-export
+  // byte-identically; flipping one MAC character on line 1 must
+  // be refused with the pinned error, so a tampered line never
+  // becomes a plausible-looking report.
+  const reportsNdjsonResults = buildSettlementReports([
+    {
+      escrowId: escrow.id,
+      history: escrow.history,
+      finalState: escrow.state,
+      deposit: fees,
+      settlement: { proFeeBps: DEMO_PRO_FEE_BPS },
+    },
+    {
+      escrowId: partialReleaseReportEscrow.id,
+      history: partialReleaseReportEscrow.history,
+      finalState: partialReleaseReportEscrow.state,
+      deposit: fees,
+      partialRelease: {
+        released: DEMO_REPORTS_NDJSON_PARTIAL_RELEASED,
+        proFeeBps: DEMO_PRO_FEE_BPS,
+      },
+    },
+    {
+      escrowId: pendingEscrow.id,
+      history: pendingEscrow.history,
+      finalState: pendingEscrow.state,
+      deposit: fees,
+    },
+  ]);
+  const reportsNdjsonText = settlementReportsToNdjson(reportsNdjsonResults);
+  const reportsNdjsonImported =
+    settlementReportsFromNdjson(reportsNdjsonText);
+  const reportsNdjsonKeyedText = settlementReportsToNdjson(
+    reportsNdjsonResults,
+    { auditKey: DEMO_REPORTS_NDJSON_AUDIT_KEY },
+  );
+  const reportsNdjsonKeyedImported = settlementReportsFromNdjson(
+    reportsNdjsonKeyedText,
+    { auditKey: DEMO_REPORTS_NDJSON_AUDIT_KEY },
+  );
+  const reportsNdjsonKeyedLines = reportsNdjsonKeyedText
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const reportsNdjsonFirstMac = reportsNdjsonKeyedLines[0]?.mac;
+  const reportsNdjsonTamperedText =
+    typeof reportsNdjsonFirstMac === "string"
+      ? reportsNdjsonKeyedText.replace(
+          reportsNdjsonFirstMac,
+          (reportsNdjsonFirstMac.startsWith("0") ? "1" : "0") +
+            reportsNdjsonFirstMac.slice(1),
+        )
+      : reportsNdjsonKeyedText;
+  let reportsNdjsonTamperedError = "";
+  try {
+    settlementReportsFromNdjson(reportsNdjsonTamperedText, {
+      auditKey: DEMO_REPORTS_NDJSON_AUDIT_KEY,
+    });
+  } catch (error) {
+    reportsNdjsonTamperedError =
+      error instanceof Error ? error.message : String(error);
+  }
+  const reportsNdjsonReleased = reportsNdjsonResults[0];
+  const reportsNdjsonPartial = reportsNdjsonResults[1];
+  const reportsNdjsonError = reportsNdjsonResults[2];
+  if (
+    reportsNdjsonResults.length !== 3 ||
+    reportsNdjsonReleased?.escrowId !== DEMO_ESCROW_ID ||
+    reportsNdjsonReleased.report?.outcome !== "released" ||
+    reportsNdjsonPartial?.escrowId !== DEMO_PARTIAL_RELEASE_REPORT_ID ||
+    reportsNdjsonPartial.report?.outcome !== "partially-released" ||
+    reportsNdjsonPartial.report?.remaining !== 6378 ||
+    reportsNdjsonError?.escrowId !== DEMO_PENDING_ESCROW_ID ||
+    reportsNdjsonError.error !==
+      `cannot build settlement report for ${DEMO_PENDING_ESCROW_ID}: escrow is in FUNDED, no settlement has happened yet` ||
+    reportsNdjsonImported.length !== 3 ||
+    reportsNdjsonImported[0]?.report?.outcome !== "released" ||
+    reportsNdjsonImported[1]?.report?.remaining !== 6378 ||
+    reportsNdjsonImported[2]?.error !== reportsNdjsonError.error ||
+    reportsNdjsonKeyedImported.length !== 3 ||
+    reportsNdjsonKeyedImported[0]?.report?.outcome !== "released" ||
+    reportsNdjsonKeyedImported[1]?.report?.remaining !== 6378 ||
+    reportsNdjsonKeyedImported[2]?.error !== reportsNdjsonError.error ||
+    reportsNdjsonText.trimEnd().split("\n").length !== 3 ||
+    !reportsNdjsonText.endsWith("\n") ||
+    settlementReportsToNdjson(reportsNdjsonImported) !== reportsNdjsonText ||
+    reportsNdjsonKeyedLines.length !== 3 ||
+    reportsNdjsonKeyedLines.some(
+      (line) =>
+        line.v !== 1 ||
+        typeof line.mac !== "string" ||
+        !/^[0-9a-f]{64}$/.test(line.mac),
+    ) ||
+    reportsNdjsonKeyedText.includes(DEMO_REPORTS_NDJSON_AUDIT_KEY) ||
+    settlementReportsToNdjson(reportsNdjsonKeyedImported, {
+      auditKey: DEMO_REPORTS_NDJSON_AUDIT_KEY,
+    }) !== reportsNdjsonKeyedText ||
+    reportsNdjsonTamperedText === reportsNdjsonKeyedText ||
+    reportsNdjsonTamperedError !== DEMO_REPORTS_NDJSON_TAMPERED_ERROR
+  ) {
+    throw new Error(
+      "demo fixture broken: settlement-reports NDJSON transport segment does not match the pinned shape (3-entry batch released / partially-released remaining 6378 / pending error; plain and keyed exports 3 lines each, both imports deep-equal the batch and re-export byte-identically, keyed lines carry v 1 and 64-hex MACs and never the key; one flipped MAC character on line 1 refused with the pinned mac-mismatch error)",
+    );
+  }
+  lines.push(
+    "",
+    "Settlement reports NDJSON transport (settlementReportsToNdjson / settlementReportsFromNdjson: ship the day-end batch, plain and keyed):",
+    `  batch: ${DEMO_ESCROW_ID} released, ${DEMO_PARTIAL_RELEASE_REPORT_ID} partially-released (tranche ${DEMO_REPORTS_NDJSON_PARTIAL_RELEASED}, remaining ${reportsNdjsonPartial.report.remaining}), ${DEMO_PENDING_ESCROW_ID} error — 3 entries, the failure rides along instead of aborting the batch`,
+    `  plain: settlementReportsToNdjson -> 3 lines, one canonical JSON object per line; settlementReportsFromNdjson imports it back deep-equal and re-export is byte-identical`,
+    `  keyed: settlementReportsToNdjson with { auditKey } -> 3 lines, each { v: 1, escrowId, report|error, mac } with a 64-hex HMAC-SHA256 MAC and the key itself never in the text; keyed import deep-equals the batch and re-export is byte-identical`,
+    `  tampered: one flipped MAC character on line 1 -> rejected: "${reportsNdjsonTamperedError}" (a signed import cannot silently accept an edited line)`,
+  );
+
+
   return {
     escrow,
     report,
@@ -17609,6 +17770,12 @@ export async function runDemo(): Promise<DemoResult> {
     settlementPositionFunded,
     settlementPositionPartial,
     settlementPositionReleased,
+    reportsNdjsonResults,
+    reportsNdjsonText,
+    reportsNdjsonImported,
+    reportsNdjsonKeyedText,
+    reportsNdjsonKeyedImported,
+    reportsNdjsonTamperedError,
     lines,
   };
 }

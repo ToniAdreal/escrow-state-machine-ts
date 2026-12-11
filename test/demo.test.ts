@@ -348,6 +348,9 @@ import {
   DEMO_SETTLEMENT_POSITION_PARTIAL_ID,
   DEMO_SETTLEMENT_POSITION_RELEASE_AT,
   DEMO_SETTLEMENT_POSITION_RELEASED_ID,
+  DEMO_REPORTS_NDJSON_AUDIT_KEY,
+  DEMO_REPORTS_NDJSON_PARTIAL_RELEASED,
+  DEMO_REPORTS_NDJSON_TAMPERED_ERROR,
   DEMO_SINGLE_DELIVERY_SCRIPTED_STATUSES,
   DEMO_SINGLE_DELIVERY_URL,
   DEMO_EVENT_ID_HEADER_FANOUT_AT,
@@ -6578,10 +6581,27 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
     ),
   );
   assert.ok(
+    out.includes(
+      `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: 10630, released: 0, locked: 0 } (the terminal leg is not a tranche, so after settlement the triple does not add up — read locked, not funded - released)`,
+    ),
+  );
+  // NDJSON transport tail: the closing segment ships the
+  // released / partially-released / error batch plain and keyed
+  // and refuses a flipped MAC character.
+  assert.match(
+    out,
+    /Settlement reports NDJSON transport \(settlementReportsToNdjson \/ settlementReportsFromNdjson: ship the day-end batch, plain and keyed\):/,
+  );
+  assert.ok(
+    out.includes(
+      `  batch: ${DEMO_ESCROW_ID} released, ${DEMO_PARTIAL_RELEASE_REPORT_ID} partially-released (tranche 4252, remaining 6378), ${DEMO_PENDING_ESCROW_ID} error — 3 entries, the failure rides along instead of aborting the batch`,
+    ),
+  );
+  assert.ok(
     out
       .trimEnd()
       .endsWith(
-        `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: 10630, released: 0, locked: 0 } (the terminal leg is not a tranche, so after settlement the triple does not add up — read locked, not funded - released)`,
+        `  tampered: one flipped MAC character on line 1 -> rejected: "${DEMO_REPORTS_NDJSON_TAMPERED_ERROR}" (a signed import cannot silently accept an edited line)`,
       ),
   );
 });
@@ -14188,18 +14208,19 @@ test("demo shows the settlement-position segment in-process: funded, partially-r
     ),
   );
   assert.ok(
-    text
-      .trimEnd()
-      .endsWith(
-        `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND 10630 -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: 10630, released: 0, locked: 0 } (the terminal leg is not a tranche, so after settlement the triple does not add up — read locked, not funded - released)`,
-      ),
+    text.includes(
+      `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND 10630 -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: 10630, released: 0, locked: 0 } (the terminal leg is not a tranche, so after settlement the triple does not add up — read locked, not funded - released)`,
+    ),
   );
 });
 
 test("demo settlement-position segment is deterministic: two runs print byte-identical lines", async () => {
   const header =
     "Settlement position (settlementPosition: the funded / released / locked triple for one escrow):";
-  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const ndjsonHeader =
+    "Settlement reports NDJSON transport (settlementReportsToNdjson / settlementReportsFromNdjson: ship the day-end batch, plain and keyed):";
+  const segment = (ls: string[]) =>
+    ls.slice(ls.indexOf(header) - 1, ls.indexOf(ndjsonHeader) - 1);
   const a = await runDemo();
   const b = await runDemo();
   const segA = segment(a.lines);
@@ -14212,4 +14233,111 @@ test("demo settlement-position segment is deterministic: two runs print byte-ide
     a.settlementPositionReleasedEscrow.history,
     b.settlementPositionReleasedEscrow.history,
   );
+});
+
+test("demo shows the settlement-reports NDJSON transport segment in-process: plain and keyed round-trips, tampered MAC refused", async () => {
+  const {
+    reportsNdjsonResults,
+    reportsNdjsonText,
+    reportsNdjsonImported,
+    reportsNdjsonKeyedText,
+    reportsNdjsonKeyedImported,
+    reportsNdjsonTamperedError,
+    lines,
+  } = await runDemo();
+  const text = lines.join("\n");
+
+  // Hand-pinned batch: released / partially-released / error.
+  assert.equal(DEMO_REPORTS_NDJSON_PARTIAL_RELEASED, 4252);
+  assert.equal(reportsNdjsonResults.length, 3);
+  assert.equal(reportsNdjsonResults[0]?.escrowId, DEMO_ESCROW_ID);
+  assert.equal(reportsNdjsonResults[0]?.report?.outcome, "released");
+  assert.equal(
+    reportsNdjsonResults[1]?.escrowId,
+    DEMO_PARTIAL_RELEASE_REPORT_ID,
+  );
+  assert.equal(
+    reportsNdjsonResults[1]?.report?.outcome,
+    "partially-released",
+  );
+  assert.equal(reportsNdjsonResults[1]?.report?.remaining, 6378);
+  assert.equal(reportsNdjsonResults[2]?.escrowId, DEMO_PENDING_ESCROW_ID);
+  assert.equal(
+    reportsNdjsonResults[2]?.error,
+    `cannot build settlement report for ${DEMO_PENDING_ESCROW_ID}: escrow is in FUNDED, no settlement has happened yet`,
+  );
+
+  // Plain form: 3 canonical lines, import deep-equals the batch.
+  assert.equal(reportsNdjsonText.trimEnd().split("\n").length, 3);
+  assert.ok(reportsNdjsonText.endsWith("\n"));
+  assert.deepEqual(reportsNdjsonImported, reportsNdjsonResults);
+
+  // Keyed form: v 1 + 64-hex MAC per line, key never in the text,
+  // import deep-equals the batch, one flipped MAC char refused.
+  const keyedLines = reportsNdjsonKeyedText
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  assert.equal(keyedLines.length, 3);
+  for (const line of keyedLines) {
+    assert.equal(line.v, 1);
+    assert.match(line.mac as string, /^[0-9a-f]{64}$/);
+  }
+  assert.ok(!reportsNdjsonKeyedText.includes(DEMO_REPORTS_NDJSON_AUDIT_KEY));
+  assert.deepEqual(reportsNdjsonKeyedImported, reportsNdjsonResults);
+  assert.equal(
+    reportsNdjsonTamperedError,
+    DEMO_REPORTS_NDJSON_TAMPERED_ERROR,
+  );
+  assert.equal(
+    reportsNdjsonTamperedError,
+    "invalid ndjson: line 1: mac mismatch",
+  );
+
+  const header =
+    "Settlement reports NDJSON transport (settlementReportsToNdjson / settlementReportsFromNdjson: ship the day-end batch, plain and keyed):";
+  assert.ok(
+    text.indexOf(header) >
+      text.indexOf(
+        "Settlement position (settlementPosition: the funded / released / locked triple for one escrow):",
+      ),
+    "NDJSON transport segment must follow the settlement-position segment",
+  );
+  assert.ok(
+    text.includes(
+      `  batch: ${DEMO_ESCROW_ID} released, ${DEMO_PARTIAL_RELEASE_REPORT_ID} partially-released (tranche 4252, remaining 6378), ${DEMO_PENDING_ESCROW_ID} error — 3 entries, the failure rides along instead of aborting the batch`,
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  plain: settlementReportsToNdjson -> 3 lines, one canonical JSON object per line; settlementReportsFromNdjson imports it back deep-equal and re-export is byte-identical",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  keyed: settlementReportsToNdjson with { auditKey } -> 3 lines, each { v: 1, escrowId, report|error, mac } with a 64-hex HMAC-SHA256 MAC and the key itself never in the text; keyed import deep-equals the batch and re-export is byte-identical",
+    ),
+  );
+  assert.ok(
+    text
+      .trimEnd()
+      .endsWith(
+        `  tampered: one flipped MAC character on line 1 -> rejected: "${DEMO_REPORTS_NDJSON_TAMPERED_ERROR}" (a signed import cannot silently accept an edited line)`,
+      ),
+  );
+});
+
+test("demo settlement-reports NDJSON transport segment is deterministic: two runs print byte-identical lines", async () => {
+  const header =
+    "Settlement reports NDJSON transport (settlementReportsToNdjson / settlementReportsFromNdjson: ship the day-end batch, plain and keyed):";
+  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  assert.equal(segA.length, 6);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.equal(a.reportsNdjsonText, b.reportsNdjsonText);
+  assert.equal(a.reportsNdjsonKeyedText, b.reportsNdjsonKeyedText);
+  assert.deepEqual(a.reportsNdjsonResults, b.reportsNdjsonResults);
+  assert.equal(a.reportsNdjsonTamperedError, b.reportsNdjsonTamperedError);
 });
