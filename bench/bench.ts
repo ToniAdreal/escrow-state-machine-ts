@@ -2185,6 +2185,23 @@
  *      escrow id is pinned to throw before any figure is summed.
  *      Pure, so no fixture rebuild is needed. No network, no
  *      randomness, and no wall clock.
+ * 120. strict settlement webhook future-skew guard —
+ *      `verifySettlementWebhookStrict` with `{ secrets: [secret], now }`
+ *      over the fixed webhook fixture, the injected clock pinned
+ *      30 seconds before the payload `at`, so the payload sits
+ *      30 seconds in the future — inside the strict default
+ *      `STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS` (60 seconds)
+ *      guard, the future-side twin of row 103's age-side clock.
+ *      Only `secrets` and `now` are passed, so all three strict
+ *      defaults resolve on every call and the future-skew gate is
+ *      the binding one; the measured op pins `true` on every
+ *      iteration. Outside the timed loop, a clock 1 ms before the
+ *      60-second boundary is pinned to `false` while the signature
+ *      itself still verifies under the legacy verifier (only the
+ *      strict future-skew gate rejects it), and a clock exactly at
+ *      the boundary still verifies (inclusive). The guard window
+ *      is read off the library default constant, not re-pinned
+ *      here. No network, no randomness, and no wall clock.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2290,6 +2307,7 @@ import {
   stateAtFromHistory,
   stateDiagram,
   STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS,
+  STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS,
   stuckEscrows,
   transitionTable,
   transitionTableJson,
@@ -2378,6 +2396,17 @@ const WEBHOOK_STRICT_NOW_MS = BASE_MS + 60_000 + 60_000;
 const WEBHOOK_STRICT_OPTS = {
   secrets: [WEBHOOK_SECRET],
   now: WEBHOOK_STRICT_NOW_MS,
+};
+// Strict future-skew fixture clock: the payload `at` is BASE + 60s,
+// so now = at - 30s puts the payload 30 seconds in the future —
+// inside the strict default 60-second future-skew guard, which is
+// the binding gate on this row (the age gate cannot bind on a
+// future payload). Only `secrets` and `now` are passed, as on the
+// age-side strict row.
+const WEBHOOK_STRICT_FUTURE_SKEW_NOW_MS = BASE_MS + 60_000 - 30_000;
+const WEBHOOK_STRICT_FUTURE_SKEW_OPTS = {
+  secrets: [WEBHOOK_SECRET],
+  now: WEBHOOK_STRICT_FUTURE_SKEW_NOW_MS,
 };
 const WEBHOOK_ED25519_SEED = "bench-ed25519-webhook-key-seed-1";
 /** Second pinned 32-byte seed: the wrong-key control for the same row. */
@@ -3215,6 +3244,55 @@ if (
 ) {
   throw new Error(
     "benchmark fixture failed: webhook strict keyless must be false",
+  );
+}
+// Strict future-skew guard fixture checks, outside the timed loop:
+// the timed options inject now = at - 30s, so the payload sits
+// 30 seconds in the future, inside the strict default 60-second
+// guard, and must verify. A clock 1 ms before the boundary (the
+// payload 60,001 ms in the future) must return false while the
+// signature itself still verifies under the legacy verifier (only
+// the strict future-skew gate rejects it), and a clock exactly at
+// the boundary must still verify (inclusive). The guard window is
+// read off the library default
+// (`STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS`), not re-pinned
+// here, so the fixture tracks the documented default.
+if (
+  verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    WEBHOOK_STRICT_FUTURE_SKEW_OPTS,
+  ) !== true
+) {
+  throw new Error(
+    "benchmark fixture failed: webhook strict future-skew verify",
+  );
+}
+if (
+  verifySettlementWebhookStrict(webhookBody, webhook.signature, {
+    secrets: [WEBHOOK_SECRET],
+    now: BASE_MS + 60_000 - STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS - 1,
+  })
+) {
+  throw new Error(
+    "benchmark fixture failed: webhook strict over-skew must be false",
+  );
+}
+if (
+  !verifySettlementWebhook(webhookBody, webhook.signature, WEBHOOK_SECRET)
+) {
+  throw new Error(
+    "benchmark fixture failed: webhook strict future signature-only control must verify",
+  );
+}
+if (
+  verifySettlementWebhookStrict(webhookBody, webhook.signature, {
+    secrets: [WEBHOOK_SECRET],
+    now: BASE_MS + 60_000 - STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS,
+  }) !== true
+) {
+  throw new Error(
+    "benchmark fixture failed: webhook strict future-skew boundary must verify",
   );
 }
 // Ed25519 settlement webhook fixture checks, outside the timed loop:
@@ -14235,6 +14313,22 @@ function benchVerifySettlementWebhookStrict(): number {
   }, ITERATIONS);
 }
 
+function benchVerifySettlementWebhookStrictFutureSkew(): number {
+  return measure(() => {
+    if (
+      verifySettlementWebhookStrict(
+        webhookBody,
+        webhook.signature,
+        WEBHOOK_STRICT_FUTURE_SKEW_OPTS,
+      ) !== true
+    ) {
+      throw new Error(
+        "benchmark self-check failed: verifySettlementWebhookStrict future-skew",
+      );
+    }
+  }, ITERATIONS);
+}
+
 function benchParseRetryAfter(): number {
   return measure(() => {
     checkRetryAfterCorpus();
@@ -20327,6 +20421,7 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "verifySettlementWebhook (maxFutureSkewMs future-skew window)", ops: benchVerifySettlementWebhookMaxFutureSkew() },
   { path: "verifySettlementWebhook (requireEventId gate)", ops: benchVerifySettlementWebhookRequireEventId() },
   { path: "verifySettlementWebhookStrict (recommended receiver path, 3 gates on)", ops: benchVerifySettlementWebhookStrict() },
+  { path: "verifySettlementWebhookStrict (future-skew guard, payload 30s ahead)", ops: benchVerifySettlementWebhookStrictFutureSkew() },
   { path: "verifySettlementWebhook x SettlementEventDedupe receiver flow", ops: benchVerifySettlementWebhookDedupe() },
   { path: "parseRetryAfter (11-value corpus)", ops: benchParseRetryAfter() },
   { path: "historyToNdjson (8 entries)", ops: benchHistoryToNdjson() },
