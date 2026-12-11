@@ -2172,7 +2172,19 @@
  *      every result's id, outcome, deposit, balance flag, the
  *      partial remainder, and the error text against hand-written
  *      expectations. Outside the timed loops, export -> import ->
- *      export is pinned byte-stable.
+ *      export is pinned byte-stable;
+ * 119. batch totals — `totalDeposited(escrows)` and
+ *      `totalLocked(escrows)` over one fixed mixed batch of five
+ *      escrows (funded / partially-released after a 4,000 tranche /
+ *      released / refunded, each on the golden 10,630, plus one
+ *      never-funded escrow contributing 0). Every timed iteration
+ *      pins the hand-computed total (deposited 42,520 = 4 x 10,630,
+ *      terminal escrows included; locked 17,260 = 10,630 + 6,630,
+ *      terminal escrows contributing 0). Outside the timed loops,
+ *      the empty batch is pinned to 0 for both and a duplicated
+ *      escrow id is pinned to throw before any figure is summed.
+ *      Pure, so no fixture rebuild is needed. No network, no
+ *      randomness, and no wall clock.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2282,6 +2294,8 @@ import {
   transitionTable,
   transitionTableJson,
   toMinorUnits,
+  totalDeposited,
+  totalLocked,
   truncateOutboxError,
   summarizeSettlementReports,
   transition,
@@ -17913,6 +17927,102 @@ function benchSettlementReportsFromNdjson(): number {
   }, ITERATIONS);
 }
 
+// ---------------------------------------------------------------------
+// totalDeposited / totalLocked fixture (backlog #1668): the batch
+// totals, measured on two rows of their own over one fixed mixed
+// batch of five escrows, each funded escrow on the golden 10,630:
+//   - BENCH-BT-01: FUNDED, never settled;
+//   - BENCH-BT-02: FUNDED after one PARTIAL_RELEASE tranche of
+//     4,000 (still locked 10,630 - 4,000 = 6,630);
+//   - BENCH-BT-03: RELEASED (terminal: deposited counts, locked 0);
+//   - BENCH-BT-04: REFUNDED (terminal: deposited counts, locked 0);
+//   - BENCH-BT-05: never funded (contributes 0 to both, not an
+//     error).
+// Hand-computed expectations, written out from the documented
+// semantics in src/settlementReport.ts, never derived by calling
+// either total itself:
+//   totalDeposited = 4 x 10,630 = 42,520 (terminal included);
+//   totalLocked    = 10,630 + 6,630 = 17,260 (terminal excluded).
+// ---------------------------------------------------------------------
+const batchTotalsFundedEscrow = new Escrow("BENCH-BT-01");
+batchTotalsFundedEscrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+  at: new Date(BASE_MS).toISOString(),
+});
+const batchTotalsPartialEscrow = new Escrow("BENCH-BT-02");
+batchTotalsPartialEscrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+  at: new Date(BASE_MS).toISOString(),
+});
+batchTotalsPartialEscrow.dispatch("PARTIAL_RELEASE", undefined, 4000, {
+  at: new Date(BASE_MS + 1000).toISOString(),
+});
+const batchTotalsBatch: Escrow[] = [
+  batchTotalsFundedEscrow,
+  batchTotalsPartialEscrow,
+  runReleasedLifecycle("BENCH-BT-03"),
+  runRefundedLifecycle("BENCH-BT-04"),
+  new Escrow("BENCH-BT-05"),
+];
+function checkBatchTotals(where: string): void {
+  if (
+    totalDeposited(batchTotalsBatch) !== 42520 ||
+    totalLocked(batchTotalsBatch) !== 17260
+  ) {
+    throw new Error(
+      `benchmark self-check failed: ${where}: batch totals differ from the hand-pinned expectations`,
+    );
+  }
+}
+// Pre-checks outside the timed loops: fixture states, the pinned
+// totals, the empty batch, and the duplicate-id guard.
+if (
+  batchTotalsBatch.map((escrow) => escrow.state).join(",") !==
+  "FUNDED,FUNDED,RELEASED,REFUNDED,CREATED"
+) {
+  throw new Error(
+    "benchmark fixture failed: batch-totals fixture states differ from the hand-pinned expectations",
+  );
+}
+checkBatchTotals("batch totals fixture");
+if (totalDeposited([]) !== 0 || totalLocked([]) !== 0) {
+  throw new Error(
+    "benchmark fixture failed: empty batch does not total 0",
+  );
+}
+for (const total of [totalDeposited, totalLocked]) {
+  let duplicateThrew = false;
+  try {
+    total([batchTotalsFundedEscrow, batchTotalsFundedEscrow]);
+  } catch {
+    duplicateThrew = true;
+  }
+  if (!duplicateThrew) {
+    throw new Error(
+      "benchmark fixture failed: duplicated escrow id was not rejected",
+    );
+  }
+}
+checkBatchTotals("batch totals fixture after controls");
+
+function benchTotalDeposited(): number {
+  return measure(() => {
+    if (totalDeposited(batchTotalsBatch) !== 42520) {
+      throw new Error(
+        "benchmark self-check failed: totalDeposited differs from the hand-pinned expectation",
+      );
+    }
+  }, ITERATIONS);
+}
+
+function benchTotalLocked(): number {
+  return measure(() => {
+    if (totalLocked(batchTotalsBatch) !== 17260) {
+      throw new Error(
+        "benchmark self-check failed: totalLocked differs from the hand-pinned expectation",
+      );
+    }
+  }, ITERATIONS);
+}
+
 // Quorum approval-statement construction fixture (backlog #1166):
 // the fixed 5-of-9 quorum's five approvers (the first five of the
 // bench's 9-signer set, dao-1..dao-5 — the same signers the quorum
@@ -20323,6 +20433,8 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "settlementPosition (3 escrows: funded/partially-released/released)", ops: benchSettlementPosition() },
   { path: "settlementReportsToNdjson (batch 5 results)", ops: benchSettlementReportsToNdjson() },
   { path: "settlementReportsFromNdjson (batch 5 results)", ops: benchSettlementReportsFromNdjson() },
+  { path: "totalDeposited (batch 5 escrows, mixed)", ops: benchTotalDeposited() },
+  { path: "totalLocked (batch 5 escrows, mixed)", ops: benchTotalLocked() },
 ];
 
 console.log("path                                              throughput");

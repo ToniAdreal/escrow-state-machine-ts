@@ -18,6 +18,8 @@ version changes.
 
 ### Added
 
+- Benchmark rows for the batch totals (2026-12-11, backlog #1668): `totalDeposited` and `totalLocked` now have throughput rows over one fixed mixed batch of five escrows (funded / partially-released after a 4,000 tranche / released / refunded on the golden 10,630, plus one never-funded escrow), each iteration pinning the hand-computed total (deposited 42,520 with terminal escrows included; locked 17,260 with terminal escrows at 0), with the empty batch and duplicate-id guard pinned outside the timed loops. Measured 88,244 and 131,411 ops/sec on the 2026-12-11 run (Node v24.22.1, AMD EPYC 9D25); README Benchmarks prose, table, and date footnote synced. No `src/` change; test count unchanged (3541).
+
 - Demo settlement-position segment (2026-12-11, backlog #1665): the demo now closes by printing `settlementPosition` triples for three escrows on the golden 10,630 deposit — funded-only `{ funded: 10630, released: 0, locked: 10630 }`, after a 4,000 PARTIAL_RELEASE tranche `{ funded: 10630, released: 4000, locked: 6630 }`, and fully RELEASED `{ funded: 10630, released: 0, locked: 0 }`, pinning the terminal non-additivity (the terminal leg is not a tranche; read `locked`, not `funded - released`). Readings are exposed on `DemoResult` (`settlementPositionFunded` / `settlementPositionPartial` / `settlementPositionReleased` plus the three escrows); two new demo tests pin the triples, exact lines, order, and double-run determinism. Test counts 3539 -> 3541; README demo narrative and test counts synced.
 
 ### Documentation
