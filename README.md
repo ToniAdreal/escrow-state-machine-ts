@@ -87,7 +87,14 @@ then pins the strict max-age boundary itself — exactly
 payload still verifies (the age gate is inclusive), 1 ms past the
 boundary the identical signed body is refused, and the signature
 alone still verifies at that expired instant, so the refusal is the
-age gate, not the signature.
+age gate, not the signature. It then pins the future-side twin —
+with the receiver clock 30 seconds before `at` the payload (30
+seconds ahead) still verifies, exactly
+`STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS` (60 seconds) before
+`at` it still verifies (the skew gate is inclusive), 1 ms earlier
+the identical signed body is refused, and the signature alone still
+verifies at that past-boundary instant, so the refusal is the
+future-skew gate, not the signature.
 The receiver side then
 runs that webhook's `eventId` through `SettlementEventDedupe` on a
 fixed clock (1-hour TTL, starting at the webhook's `at`): the first

@@ -605,6 +605,7 @@ import {
   MAX_OUTBOX_ERROR_LENGTH,
   MAX_SETTLEMENT_REF_LENGTH,
   STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS,
+  STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS,
   nextEscrowDeadline,
   parseEscrowHistory,
   parseMinorUnits,
@@ -932,6 +933,28 @@ export const DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS =
   DEMO_DEDUPE_START_MS + STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS;
 export const DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS =
   DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS + 1;
+
+/**
+ * Strict future-skew boundary fixtures (backlog #1713): the three
+ * injected instants that pin the strict default future-side edge
+ * exactly. The within instant sits 30 seconds before the main
+ * webhook's `at` — the payload reads 30 seconds ahead of the
+ * receiver, inside the strict 60-second default
+ * `maxFutureSkewMs` — the boundary instant sits exactly
+ * {@link STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS} before `at`
+ * (the skew gate is inclusive, `at - now > maxFutureSkewMs`
+ * refuses, so it still verifies), and the past-boundary instant
+ * sits 1 ms earlier, where the same signed body is refused even
+ * though its signature still verifies on its own. All three
+ * derive from the pinned `at` and the library default constant,
+ * never a re-pinned literal window.
+ */
+export const DEMO_WEBHOOK_STRICT_WITHIN_FUTURE_SKEW_NOW_MS =
+  DEMO_DEDUPE_START_MS - 30_000;
+export const DEMO_WEBHOOK_STRICT_FUTURE_SKEW_BOUNDARY_NOW_MS =
+  DEMO_DEDUPE_START_MS - STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS;
+export const DEMO_WEBHOOK_STRICT_PAST_FUTURE_SKEW_BOUNDARY_NOW_MS =
+  DEMO_WEBHOOK_STRICT_FUTURE_SKEW_BOUNDARY_NOW_MS - 1;
 
 /**
  * Webhook secret-rotation fixtures: the receiver-side rotation
@@ -3866,6 +3889,39 @@ export interface DemoResult {
    * refusal above is the strict age gate, not the signature.
    */
   webhookStrictMaxAgeSignatureOnly: boolean;
+  /**
+   * `STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS` as imported by
+   * the demo: 60000 — the strict default future-side window the
+   * three readings below are taken against.
+   */
+  webhookStrictMaxFutureSkewMs: number;
+  /**
+   * Strict verdict on the main webhook with the receiver clock 30
+   * seconds before `at` (the payload 30 seconds ahead, inside the
+   * strict 60-second future-skew window): `true`.
+   */
+  webhookStrictWithinFutureSkew: boolean;
+  /**
+   * Strict verdict at exactly the strict default future-skew
+   * boundary (now = `at` -
+   * `STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS`): `true` — the
+   * skew gate is inclusive, so a payload exactly 60 seconds ahead
+   * still passes.
+   */
+  webhookStrictAtFutureSkewBoundary: boolean;
+  /**
+   * Strict verdict on the identical signed body 1 ms past that
+   * boundary (payload 60001 ms ahead): `false` — the future-side
+   * window has closed.
+   */
+  webhookStrictPastFutureSkewBoundary: boolean;
+  /**
+   * Signature-only verdict (`verifySettlementWebhook`, no freshness
+   * gates) on the same body at the past-boundary instant: `true` —
+   * the refusal above is the strict future-skew gate, not the
+   * signature.
+   */
+  webhookStrictFutureSkewSignatureOnly: boolean;
   /**
    * Receiver-side dedupe store after the demo's three deliveries of
    * the main webhook's `eventId` (new, duplicate, new-after-TTL):
@@ -7893,16 +7949,63 @@ export async function runDemo(): Promise<DemoResult> {
       now: DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS,
     },
   );
+  // The future-skew boundary itself (backlog #1713): the
+  // future-side twin of the max-age edge above. With the receiver
+  // clock 30 seconds before `at` the payload reads 30 seconds
+  // ahead and still verifies; exactly
+  // STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS before `at` the
+  // skew gate is inclusive and it still verifies; 1 ms earlier
+  // the identical signed body is refused, while the signature
+  // alone still verifies — the refusal is the skew gate, not the
+  // signature. The boundary instants derive from
+  // STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS.
+  const webhookStrictWithinFutureSkew = verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_WITHIN_FUTURE_SKEW_NOW_MS,
+    },
+  );
+  const webhookStrictAtFutureSkewBoundary = verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_FUTURE_SKEW_BOUNDARY_NOW_MS,
+    },
+  );
+  const webhookStrictPastFutureSkewBoundary = verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_PAST_FUTURE_SKEW_BOUNDARY_NOW_MS,
+    },
+  );
+  const webhookStrictFutureSkewSignatureOnly = verifySettlementWebhook(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_PAST_FUTURE_SKEW_BOUNDARY_NOW_MS,
+    },
+  );
   if (
     webhookStrictFresh !== true ||
     webhookStrictStale !== false ||
     webhookStrictKeyless !== false ||
     webhookStrictMaxAgeBoundary !== true ||
     webhookStrictMaxAgeExpired !== false ||
-    webhookStrictMaxAgeSignatureOnly !== true
+    webhookStrictMaxAgeSignatureOnly !== true ||
+    STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS !== 60_000 ||
+    webhookStrictWithinFutureSkew !== true ||
+    webhookStrictAtFutureSkewBoundary !== true ||
+    webhookStrictPastFutureSkewBoundary !== false ||
+    webhookStrictFutureSkewSignatureOnly !== true
   ) {
     throw new Error(
-      "demo fixture broken: strict webhook verification does not match the pinned shape (the fresh main webhook verifies under the strict defaults, the same signed body 10 minutes after `at` is refused, the keyless twin is refused at the fresh instant, exactly at the max-age boundary it still verifies, 1 ms past the boundary it is refused, and the signature alone still verifies at the expired instant)",
+      "demo fixture broken: strict webhook verification does not match the pinned shape (the fresh main webhook verifies under the strict defaults, the same signed body 10 minutes after `at` is refused, the keyless twin is refused at the fresh instant, exactly at the max-age boundary it still verifies, 1 ms past the boundary it is refused, the signature alone still verifies at the expired instant, with the payload 30 seconds ahead it verifies, exactly at the future-skew boundary it still verifies, 1 ms past that boundary it is refused, and the signature alone still verifies at the past-boundary instant)",
     );
   }
   lines.push(
@@ -7914,6 +8017,10 @@ export async function runDemo(): Promise<DemoResult> {
     `  exactly at the max-age boundary (now at +${STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS} ms = STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS) — verifySettlementWebhookStrict: ${webhookStrictMaxAgeBoundary} (the age gate is inclusive — exactly 5 minutes old still passes)`,
     `  1 ms past the max-age boundary (now at +${STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS + 1} ms) — verifySettlementWebhookStrict: ${webhookStrictMaxAgeExpired} (the replay window has closed — fail-closed)`,
     `  signature-only at that expired instant — verifySettlementWebhook: ${webhookStrictMaxAgeSignatureOnly} (the signature itself is still valid; only the strict age gate refuses it)`,
+    `  payload 30 seconds ahead (now at -30000 ms, inside the 60-second maxFutureSkewMs) — verifySettlementWebhookStrict: ${webhookStrictWithinFutureSkew} (a sender clock 30 seconds fast still passes)`,
+    `  exactly at the future-skew boundary (now at -${STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS} ms = STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS) — verifySettlementWebhookStrict: ${webhookStrictAtFutureSkewBoundary} (the skew gate is inclusive — exactly 60 seconds ahead still passes)`,
+    `  1 ms past the future-skew boundary (now at -${STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS + 1} ms) — verifySettlementWebhookStrict: ${webhookStrictPastFutureSkewBoundary} (the future-side window has closed — fail-closed)`,
+    `  signature-only at that past-boundary instant — verifySettlementWebhook: ${webhookStrictFutureSkewSignatureOnly} (the signature itself is still valid; only the strict future-skew gate refuses it)`,
   );
 
   // --- Receiver dedupe: the same eventId delivered three times ---
@@ -18111,6 +18218,11 @@ export async function runDemo(): Promise<DemoResult> {
     webhookStrictMaxAgeBoundary,
     webhookStrictMaxAgeExpired,
     webhookStrictMaxAgeSignatureOnly,
+    webhookStrictMaxFutureSkewMs: STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS,
+    webhookStrictWithinFutureSkew,
+    webhookStrictAtFutureSkewBoundary,
+    webhookStrictPastFutureSkewBoundary,
+    webhookStrictFutureSkewSignatureOnly,
     webhookDedupe,
     chainedReceiverDedupe,
     chainedReceiverStrictFresh,

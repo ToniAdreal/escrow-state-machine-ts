@@ -499,14 +499,18 @@ import {
   DEMO_WEBHOOK_SECRET,
   DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
   DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS,
+  DEMO_WEBHOOK_STRICT_FUTURE_SKEW_BOUNDARY_NOW_MS,
   DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS,
+  DEMO_WEBHOOK_STRICT_PAST_FUTURE_SKEW_BOUNDARY_NOW_MS,
   DEMO_WEBHOOK_STRICT_STALE_NOW_MS,
+  DEMO_WEBHOOK_STRICT_WITHIN_FUTURE_SKEW_NOW_MS,
 } from "../src/demo.js";
 import {
   Escrow,
   GENESIS_PREV_HASH,
   MAX_OUTBOX_ERROR_LENGTH,
   STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS,
+  STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS,
   SettlementEventDedupe,
   allowedEvents,
   approvalStatement,
@@ -1456,6 +1460,11 @@ test("demo shows strict webhook verification: fresh passes, 10-minute-old and ke
     webhookStrictMaxAgeBoundary,
     webhookStrictMaxAgeExpired,
     webhookStrictMaxAgeSignatureOnly,
+    webhookStrictMaxFutureSkewMs,
+    webhookStrictWithinFutureSkew,
+    webhookStrictAtFutureSkewBoundary,
+    webhookStrictPastFutureSkewBoundary,
+    webhookStrictFutureSkewSignatureOnly,
     lines,
   } = await runDemo();
 
@@ -1480,6 +1489,30 @@ test("demo shows strict webhook verification: fresh passes, 10-minute-old and ke
   assert.equal(
     DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS,
     DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS + 1,
+  );
+  // The future-skew boundary readings (backlog #1713): the named
+  // default constant is 60000, the payload 30 seconds ahead
+  // verifies, exactly at the boundary it still verifies
+  // (inclusive), 1 ms past it is refused, and the signature alone
+  // still verifies at the past-boundary instant.
+  assert.equal(STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS, 60_000);
+  assert.equal(webhookStrictMaxFutureSkewMs, 60_000);
+  assert.equal(webhookStrictWithinFutureSkew, true);
+  assert.equal(webhookStrictAtFutureSkewBoundary, true);
+  assert.equal(webhookStrictPastFutureSkewBoundary, false);
+  assert.equal(webhookStrictFutureSkewSignatureOnly, true);
+  assert.equal(
+    DEMO_WEBHOOK_STRICT_WITHIN_FUTURE_SKEW_NOW_MS,
+    Date.parse(DEMO_WEBHOOK_AT) - 30_000,
+  );
+  assert.equal(
+    DEMO_WEBHOOK_STRICT_FUTURE_SKEW_BOUNDARY_NOW_MS,
+    Date.parse(DEMO_WEBHOOK_AT) -
+      STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS,
+  );
+  assert.equal(
+    DEMO_WEBHOOK_STRICT_PAST_FUTURE_SKEW_BOUNDARY_NOW_MS,
+    DEMO_WEBHOOK_STRICT_FUTURE_SKEW_BOUNDARY_NOW_MS - 1,
   );
 
   // The injected instants sit on either side of the strict default
@@ -1555,6 +1588,50 @@ test("demo shows strict webhook verification: fresh passes, 10-minute-old and ke
     ),
     true,
   );
+  // Future-side twin, independently re-driven at 30 seconds /
+  // exactly 60 seconds / 1 ms past / 61 seconds ahead: the first
+  // two verify, the last two are refused, and the past-boundary
+  // refusal is the skew gate, not the signature.
+  assert.equal(
+    verifySettlementWebhookStrict(
+      body,
+      webhook.signature,
+      strictOpts(DEMO_WEBHOOK_STRICT_WITHIN_FUTURE_SKEW_NOW_MS),
+    ),
+    true,
+  );
+  assert.equal(
+    verifySettlementWebhookStrict(
+      body,
+      webhook.signature,
+      strictOpts(DEMO_WEBHOOK_STRICT_FUTURE_SKEW_BOUNDARY_NOW_MS),
+    ),
+    true,
+  );
+  assert.equal(
+    verifySettlementWebhookStrict(
+      body,
+      webhook.signature,
+      strictOpts(DEMO_WEBHOOK_STRICT_PAST_FUTURE_SKEW_BOUNDARY_NOW_MS),
+    ),
+    false,
+  );
+  assert.equal(
+    verifySettlementWebhookStrict(
+      body,
+      webhook.signature,
+      strictOpts(Date.parse(DEMO_WEBHOOK_AT) - 61_000),
+    ),
+    false,
+  );
+  assert.equal(
+    verifySettlementWebhook(
+      body,
+      webhook.signature,
+      strictOpts(DEMO_WEBHOOK_STRICT_PAST_FUTURE_SKEW_BOUNDARY_NOW_MS),
+    ),
+    true,
+  );
   const { eventId: _testDroppedEventId, ...keylessPayload } =
     webhook.payload;
   const keylessBody = JSON.stringify(keylessPayload);
@@ -1611,6 +1688,26 @@ test("demo shows strict webhook verification: fresh passes, 10-minute-old and ke
       "  signature-only at that expired instant — verifySettlementWebhook: true (the signature itself is still valid; only the strict age gate refuses it)",
     ),
   );
+  assert.ok(
+    text.includes(
+      "  payload 30 seconds ahead (now at -30000 ms, inside the 60-second maxFutureSkewMs) — verifySettlementWebhookStrict: true (a sender clock 30 seconds fast still passes)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  exactly at the future-skew boundary (now at -60000 ms = STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS) — verifySettlementWebhookStrict: true (the skew gate is inclusive — exactly 60 seconds ahead still passes)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  1 ms past the future-skew boundary (now at -60001 ms) — verifySettlementWebhookStrict: false (the future-side window has closed — fail-closed)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  signature-only at that past-boundary instant — verifySettlementWebhook: true (the signature itself is still valid; only the strict future-skew gate refuses it)",
+    ),
+  );
   const gateAt = text.indexOf("Webhook eventId gate (verifySettlementWebhook");
   const strictAt = text.indexOf(
     "Strict webhook verification (verifySettlementWebhookStrict",
@@ -1632,10 +1729,10 @@ test("demo strict webhook segment is deterministic: two runs print byte-identica
   const a = await runDemo();
   const b = await runDemo();
   const segA = segment(a.lines);
-  // Header + 6 verdict lines; every value is derived from the fixed
-  // webhook and the injected fixed instants alone, so no
+  // Header + 10 verdict lines; every value is derived from the
+  // fixed webhook and the injected fixed instants alone, so no
   // normalization is needed.
-  assert.equal(segA.length, 7);
+  assert.equal(segA.length, 11);
   assert.deepEqual(segA, segment(b.lines));
   assert.deepEqual(
     [
@@ -1645,6 +1742,11 @@ test("demo strict webhook segment is deterministic: two runs print byte-identica
       a.webhookStrictMaxAgeBoundary,
       a.webhookStrictMaxAgeExpired,
       a.webhookStrictMaxAgeSignatureOnly,
+      a.webhookStrictMaxFutureSkewMs,
+      a.webhookStrictWithinFutureSkew,
+      a.webhookStrictAtFutureSkewBoundary,
+      a.webhookStrictPastFutureSkewBoundary,
+      a.webhookStrictFutureSkewSignatureOnly,
     ],
     [
       b.webhookStrictFresh,
@@ -1653,6 +1755,11 @@ test("demo strict webhook segment is deterministic: two runs print byte-identica
       b.webhookStrictMaxAgeBoundary,
       b.webhookStrictMaxAgeExpired,
       b.webhookStrictMaxAgeSignatureOnly,
+      b.webhookStrictMaxFutureSkewMs,
+      b.webhookStrictWithinFutureSkew,
+      b.webhookStrictAtFutureSkewBoundary,
+      b.webhookStrictPastFutureSkewBoundary,
+      b.webhookStrictFutureSkewSignatureOnly,
     ],
   );
 });
