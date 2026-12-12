@@ -2223,6 +2223,31 @@
  *      leaving the escrow untouched and unconsumed (the at-cap
  *      key then succeeds on the same escrow). No network, no
  *      randomness, and no wall clock.
+ * 122. note and eventId length caps — two rows sitting exactly
+ *      on the dispatch-note and webhook-eventId guards. The note
+ *      row dispatches FUND of the golden 10,630 at the base
+ *      instant with a 32,768-character note on a fresh escrow on
+ *      every iteration and pins the FUNDED state, the single
+ *      history entry, the note recorded verbatim, and the entry
+ *      hash (the at-cap note is hashed into the audit chain, so
+ *      that hashing cost is inside the timed region). The
+ *      eventId row builds the settlement webhook for the fixed
+ *      report with a 256-character `eventId` on every iteration
+ *      and pins the payload's event, eventId, escrowId, outcome,
+ *      deposit, and timestamp plus the deterministic HMAC
+ *      signature. Boundary sizes are hand-pinned literals
+ *      (32,768 / 256 accepted, 32,769 / 257 rejected), and the
+ *      exported `MAX_NOTE_LENGTH` / `MAX_EVENT_ID_LENGTH`
+ *      constants are pinned to 32,768 / 256 outside the timed
+ *      loops so a drift in either cap fails the bench instead of
+ *      silently moving the fixture. Also outside the timed
+ *      loops, the at-cap webhook signature is pinned to verify
+ *      under the legacy verifier, a 32,769-character note is
+ *      pinned to the exact dispatch rejection leaving the escrow
+ *      untouched (the at-cap note then succeeds on the same
+ *      escrow), and a 257-character eventId is pinned to the
+ *      exact build rejection. No network, no randomness, and no
+ *      wall clock.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2288,7 +2313,9 @@ import {
   isSettlementComplete,
   lockedBalanceFromHistory,
   MAX_ESCROW_ID_LENGTH,
+  MAX_EVENT_ID_LENGTH,
   MAX_IDEMPOTENCY_KEY_LENGTH,
+  MAX_NOTE_LENGTH,
   MAX_OUTBOX_ERROR_LENGTH,
   nextEscrowDeadline,
   parseEscrowHistory,
@@ -18308,6 +18335,209 @@ function benchIdempotencyKeyLengthCap(): number {
   }, ITERATIONS);
 }
 
+// ---------------------------------------------------------------------
+// Note / eventId length-cap guard fixture (backlog #1707): the
+// 32,768-character dispatch-note cap and the 256-character webhook
+// eventId cap as cost paths, each measured with a legal value
+// sitting exactly on the cap. Boundary sizes are hand-pinned
+// literals (32,768 / 256 accepted, 32,769 / 257 rejected) rather
+// than derived from the exported constants, and the constants
+// themselves are pinned below, so a drift in either cap fails the
+// bench instead of silently moving the fixture. Hand-written
+// expectations, cross-checked against src/stateMachine.ts (the
+// dispatch note check, up front, never truncating) and
+// src/webhooks.ts (the buildPayload eventId check, before
+// signing):
+//   - FUND of the golden 10,630 at the base instant with a
+//     32,768-character note lands FUNDED with exactly one history
+//     entry (seq 1, FUND, CREATED -> FUNDED, amount 10,630, at
+//     the base instant) carrying the note verbatim and the
+//     pinned entry hash — the note is hashed into the audit
+//     chain, so the at-cap hashing cost is inside the timed
+//     region;
+//   - buildSettlementWebhook for the fixed report (BENCH-001)
+//     with a 256-character eventId pins the payload's event,
+//     eventId, escrowId, outcome, deposit, and timestamp plus
+//     the deterministic HMAC signature (the same fixed report,
+//     secret, and instant as the plain build row);
+//   - a 32,769-character note throws the exact dispatch error
+//     leaving the escrow CREATED with an empty history, so the
+//     at-cap note then succeeds on the same escrow; a
+//     257-character eventId throws the exact build error, and
+//     the at-cap signature verifies under the legacy verifier.
+// The note escrow is rebuilt on every iteration (dispatch
+// mutates), so the rebuild cost is inside the timed region.
+// Fixed timestamps, no network, no randomness, no wall clock.
+// ---------------------------------------------------------------------
+const NOTE_AT_CAP = "n".repeat(32768);
+const NOTE_OVER_CAP = "n".repeat(32769);
+const EVENT_ID_AT_CAP = "e".repeat(256);
+const EVENT_ID_OVER_CAP = "e".repeat(257);
+const NOTE_OVER_CAP_ERROR =
+  "invalid dispatch: note must be at most 32768 characters, got 32769";
+const EVENT_ID_OVER_CAP_ERROR =
+  "cannot build settlement webhook: 'eventId' must be at most 256 characters, got 257 for BENCH-001";
+
+// Outside the timed loops: the exported caps are the hand-pinned
+// 32,768 / 256 the fixtures above sit on.
+if (MAX_NOTE_LENGTH !== 32768 || MAX_EVENT_ID_LENGTH !== 256) {
+  throw new Error(
+    "benchmark fixture failed: MAX_NOTE_LENGTH / MAX_EVENT_ID_LENGTH differ from the hand-pinned 32768 / 256",
+  );
+}
+
+function runNoteAtCap(): { escrow: Escrow; fundedState: EscrowState } {
+  const escrow = new Escrow("BENCH-NOTE-CAP");
+  const fundedState = escrow.dispatch("FUND", NOTE_AT_CAP, DEPOSIT_AMOUNT, {
+    at: new Date(BASE_MS).toISOString(),
+  });
+  return { escrow, fundedState };
+}
+
+// The at-cap FUND entry's hash, pinned from one deterministic
+// run: every timed iteration must reproduce it exactly, which
+// proves the 32,768-character note landed verbatim in the
+// hash-chain input, not merely in a side field.
+const NOTE_AT_CAP_HASH = runNoteAtCap().escrow.history[0]!.hash;
+
+function checkNoteAtCap(
+  escrow: Escrow,
+  fundedState: EscrowState,
+  where: string,
+): void {
+  const entry = escrow.history[0]!;
+  if (
+    fundedState !== "FUNDED" ||
+    escrow.state !== "FUNDED" ||
+    escrow.history.length !== 1 ||
+    entry.seq !== 1 ||
+    entry.event !== "FUND" ||
+    entry.from !== "CREATED" ||
+    entry.to !== "FUNDED" ||
+    entry.amount !== DEPOSIT_AMOUNT ||
+    entry.at !== new Date(BASE_MS).toISOString() ||
+    entry.note !== NOTE_AT_CAP ||
+    entry.note?.length !== 32768 ||
+    entry.hash !== NOTE_AT_CAP_HASH
+  ) {
+    throw new Error(`benchmark self-check failed: ${where}`);
+  }
+}
+
+function runEventIdAtCap(): ReturnType<typeof buildSettlementWebhook> {
+  return buildSettlementWebhook(report, {
+    secret: WEBHOOK_SECRET,
+    now: WEBHOOK_NOW,
+    eventId: EVENT_ID_AT_CAP,
+  });
+}
+
+// The at-cap build's HMAC signature, pinned from one
+// deterministic build (fixed report, secret, instant, eventId):
+// every timed iteration must reproduce it exactly.
+const EVENT_ID_AT_CAP_SIGNATURE = runEventIdAtCap().signature;
+
+function checkEventIdAtCap(
+  built: ReturnType<typeof buildSettlementWebhook>,
+  where: string,
+): void {
+  if (
+    built.payload.event !== "escrow.settled" ||
+    built.payload.eventId !== EVENT_ID_AT_CAP ||
+    built.payload.eventId.length !== 256 ||
+    built.payload.escrowId !== "BENCH-001" ||
+    built.payload.outcome !== "released" ||
+    built.payload.deposit !== DEPOSIT_AMOUNT ||
+    built.payload.at !== WEBHOOK_NOW.toISOString() ||
+    built.signature !== EVENT_ID_AT_CAP_SIGNATURE
+  ) {
+    throw new Error(`benchmark self-check failed: ${where}`);
+  }
+}
+
+// Pre-checks outside timing: the timed shapes themselves are
+// correct, and the pinned at-cap signature genuinely verifies
+// (not merely stable across builds).
+{
+  const run = runNoteAtCap();
+  checkNoteAtCap(run.escrow, run.fundedState, "note cap fixture");
+}
+{
+  const built = runEventIdAtCap();
+  checkEventIdAtCap(built, "eventId cap fixture");
+  if (
+    !verifySettlementWebhook(
+      JSON.stringify(built.payload),
+      built.signature,
+      WEBHOOK_SECRET,
+    )
+  ) {
+    throw new Error(
+      "benchmark fixture failed: at-cap eventId webhook does not verify",
+    );
+  }
+}
+
+// Outside the timed loops: one character over either cap is
+// rejected with the exact named error, never truncated.
+{
+  const escrow = new Escrow("BENCH-NOTE-OVER-CAP");
+  let noteError = "";
+  try {
+    escrow.dispatch("FUND", NOTE_OVER_CAP, DEPOSIT_AMOUNT, {
+      at: new Date(BASE_MS).toISOString(),
+    });
+  } catch (err) {
+    noteError = err instanceof Error ? err.message : String(err);
+  }
+  if (
+    noteError !== NOTE_OVER_CAP_ERROR ||
+    escrow.state !== "CREATED" ||
+    escrow.history.length !== 0
+  ) {
+    throw new Error(
+      "benchmark fixture failed: over-cap note rejection mismatch",
+    );
+  }
+  // The rejected note left no trace: the at-cap note succeeds on
+  // the same escrow and is recorded verbatim.
+  const fundedState = escrow.dispatch("FUND", NOTE_AT_CAP, DEPOSIT_AMOUNT, {
+    at: new Date(BASE_MS).toISOString(),
+  });
+  checkNoteAtCap(escrow, fundedState, "note cap after over-cap rejection");
+}
+{
+  let eventIdError = "";
+  try {
+    buildSettlementWebhook(report, {
+      secret: WEBHOOK_SECRET,
+      now: WEBHOOK_NOW,
+      eventId: EVENT_ID_OVER_CAP,
+    });
+  } catch (err) {
+    eventIdError = err instanceof Error ? err.message : String(err);
+  }
+  if (eventIdError !== EVENT_ID_OVER_CAP_ERROR) {
+    throw new Error(
+      "benchmark fixture failed: over-cap eventId rejection mismatch",
+    );
+  }
+  checkEventIdAtCap(runEventIdAtCap(), "eventId cap after over-cap rejection");
+}
+
+function benchNoteLengthCap(): number {
+  return measure(() => {
+    const run = runNoteAtCap();
+    checkNoteAtCap(run.escrow, run.fundedState, "note cap");
+  }, ITERATIONS);
+}
+
+function benchEventIdLengthCap(): number {
+  return measure(() => {
+    checkEventIdAtCap(runEventIdAtCap(), "eventId cap");
+  }, ITERATIONS);
+}
+
 // Quorum approval-statement construction fixture (backlog #1166):
 // the fixed 5-of-9 quorum's five approvers (the first five of the
 // bench's 9-signer set, dao-1..dao-5 — the same signers the quorum
@@ -20723,6 +20953,8 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "totalLocked (batch 5 escrows, mixed)", ops: benchTotalLocked() },
   { path: "Escrow constructor (256-char id at MAX_ESCROW_ID_LENGTH cap)", ops: benchEscrowIdLengthCap() },
   { path: "dispatch FUND (256-char idempotencyKey at MAX_IDEMPOTENCY_KEY_LENGTH cap)", ops: benchIdempotencyKeyLengthCap() },
+  { path: "dispatch FUND (32768-char note at MAX_NOTE_LENGTH cap)", ops: benchNoteLengthCap() },
+  { path: "buildSettlementWebhook (256-char eventId at MAX_EVENT_ID_LENGTH cap)", ops: benchEventIdLengthCap() },
 ];
 
 console.log("path                                              throughput");
