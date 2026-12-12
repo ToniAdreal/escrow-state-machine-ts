@@ -436,6 +436,20 @@ use). `test/stateDiagram.test.ts` asserts edge parity and
   middle entry fails even under the correct key. The demo's key is a
   fixed printed placeholder, not a real secret — key management stays
   the caller's problem, exactly as in a real deployment.
+  Snapshots are versioned envelopes: `toJSON()` always writes
+  `v: SNAPSHOT_VERSION` (currently `1`; the constant is exported from
+  the package entry) as the snapshot's first field, ahead of `id`,
+  `state`, and `history`. `Escrow.fromJSON()` accepts a snapshot with
+  no `v` at all as a legacy pre-versioning snapshot, and re-exporting
+  the restored escrow upgrades it to `v: 1`. A present `v` that is not
+  exactly the number `1` — a future `2`, `0`, the string `"1"`, or
+  `null` — is rejected with `invalid snapshot: unsupported snapshot
+  version <value>`. The version gate runs before the unknown-field,
+  structural, and hash-chain checks, so a snapshot written by an
+  unknown future format reports its version problem instead of a
+  misleading corruption error; `diffEscrowSnapshots` applies the same
+  gate to both sides (tagged `invalid snapshot diff`). That is what
+  keeps a future format evolution distinguishable from tampering.
   `FUND` accepts an optional `amount`
   argument — it is validated as a finite non-negative number at the dispatch
   boundary (anything else throws) and recorded on the audit entry; passing an
