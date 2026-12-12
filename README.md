@@ -81,7 +81,13 @@ off (the legacy signature-only behavior). It then runs that same
 webhook through `verifySettlementWebhookStrict` — the recommended
 receiver path with all three gates on by default — which passes
 fresh (1 minute after `at`), refuses the identical signed body 10
-minutes later, and refuses the keyless twin at the fresh instant.
+minutes later, and refuses the keyless twin at the fresh instant; it
+then pins the strict max-age boundary itself — exactly
+`STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS` (5 minutes) after `at` the
+payload still verifies (the age gate is inclusive), 1 ms past the
+boundary the identical signed body is refused, and the signature
+alone still verifies at that expired instant, so the refusal is the
+age gate, not the signature.
 The receiver side then
 runs that webhook's `eventId` through `SettlementEventDedupe` on a
 fixed clock (1-hour TTL, starting at the webhook's `at`): the first

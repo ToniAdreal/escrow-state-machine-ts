@@ -498,6 +498,8 @@ import {
   DEMO_WEBHOOK_ROTATION_UNRELATED_SECRET,
   DEMO_WEBHOOK_SECRET,
   DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
+  DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS,
+  DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS,
   DEMO_WEBHOOK_STRICT_STALE_NOW_MS,
 } from "../src/demo.js";
 import {
@@ -1451,6 +1453,9 @@ test("demo shows strict webhook verification: fresh passes, 10-minute-old and ke
     webhookStrictFresh,
     webhookStrictStale,
     webhookStrictKeyless,
+    webhookStrictMaxAgeBoundary,
+    webhookStrictMaxAgeExpired,
+    webhookStrictMaxAgeSignatureOnly,
     lines,
   } = await runDemo();
 
@@ -1461,6 +1466,21 @@ test("demo shows strict webhook verification: fresh passes, 10-minute-old and ke
   assert.equal(webhookStrictFresh, true);
   assert.equal(webhookStrictStale, false);
   assert.equal(webhookStrictKeyless, false);
+  // The max-age boundary readings (backlog #1701): exactly at the
+  // strict default window edge it still verifies (inclusive), 1 ms
+  // past it is refused, and the signature alone still verifies at
+  // the expired instant.
+  assert.equal(webhookStrictMaxAgeBoundary, true);
+  assert.equal(webhookStrictMaxAgeExpired, false);
+  assert.equal(webhookStrictMaxAgeSignatureOnly, true);
+  assert.equal(
+    DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS,
+    Date.parse(DEMO_WEBHOOK_AT) + STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS,
+  );
+  assert.equal(
+    DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS,
+    DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS + 1,
+  );
 
   // The injected instants sit on either side of the strict default
   // window: 1 minute after `at` is inside the 5-minute maxAgeMs,
@@ -1511,6 +1531,30 @@ test("demo shows strict webhook verification: fresh passes, 10-minute-old and ke
     ),
     true,
   );
+  assert.equal(
+    verifySettlementWebhookStrict(
+      body,
+      webhook.signature,
+      strictOpts(DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS),
+    ),
+    true,
+  );
+  assert.equal(
+    verifySettlementWebhookStrict(
+      body,
+      webhook.signature,
+      strictOpts(DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS),
+    ),
+    false,
+  );
+  assert.equal(
+    verifySettlementWebhook(
+      body,
+      webhook.signature,
+      strictOpts(DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS),
+    ),
+    true,
+  );
   const { eventId: _testDroppedEventId, ...keylessPayload } =
     webhook.payload;
   const keylessBody = JSON.stringify(keylessPayload);
@@ -1552,6 +1596,21 @@ test("demo shows strict webhook verification: fresh passes, 10-minute-old and ke
       "  without eventId at the fresh instant — verifySettlementWebhookStrict: false (signature valid, but no key to deduplicate on — fail-closed)",
     ),
   );
+  assert.ok(
+    text.includes(
+      "  exactly at the max-age boundary (now at +300000 ms = STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS) — verifySettlementWebhookStrict: true (the age gate is inclusive — exactly 5 minutes old still passes)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  1 ms past the max-age boundary (now at +300001 ms) — verifySettlementWebhookStrict: false (the replay window has closed — fail-closed)",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "  signature-only at that expired instant — verifySettlementWebhook: true (the signature itself is still valid; only the strict age gate refuses it)",
+    ),
+  );
   const gateAt = text.indexOf("Webhook eventId gate (verifySettlementWebhook");
   const strictAt = text.indexOf(
     "Strict webhook verification (verifySettlementWebhookStrict",
@@ -1573,14 +1632,28 @@ test("demo strict webhook segment is deterministic: two runs print byte-identica
   const a = await runDemo();
   const b = await runDemo();
   const segA = segment(a.lines);
-  // Header + 3 verdict lines; every value is derived from the fixed
+  // Header + 6 verdict lines; every value is derived from the fixed
   // webhook and the injected fixed instants alone, so no
   // normalization is needed.
-  assert.equal(segA.length, 4);
+  assert.equal(segA.length, 7);
   assert.deepEqual(segA, segment(b.lines));
   assert.deepEqual(
-    [a.webhookStrictFresh, a.webhookStrictStale, a.webhookStrictKeyless],
-    [b.webhookStrictFresh, b.webhookStrictStale, b.webhookStrictKeyless],
+    [
+      a.webhookStrictFresh,
+      a.webhookStrictStale,
+      a.webhookStrictKeyless,
+      a.webhookStrictMaxAgeBoundary,
+      a.webhookStrictMaxAgeExpired,
+      a.webhookStrictMaxAgeSignatureOnly,
+    ],
+    [
+      b.webhookStrictFresh,
+      b.webhookStrictStale,
+      b.webhookStrictKeyless,
+      b.webhookStrictMaxAgeBoundary,
+      b.webhookStrictMaxAgeExpired,
+      b.webhookStrictMaxAgeSignatureOnly,
+    ],
   );
 });
 

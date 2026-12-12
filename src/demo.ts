@@ -604,6 +604,7 @@ import {
   MAX_NOTE_LENGTH,
   MAX_OUTBOX_ERROR_LENGTH,
   MAX_SETTLEMENT_REF_LENGTH,
+  STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS,
   nextEscrowDeadline,
   parseEscrowHistory,
   parseMinorUnits,
@@ -915,6 +916,22 @@ export const DEMO_WEBHOOK_FRESHNESS_FUTURE_NOW_MS =
 export const DEMO_WEBHOOK_STRICT_FRESH_NOW_MS = DEMO_DEDUPE_START_MS + 60_000;
 export const DEMO_WEBHOOK_STRICT_STALE_NOW_MS =
   DEMO_DEDUPE_START_MS + 600_000;
+
+/**
+ * Strict max-age boundary fixtures (backlog #1701): the two injected
+ * instants that pin the strict default window edge exactly. The
+ * boundary instant sits exactly
+ * {@link STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS} after the main
+ * webhook's `at` — the age gate is inclusive (`now - atMs > maxAgeMs`
+ * refuses), so it still verifies — and the expired instant sits
+ * 1 ms past it, where the same signed body is refused even though
+ * its signature still verifies on its own. Both derive from the
+ * library default constant, never a re-pinned literal.
+ */
+export const DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS =
+  DEMO_DEDUPE_START_MS + STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS;
+export const DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS =
+  DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS + 1;
 
 /**
  * Webhook secret-rotation fixtures: the receiver-side rotation
@@ -3831,6 +3848,24 @@ export interface DemoResult {
    * so the eventId gate refuses fail-closed.
    */
   webhookStrictKeyless: boolean;
+  /**
+   * Strict verdict on the main webhook at exactly the strict
+   * default max-age boundary (now = `at` +
+   * `STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS`): `true` — the age gate
+   * is inclusive, so a payload exactly 5 minutes old still passes.
+   */
+  webhookStrictMaxAgeBoundary: boolean;
+  /**
+   * Strict verdict on the identical signed body 1 ms past that
+   * boundary: `false` — the replay window has closed.
+   */
+  webhookStrictMaxAgeExpired: boolean;
+  /**
+   * Signature-only verdict (`verifySettlementWebhook`, no freshness
+   * gates) on the same body at the expired instant: `true` — the
+   * refusal above is the strict age gate, not the signature.
+   */
+  webhookStrictMaxAgeSignatureOnly: boolean;
   /**
    * Receiver-side dedupe store after the demo's three deliveries of
    * the main webhook's `eventId` (new, duplicate, new-after-TTL):
@@ -7828,13 +7863,46 @@ export async function runDemo(): Promise<DemoResult> {
       now: DEMO_WEBHOOK_STRICT_FRESH_NOW_MS,
     },
   );
+  // The max-age boundary itself (backlog #1701): exactly at the
+  // strict default window edge the age gate is inclusive and the
+  // payload still verifies; 1 ms past it the identical signed body
+  // is refused, while the signature alone still verifies — the
+  // refusal is the age gate, not the signature. The boundary
+  // instants derive from STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS.
+  const webhookStrictMaxAgeBoundary = verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_MAX_AGE_BOUNDARY_NOW_MS,
+    },
+  );
+  const webhookStrictMaxAgeExpired = verifySettlementWebhookStrict(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS,
+    },
+  );
+  const webhookStrictMaxAgeSignatureOnly = verifySettlementWebhook(
+    webhookBody,
+    webhook.signature,
+    {
+      secrets: [DEMO_WEBHOOK_SECRET],
+      now: DEMO_WEBHOOK_STRICT_MAX_AGE_EXPIRED_NOW_MS,
+    },
+  );
   if (
     webhookStrictFresh !== true ||
     webhookStrictStale !== false ||
-    webhookStrictKeyless !== false
+    webhookStrictKeyless !== false ||
+    webhookStrictMaxAgeBoundary !== true ||
+    webhookStrictMaxAgeExpired !== false ||
+    webhookStrictMaxAgeSignatureOnly !== true
   ) {
     throw new Error(
-      "demo fixture broken: strict webhook verification does not match the pinned shape (the fresh main webhook verifies under the strict defaults, the same signed body 10 minutes after `at` is refused, and the keyless twin is refused at the fresh instant)",
+      "demo fixture broken: strict webhook verification does not match the pinned shape (the fresh main webhook verifies under the strict defaults, the same signed body 10 minutes after `at` is refused, the keyless twin is refused at the fresh instant, exactly at the max-age boundary it still verifies, 1 ms past the boundary it is refused, and the signature alone still verifies at the expired instant)",
     );
   }
   lines.push(
@@ -7843,6 +7911,9 @@ export async function runDemo(): Promise<DemoResult> {
     `  fresh (now 1 minute after at ${webhook.payload.at}) — verifySettlementWebhookStrict: ${webhookStrictFresh} (signature valid, inside the 5-minute window, eventId present)`,
     `  10 minutes old (now at +600000 ms, past the 5-minute maxAgeMs) — verifySettlementWebhookStrict: ${webhookStrictStale} (signature still valid, but the replay window has closed — fail-closed)`,
     `  without eventId at the fresh instant — verifySettlementWebhookStrict: ${webhookStrictKeyless} (signature valid, but no key to deduplicate on — fail-closed)`,
+    `  exactly at the max-age boundary (now at +${STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS} ms = STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS) — verifySettlementWebhookStrict: ${webhookStrictMaxAgeBoundary} (the age gate is inclusive — exactly 5 minutes old still passes)`,
+    `  1 ms past the max-age boundary (now at +${STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS + 1} ms) — verifySettlementWebhookStrict: ${webhookStrictMaxAgeExpired} (the replay window has closed — fail-closed)`,
+    `  signature-only at that expired instant — verifySettlementWebhook: ${webhookStrictMaxAgeSignatureOnly} (the signature itself is still valid; only the strict age gate refuses it)`,
   );
 
   // --- Receiver dedupe: the same eventId delivered three times ---
@@ -18037,6 +18108,9 @@ export async function runDemo(): Promise<DemoResult> {
     webhookStrictFresh,
     webhookStrictStale,
     webhookStrictKeyless,
+    webhookStrictMaxAgeBoundary,
+    webhookStrictMaxAgeExpired,
+    webhookStrictMaxAgeSignatureOnly,
     webhookDedupe,
     chainedReceiverDedupe,
     chainedReceiverStrictFresh,
