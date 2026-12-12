@@ -2277,6 +2277,32 @@
  *      then succeeds on the same escrow). With these two rows
  *      every `MAX_*` input cap in the library has a throughput
  *      row. No network, no randomness, and no wall clock.
+ * 124. settlement-ref length cap in history parsing — one row
+ *      sitting exactly on the shared 256-character
+ *      settlementRef/refundRef parse guard, the one `MAX_*` cap
+ *      item 123's closing claim missed because its guard sits in
+ *      history parsing (and the fingerprint record) rather than
+ *      only in dispatch. The timed row parses a fixed 4-entry
+ *      RELEASED history (FUND of the golden 10,630 at the base
+ *      instant, SUBMIT_MILESTONE at BASE + 1s, VERIFY_PASS at
+ *      BASE + 2s, RELEASE at BASE + 3s) whose RELEASE entry
+ *      carries a 256-character settlementRef, starting from the
+ *      serialized JSON text on every iteration and pinning the
+ *      parsed entries entry-for-entry (canonical NDJSON form,
+ *      the at-cap ref verbatim, and the RELEASE entry hash —
+ *      the ref is hashed into the audit chain, so the chain
+ *      re-verification over it is inside the timed region).
+ *      Boundary sizes are hand-pinned literals (256 accepted,
+ *      257 rejected) and the exported
+ *      `MAX_SETTLEMENT_REF_LENGTH` constant is pinned to 256
+ *      outside the timed loop. Also outside the timed loop, a
+ *      257-character settlementRef is pinned to the exact parse
+ *      rejection naming history[3], and a fixed 3-entry REFUNDED
+ *      history carrying a 256-character refundRef is pinned to
+ *      parse accepted while its 257-character twin is pinned to
+ *      the exact parse rejection naming history[2] — the same
+ *      shared cap on both external references. No network, no
+ *      randomness, and no wall clock.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2348,6 +2374,7 @@ import {
   MAX_IDEMPOTENCY_KEY_LENGTH,
   MAX_NOTE_LENGTH,
   MAX_OUTBOX_ERROR_LENGTH,
+  MAX_SETTLEMENT_REF_LENGTH,
   nextEscrowDeadline,
   parseEscrowHistory,
   parseMinorUnits,
@@ -18805,6 +18832,236 @@ function benchActorLengthCap(): number {
   }, ITERATIONS);
 }
 
+// ---------------------------------------------------------------------
+// Settlement-ref length-cap parse fixture (backlog #1716): the
+// shared 256-character settlementRef/refundRef cap as a history-
+// parsing cost path, measured with a legal ref sitting exactly on
+// the cap. This is the one `MAX_*` cap the #1710 rows' closing
+// claim missed: its guard does not sit only in dispatch — the
+// history parser applies the same bar to untrusted logs
+// (src/stateMachine.ts, the settlementRef/refundRef checks in the
+// snapshot/history parse, settlementRef only on RELEASE and
+// ARBITRATE_SPLIT entries, refundRef only on ARBITRATE_REFUND
+// entries, both capped at MAX_SETTLEMENT_REF_LENGTH), and the
+// idempotency-fingerprint record applies it too. Boundary sizes
+// are hand-pinned literals (256 accepted, 257 rejected) rather
+// than derived from the exported constant, and the constant
+// itself is pinned below, so a drift in the cap fails the bench
+// instead of silently moving the fixture. Hand-written
+// expectations, cross-checked against src/stateMachine.ts and
+// test/settlementRef.test.ts / test/refundRef.test.ts (a
+// 256-character ref passes, cap inclusive, on both sides):
+//   - the fixed 4-entry RELEASED history (FUND of the golden
+//     10,630 at the base instant, SUBMIT_MILESTONE at BASE + 1s,
+//     VERIFY_PASS at BASE + 2s, RELEASE at BASE + 3s carrying a
+//     256-character settlementRef) parses from its serialized
+//     JSON text to the same 4 entries verbatim — canonical
+//     NDJSON form identical, the RELEASE entry (seq 4,
+//     VERIFIED -> RELEASED) carrying the at-cap ref and its
+//     pinned entry hash, the ref hashed into the audit chain
+//     so the chain re-verification over it is inside the timed
+//     region;
+//   - a detached copy whose RELEASE entry carries a
+//     257-character settlementRef is rejected with the exact
+//     parse error naming history[3] — the length check runs in
+//     the structural parse, before chain re-verification, so
+//     the cap error is what surfaces, never a hash-chain error;
+//   - the fixed 3-entry REFUNDED history (FUND at the base
+//     instant, DISPUTE at BASE + 1s, ARBITRATE_REFUND at
+//     BASE + 2s carrying a 256-character refundRef) parses
+//     accepted with the refundRef verbatim, and its detached
+//     257-character twin is rejected with the exact parse
+//     error naming history[2] — the same shared cap.
+// Fixed timestamps, no network, no randomness, no wall clock.
+// ---------------------------------------------------------------------
+const SETTLEMENT_REF_AT_CAP = "s".repeat(256);
+const SETTLEMENT_REF_OVER_CAP = "s".repeat(257);
+const REFUND_REF_AT_CAP = "r".repeat(256);
+const REFUND_REF_OVER_CAP = "r".repeat(257);
+const SETTLEMENT_REF_OVER_CAP_ERROR =
+  "invalid snapshot: history[3]: settlementRef must be at most 256 characters, got 257";
+const REFUND_REF_OVER_CAP_ERROR =
+  "invalid snapshot: history[2]: refundRef must be at most 256 characters, got 257";
+
+// Outside the timed loop: the exported cap is the hand-pinned
+// 256 the fixtures below sit on.
+if (MAX_SETTLEMENT_REF_LENGTH !== 256) {
+  throw new Error(
+    "benchmark fixture failed: MAX_SETTLEMENT_REF_LENGTH differs from the hand-pinned 256",
+  );
+}
+
+function buildSettlementRefCapHistory(): EscrowHistoryEntry[] {
+  const escrow = new Escrow("BENCH-SETTLEMENT-REF-CAP");
+  escrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+    at: new Date(BASE_MS).toISOString(),
+  });
+  escrow.dispatch("SUBMIT_MILESTONE", undefined, undefined, {
+    at: new Date(BASE_MS + 1000).toISOString(),
+  });
+  escrow.dispatch("VERIFY_PASS", undefined, undefined, {
+    at: new Date(BASE_MS + 2000).toISOString(),
+  });
+  escrow.dispatch("RELEASE", undefined, undefined, {
+    at: new Date(BASE_MS + 3000).toISOString(),
+    settlementRef: SETTLEMENT_REF_AT_CAP,
+  });
+  return [...escrow.history];
+}
+
+const settlementRefCapHistory = buildSettlementRefCapHistory();
+const SETTLEMENT_REF_CAP_HISTORY_TEXT = JSON.stringify(
+  settlementRefCapHistory,
+);
+// The at-cap RELEASE entry's hash, pinned from the one
+// deterministic fixture build: every timed iteration must
+// reproduce it exactly, which proves the 256-character ref
+// landed verbatim in the hash-chain input, not merely in a
+// side field.
+const SETTLEMENT_REF_AT_CAP_HASH = settlementRefCapHistory[3]!.hash;
+
+function checkSettlementRefCapParsed(
+  parsed: EscrowHistoryEntry[],
+  where: string,
+): void {
+  const last = parsed[3]!;
+  if (
+    parsed.length !== 4 ||
+    historyToNdjson(parsed) !== historyToNdjson(settlementRefCapHistory) ||
+    parsed[0]!.event !== "FUND" ||
+    parsed[0]!.amount !== DEPOSIT_AMOUNT ||
+    parsed[1]!.event !== "SUBMIT_MILESTONE" ||
+    parsed[2]!.event !== "VERIFY_PASS" ||
+    last.seq !== 4 ||
+    last.event !== "RELEASE" ||
+    last.from !== "VERIFIED" ||
+    last.to !== "RELEASED" ||
+    last.at !== new Date(BASE_MS + 3000).toISOString() ||
+    last.settlementRef !== SETTLEMENT_REF_AT_CAP ||
+    last.settlementRef?.length !== 256 ||
+    last.hash !== SETTLEMENT_REF_AT_CAP_HASH
+  ) {
+    throw new Error(`benchmark self-check failed: ${where}`);
+  }
+}
+
+function buildRefundRefCapHistory(): EscrowHistoryEntry[] {
+  const escrow = new Escrow("BENCH-REFUND-REF-CAP");
+  escrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+    at: new Date(BASE_MS).toISOString(),
+  });
+  escrow.dispatch("DISPUTE", undefined, undefined, {
+    at: new Date(BASE_MS + 1000).toISOString(),
+  });
+  escrow.dispatch("ARBITRATE_REFUND", undefined, undefined, {
+    at: new Date(BASE_MS + 2000).toISOString(),
+    refundRef: REFUND_REF_AT_CAP,
+  });
+  return [...escrow.history];
+}
+
+const refundRefCapHistory = buildRefundRefCapHistory();
+const REFUND_REF_CAP_HISTORY_TEXT = JSON.stringify(refundRefCapHistory);
+
+// Pre-checks outside timing: the at-cap settlementRef history
+// parses to exactly the hand-written expectations, and the
+// at-cap refundRef history parses accepted with the ref
+// verbatim (the shared cap is inclusive on both sides).
+checkSettlementRefCapParsed(
+  parseEscrowHistory(JSON.parse(SETTLEMENT_REF_CAP_HISTORY_TEXT) as unknown),
+  "settlement ref cap fixture",
+);
+{
+  const parsed = parseEscrowHistory(
+    JSON.parse(REFUND_REF_CAP_HISTORY_TEXT) as unknown,
+  );
+  const last = parsed[2]!;
+  if (
+    parsed.length !== 3 ||
+    historyToNdjson(parsed) !== historyToNdjson(refundRefCapHistory) ||
+    last.seq !== 3 ||
+    last.event !== "ARBITRATE_REFUND" ||
+    last.from !== "DISPUTED" ||
+    last.to !== "REFUNDED" ||
+    last.at !== new Date(BASE_MS + 2000).toISOString() ||
+    last.refundRef !== REFUND_REF_AT_CAP ||
+    last.refundRef?.length !== 256
+  ) {
+    throw new Error(
+      "benchmark fixture failed: refund ref cap fixture mismatch",
+    );
+  }
+}
+
+// Outside the timed loop: one character over the cap is
+// rejected with the exact named parse error on each side,
+// never truncated — and the original texts still parse
+// afterwards, proving the over-cap copies were detached.
+{
+  const overCap = (
+    JSON.parse(SETTLEMENT_REF_CAP_HISTORY_TEXT) as Array<
+      Record<string, unknown>
+    >
+  ).map((entry) => ({ ...entry }));
+  overCap[3]!.settlementRef = SETTLEMENT_REF_OVER_CAP;
+  let settlementRefError = "";
+  try {
+    parseEscrowHistory(JSON.parse(JSON.stringify(overCap)) as unknown);
+  } catch (err) {
+    settlementRefError = err instanceof Error ? err.message : String(err);
+  }
+  if (settlementRefError !== SETTLEMENT_REF_OVER_CAP_ERROR) {
+    throw new Error(
+      "benchmark fixture failed: over-cap settlementRef rejection mismatch",
+    );
+  }
+  checkSettlementRefCapParsed(
+    parseEscrowHistory(
+      JSON.parse(SETTLEMENT_REF_CAP_HISTORY_TEXT) as unknown,
+    ),
+    "settlement ref cap after over-cap rejection",
+  );
+}
+{
+  const overCap = (
+    JSON.parse(REFUND_REF_CAP_HISTORY_TEXT) as Array<
+      Record<string, unknown>
+    >
+  ).map((entry) => ({ ...entry }));
+  overCap[2]!.refundRef = REFUND_REF_OVER_CAP;
+  let refundRefError = "";
+  try {
+    parseEscrowHistory(JSON.parse(JSON.stringify(overCap)) as unknown);
+  } catch (err) {
+    refundRefError = err instanceof Error ? err.message : String(err);
+  }
+  if (refundRefError !== REFUND_REF_OVER_CAP_ERROR) {
+    throw new Error(
+      "benchmark fixture failed: over-cap refundRef rejection mismatch",
+    );
+  }
+  const parsed = parseEscrowHistory(
+    JSON.parse(REFUND_REF_CAP_HISTORY_TEXT) as unknown,
+  );
+  if (parsed[2]!.refundRef !== REFUND_REF_AT_CAP) {
+    throw new Error(
+      "benchmark fixture failed: refund ref cap after over-cap rejection",
+    );
+  }
+}
+
+function benchSettlementRefLengthCap(): number {
+  return measure(() => {
+    checkSettlementRefCapParsed(
+      parseEscrowHistory(
+        JSON.parse(SETTLEMENT_REF_CAP_HISTORY_TEXT) as unknown,
+      ),
+      "settlement ref cap",
+    );
+  }, ITERATIONS);
+}
+
+
 // Quorum approval-statement construction fixture (backlog #1166):
 // the fixed 5-of-9 quorum's five approvers (the first five of the
 // bench's 9-signer set, dao-1..dao-5 — the same signers the quorum
@@ -21224,6 +21481,7 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "buildSettlementWebhook (256-char eventId at MAX_EVENT_ID_LENGTH cap)", ops: benchEventIdLengthCap() },
   { path: "dispatch VERIFY_PASS (32768-char evidence at MAX_EVIDENCE_LENGTH cap)", ops: benchEvidenceLengthCap() },
   { path: "dispatch FUND (256-char actor at MAX_ACTOR_LENGTH cap)", ops: benchActorLengthCap() },
+  { path: "parseEscrowHistory (256-char settlementRef at MAX_SETTLEMENT_REF_LENGTH cap)", ops: benchSettlementRefLengthCap() },
 ];
 
 console.log("path                                              throughput");
