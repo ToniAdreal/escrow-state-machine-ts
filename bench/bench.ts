@@ -2201,7 +2201,28 @@
  *      strict future-skew gate rejects it), and a clock exactly at
  *      the boundary still verifies (inclusive). The guard window
  *      is read off the library default constant, not re-pinned
- *      here. No network, no randomness, and no wall clock.
+ *      here. No network, no randomness, and no wall clock;
+ * 121. escrow-id and idempotency-key length caps — two rows
+ *      sitting exactly on the 256-character guards. The escrow-id
+ *      row constructs a fresh `Escrow` with a 256-character id on
+ *      every iteration and pins the id verbatim, the CREATED
+ *      state, and the empty history. The idempotency-key row
+ *      dispatches FUND of the golden 10,630 at the base instant
+ *      with a 256-character `idempotencyKey` on a fresh escrow on
+ *      every iteration and pins the FUNDED state, the single
+ *      history entry, and the key recorded verbatim in the
+ *      snapshot's `idempotencyKeys`. Boundary sizes are
+ *      hand-pinned literals (256 accepted, 257 rejected), and
+ *      the exported `MAX_ESCROW_ID_LENGTH` /
+ *      `MAX_IDEMPOTENCY_KEY_LENGTH` constants are pinned to 256
+ *      outside the timed loops so a drift in either cap fails
+ *      the bench instead of silently moving the fixture. Also
+ *      outside the timed loops, a 257-character id is pinned to
+ *      the exact constructor rejection and a 257-character key
+ *      to the exact dispatch rejection, with the rejected key
+ *      leaving the escrow untouched and unconsumed (the at-cap
+ *      key then succeeds on the same escrow). No network, no
+ *      randomness, and no wall clock.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2266,6 +2287,8 @@ import {
   isOverdue,
   isSettlementComplete,
   lockedBalanceFromHistory,
+  MAX_ESCROW_ID_LENGTH,
+  MAX_IDEMPOTENCY_KEY_LENGTH,
   MAX_OUTBOX_ERROR_LENGTH,
   nextEscrowDeadline,
   parseEscrowHistory,
@@ -18117,6 +18140,174 @@ function benchTotalLocked(): number {
   }, ITERATIONS);
 }
 
+// ---------------------------------------------------------------------
+// Escrow-id / idempotency-key length-cap guard fixture (backlog
+// #1704): the two 256-character caller-identifier caps as cost
+// paths, each measured with a legal value sitting exactly on the
+// cap. Boundary sizes are hand-pinned literals (256 accepted, 257
+// rejected) rather than derived from the exported constants, and
+// the constants themselves are pinned to 256 below, so a drift in
+// either cap fails the bench instead of silently moving the
+// fixture. Hand-written expectations, cross-checked against
+// src/stateMachine.ts (the constructor id check and the dispatch
+// idempotencyKey check, both up front, neither truncating):
+//   - a 256-character escrow id constructs, is recorded verbatim,
+//     and leaves the escrow CREATED with an empty history;
+//   - FUND of the golden 10,630 at the base instant with a
+//     256-character idempotencyKey lands FUNDED with exactly one
+//     history entry (seq 1, FUND, CREATED -> FUNDED, amount
+//     10,630, at the base instant) and the key recorded verbatim
+//     in the snapshot's `idempotencyKeys`;
+//   - a 257-character id throws the exact constructor error, and
+//     a 257-character key throws the exact dispatch error leaving
+//     the escrow CREATED with an empty history and nothing
+//     consumed, so the at-cap key then succeeds on the same
+//     escrow.
+// Both escrows are rebuilt on every iteration (construction /
+// dispatch mutate or consume), so the rebuild cost is inside the
+// timed region. Fixed timestamps, no network, no randomness, no
+// wall clock.
+// ---------------------------------------------------------------------
+const ESCROW_ID_AT_CAP = "e".repeat(256);
+const ESCROW_ID_OVER_CAP = "e".repeat(257);
+const IDEMPOTENCY_KEY_AT_CAP = "k".repeat(256);
+const IDEMPOTENCY_KEY_OVER_CAP = "k".repeat(257);
+const ESCROW_ID_OVER_CAP_ERROR =
+  "invalid escrow: id must be at most 256 characters, got 257";
+const IDEMPOTENCY_KEY_OVER_CAP_ERROR =
+  "invalid dispatch options: idempotencyKey must be at most 256 characters, got 257";
+
+// Outside the timed loops: the exported caps are the hand-pinned
+// 256 the fixtures above sit on.
+if (MAX_ESCROW_ID_LENGTH !== 256 || MAX_IDEMPOTENCY_KEY_LENGTH !== 256) {
+  throw new Error(
+    "benchmark fixture failed: MAX_ESCROW_ID_LENGTH / MAX_IDEMPOTENCY_KEY_LENGTH differ from the hand-pinned 256",
+  );
+}
+
+function checkEscrowIdAtCap(escrow: Escrow, where: string): void {
+  if (
+    escrow.id !== ESCROW_ID_AT_CAP ||
+    escrow.id.length !== 256 ||
+    escrow.state !== "CREATED" ||
+    escrow.history.length !== 0
+  ) {
+    throw new Error(`benchmark self-check failed: ${where}`);
+  }
+}
+
+function checkIdempotencyKeyAtCap(
+  escrow: Escrow,
+  fundedState: EscrowState,
+  where: string,
+): void {
+  const entry = escrow.history[0]!;
+  const recordedKeys = escrow.toJSON().idempotencyKeys;
+  if (
+    fundedState !== "FUNDED" ||
+    escrow.state !== "FUNDED" ||
+    escrow.history.length !== 1 ||
+    entry.seq !== 1 ||
+    entry.event !== "FUND" ||
+    entry.from !== "CREATED" ||
+    entry.to !== "FUNDED" ||
+    entry.amount !== DEPOSIT_AMOUNT ||
+    entry.at !== new Date(BASE_MS).toISOString() ||
+    recordedKeys === undefined ||
+    recordedKeys.length !== 1 ||
+    recordedKeys[0] !== IDEMPOTENCY_KEY_AT_CAP ||
+    recordedKeys[0]!.length !== 256
+  ) {
+    throw new Error(`benchmark self-check failed: ${where}`);
+  }
+}
+
+function runIdempotencyKeyAtCap(): { escrow: Escrow; fundedState: EscrowState } {
+  const escrow = new Escrow("BENCH-IDEMPOTENCY-KEY-CAP");
+  const fundedState = escrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+    idempotencyKey: IDEMPOTENCY_KEY_AT_CAP,
+    at: new Date(BASE_MS).toISOString(),
+  });
+  return { escrow, fundedState };
+}
+
+// Pre-checks outside timing: the timed shapes themselves are
+// correct.
+checkEscrowIdAtCap(new Escrow(ESCROW_ID_AT_CAP), "escrow id cap fixture");
+{
+  const run = runIdempotencyKeyAtCap();
+  checkIdempotencyKeyAtCap(
+    run.escrow,
+    run.fundedState,
+    "idempotencyKey cap fixture",
+  );
+}
+
+// Outside the timed loops: one character over either cap is
+// rejected with the exact named error, never truncated.
+{
+  let idError = "";
+  try {
+    new Escrow(ESCROW_ID_OVER_CAP);
+  } catch (err) {
+    idError = err instanceof Error ? err.message : String(err);
+  }
+  if (idError !== ESCROW_ID_OVER_CAP_ERROR) {
+    throw new Error(
+      "benchmark fixture failed: over-cap escrow id rejection mismatch",
+    );
+  }
+}
+{
+  const escrow = new Escrow("BENCH-IDEMPOTENCY-KEY-OVER-CAP");
+  let keyError = "";
+  try {
+    escrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+      idempotencyKey: IDEMPOTENCY_KEY_OVER_CAP,
+      at: new Date(BASE_MS).toISOString(),
+    });
+  } catch (err) {
+    keyError = err instanceof Error ? err.message : String(err);
+  }
+  if (
+    keyError !== IDEMPOTENCY_KEY_OVER_CAP_ERROR ||
+    escrow.state !== "CREATED" ||
+    escrow.history.length !== 0
+  ) {
+    throw new Error(
+      "benchmark fixture failed: over-cap idempotencyKey rejection mismatch",
+    );
+  }
+  // The rejected key consumed nothing: the at-cap key succeeds on
+  // the same escrow and is recorded verbatim.
+  const fundedState = escrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+    idempotencyKey: IDEMPOTENCY_KEY_AT_CAP,
+    at: new Date(BASE_MS).toISOString(),
+  });
+  checkIdempotencyKeyAtCap(
+    escrow,
+    fundedState,
+    "idempotencyKey cap after over-cap rejection",
+  );
+}
+
+function benchEscrowIdLengthCap(): number {
+  return measure(() => {
+    checkEscrowIdAtCap(new Escrow(ESCROW_ID_AT_CAP), "escrow id cap");
+  }, ITERATIONS);
+}
+
+function benchIdempotencyKeyLengthCap(): number {
+  return measure(() => {
+    const run = runIdempotencyKeyAtCap();
+    checkIdempotencyKeyAtCap(
+      run.escrow,
+      run.fundedState,
+      "idempotencyKey cap",
+    );
+  }, ITERATIONS);
+}
+
 // Quorum approval-statement construction fixture (backlog #1166):
 // the fixed 5-of-9 quorum's five approvers (the first five of the
 // bench's 9-signer set, dao-1..dao-5 — the same signers the quorum
@@ -20530,6 +20721,8 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "settlementReportsFromNdjson (batch 5 results)", ops: benchSettlementReportsFromNdjson() },
   { path: "totalDeposited (batch 5 escrows, mixed)", ops: benchTotalDeposited() },
   { path: "totalLocked (batch 5 escrows, mixed)", ops: benchTotalLocked() },
+  { path: "Escrow constructor (256-char id at MAX_ESCROW_ID_LENGTH cap)", ops: benchEscrowIdLengthCap() },
+  { path: "dispatch FUND (256-char idempotencyKey at MAX_IDEMPOTENCY_KEY_LENGTH cap)", ops: benchIdempotencyKeyLengthCap() },
 ];
 
 console.log("path                                              throughput");
