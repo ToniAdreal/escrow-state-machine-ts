@@ -558,6 +558,7 @@ import { readmeDiagramInSync } from "./diagram.js";
 import {
   Escrow,
   GENESIS_PREV_HASH,
+  UNSPECIFIED_SETTLEMENT_CURRENCY,
   SettlementEventDedupe,
   SettlementWebhookOutbox,
   actOnStaleEscrows,
@@ -3636,6 +3637,21 @@ export const DEMO_BATCH_TOTALS_INPUTS = [
   { id: "DEMO-BATCH-REFUNDED", deposit: 700, tranche: 200 },
   { id: "DEMO-BATCH-PARTIAL", deposit: 400, tranche: 150 },
 ] as const;
+
+/**
+ * Unspecified-currency fixtures (backlog #1695): the closing
+ * segment releases two escrows on the golden deposit — one report
+ * built with no `currency` input (the report carries no `currency`
+ * key at all) and one built with the explicit code below — and
+ * summarizes the pair, so the currency-less report is seen landing
+ * in the `UNSPECIFIED_SETTLEMENT_CURRENCY` bucket ("UNSPECIFIED")
+ * instead of being folded into the explicit currency's bucket.
+ */
+export const DEMO_UNSPECIFIED_CURRENCY_INPUTS = {
+  unspecifiedId: "DEMO-CURRENCY-UNSPECIFIED",
+  explicitId: "DEMO-CURRENCY-USD",
+  explicitCurrency: "USD",
+} as const;
 
 export interface DemoResult {
   escrow: Escrow;
@@ -6898,6 +6914,28 @@ export interface DemoResult {
     totalLocked: number;
     totalReleased: number;
     totalReturned: number;
+  };
+  /**
+   * The unspecified-currency segment's readings over
+   * {@link DEMO_UNSPECIFIED_CURRENCY_INPUTS}: the
+   * `UNSPECIFIED_SETTLEMENT_CURRENCY` constant verbatim, the
+   * currency-less report's absent `currency` field (read as
+   * `null`, with no key on the report), the explicit report's
+   * `"USD"`, and the summary's `byCurrency` bucket keys in order
+   * (`["UNSPECIFIED", "USD"]`, one report and the golden 10630
+   * deposit in each bucket).
+   */
+  unspecifiedCurrency: {
+    constant: string;
+    unspecifiedEscrowId: string;
+    unspecifiedReportCurrency: string | null;
+    unspecifiedBucketReports: number;
+    unspecifiedBucketTotalDeposit: number;
+    explicitEscrowId: string;
+    explicitReportCurrency: string | null;
+    explicitBucketReports: number;
+    explicitBucketTotalDeposit: number;
+    bucketKeys: string[];
   };
   lines: string[];
 }
@@ -17851,6 +17889,108 @@ export async function runDemo(): Promise<DemoResult> {
     `  batch of ${batchTotals.escrows.length}: totalDeposited ${batchTotals.totalDeposited}, totalLocked ${batchTotals.totalLocked}, totalReleased ${batchTotals.totalReleased}, returned ${batchTotals.totalReturned} (conservation: deposited ${batchTotals.totalDeposited} = locked ${batchTotals.totalLocked} + released ${batchTotals.totalReleased} + returned ${batchTotals.totalReturned}; terminal escrows hold 0 locked, and the refunded escrow counts only its pre-refund tranche as released)`,
   );
 
+  // --- Unspecified settlement currency (final closing) ---
+  // A report built without a `currency` input carries no
+  // `currency` key at all, and the batch summary groups it under
+  // `UNSPECIFIED_SETTLEMENT_CURRENCY` ("UNSPECIFIED") — a missing
+  // label is not a currency, so it is never folded into a real
+  // currency's bucket. This segment releases two escrows on the
+  // golden deposit, builds one report each way, and pins the
+  // absent field, the constant, and the two summary buckets side
+  // by side.
+  const currencyAt = (hourOffset: number): string =>
+    `2026-03-14T${String(9 + hourOffset).padStart(2, "0")}:00:00.000Z`;
+  const driveCurrencyEscrow = (id: string, hourOffset: number): Escrow => {
+    const currencyEscrow = new Escrow(id);
+    currencyEscrow.dispatch("FUND", undefined, fees.deposit, {
+      at: currencyAt(hourOffset),
+    });
+    currencyEscrow.dispatch("SUBMIT_MILESTONE", undefined, undefined, {
+      at: currencyAt(hourOffset + 1),
+    });
+    currencyEscrow.dispatch("VERIFY_PASS", undefined, undefined, {
+      at: currencyAt(hourOffset + 2),
+    });
+    currencyEscrow.dispatch("RELEASE", undefined, undefined, {
+      at: currencyAt(hourOffset + 3),
+    });
+    return currencyEscrow;
+  };
+  const unspecifiedEscrow = driveCurrencyEscrow(
+    DEMO_UNSPECIFIED_CURRENCY_INPUTS.unspecifiedId,
+    0,
+  );
+  const explicitCurrencyEscrow = driveCurrencyEscrow(
+    DEMO_UNSPECIFIED_CURRENCY_INPUTS.explicitId,
+    4,
+  );
+  const currencyResults = buildSettlementReports([
+    {
+      escrowId: unspecifiedEscrow.id,
+      history: unspecifiedEscrow.history,
+      finalState: unspecifiedEscrow.state,
+      deposit: fees,
+      settlement: { proFeeBps: DEMO_PRO_FEE_BPS },
+    },
+    {
+      escrowId: explicitCurrencyEscrow.id,
+      history: explicitCurrencyEscrow.history,
+      finalState: explicitCurrencyEscrow.state,
+      deposit: fees,
+      settlement: { proFeeBps: DEMO_PRO_FEE_BPS },
+      currency: DEMO_UNSPECIFIED_CURRENCY_INPUTS.explicitCurrency,
+    },
+  ]);
+  const unspecifiedReport = currencyResults[0]?.report;
+  const explicitCurrencyReport = currencyResults[1]?.report;
+  const currencySummary = summarizeSettlementReports(currencyResults);
+  const unspecifiedCurrency = {
+    constant: UNSPECIFIED_SETTLEMENT_CURRENCY,
+    unspecifiedEscrowId: unspecifiedEscrow.id,
+    unspecifiedReportCurrency: unspecifiedReport?.currency ?? null,
+    unspecifiedBucketReports:
+      currencySummary.byCurrency[UNSPECIFIED_SETTLEMENT_CURRENCY]?.reports ??
+      0,
+    unspecifiedBucketTotalDeposit:
+      currencySummary.byCurrency[UNSPECIFIED_SETTLEMENT_CURRENCY]
+        ?.totalDeposit ?? 0,
+    explicitEscrowId: explicitCurrencyEscrow.id,
+    explicitReportCurrency: explicitCurrencyReport?.currency ?? null,
+    explicitBucketReports:
+      currencySummary.byCurrency[
+        DEMO_UNSPECIFIED_CURRENCY_INPUTS.explicitCurrency
+      ]?.reports ?? 0,
+    explicitBucketTotalDeposit:
+      currencySummary.byCurrency[
+        DEMO_UNSPECIFIED_CURRENCY_INPUTS.explicitCurrency
+      ]?.totalDeposit ?? 0,
+    bucketKeys: Object.keys(currencySummary.byCurrency),
+  };
+  if (
+    unspecifiedCurrency.constant !== "UNSPECIFIED" ||
+    unspecifiedReport === undefined ||
+    "currency" in unspecifiedReport ||
+    unspecifiedCurrency.unspecifiedReportCurrency !== null ||
+    explicitCurrencyReport?.currency !==
+      DEMO_UNSPECIFIED_CURRENCY_INPUTS.explicitCurrency ||
+    unspecifiedCurrency.bucketKeys.join(",") !== "UNSPECIFIED,USD" ||
+    unspecifiedCurrency.unspecifiedBucketReports !== 1 ||
+    unspecifiedCurrency.explicitBucketReports !== 1 ||
+    unspecifiedCurrency.unspecifiedBucketTotalDeposit !== fees.deposit ||
+    unspecifiedCurrency.explicitBucketTotalDeposit !== fees.deposit
+  ) {
+    throw new Error(
+      "demo fixture broken: unspecified-currency segment does not match the pinned shape (UNSPECIFIED_SETTLEMENT_CURRENCY is \"UNSPECIFIED\", the currency-less report carries no currency key, the explicit report carries \"USD\", and the summary buckets are [UNSPECIFIED, USD] with one golden-deposit report each)",
+    );
+  }
+  lines.push(
+    "",
+    "Unspecified settlement currency (UNSPECIFIED_SETTLEMENT_CURRENCY):",
+    `  ${unspecifiedCurrency.unspecifiedEscrowId}: report currency absent (no currency key) -> summary bucket "${unspecifiedCurrency.constant}" (UNSPECIFIED_SETTLEMENT_CURRENCY = "${unspecifiedCurrency.constant}"; a missing label is not folded into any real currency's bucket)`,
+    `  ${unspecifiedCurrency.explicitEscrowId}: report currency "${unspecifiedCurrency.explicitReportCurrency}" -> summary bucket "${unspecifiedCurrency.explicitReportCurrency}" (explicit code carried verbatim)`,
+    `  batch buckets: [${unspecifiedCurrency.bucketKeys.join(", ")}], ${unspecifiedCurrency.unspecifiedBucketReports} report each, totalDeposit ${unspecifiedCurrency.unspecifiedBucketTotalDeposit} per bucket (a mixed batch is read bucket by bucket, never as single-currency money)`,
+  );
+
   return {
     escrow,
     report,
@@ -18357,6 +18497,7 @@ export async function runDemo(): Promise<DemoResult> {
     arbitrationSplitDollarSettlement,
     partialReleasesCentsBatch,
     batchTotals,
+    unspecifiedCurrency,
     lines,
   };
 }

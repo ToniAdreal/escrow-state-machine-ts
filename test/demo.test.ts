@@ -362,6 +362,7 @@ import {
   DEMO_MINOR_UNIT_CONVERSION_VECTORS,
   DEMO_PARTIAL_RELEASES_CENTS_INPUTS,
   DEMO_BATCH_TOTALS_INPUTS,
+  DEMO_UNSPECIFIED_CURRENCY_INPUTS,
   DEMO_SINGLE_DELIVERY_SCRIPTED_STATUSES,
   DEMO_SINGLE_DELIVERY_URL,
   DEMO_EVENT_ID_HEADER_FANOUT_AT,
@@ -543,6 +544,7 @@ import {
   stateAtFromHistory,
   stateDiagram,
   transitionTable,
+  UNSPECIFIED_SETTLEMENT_CURRENCY,
   transitionTableJson,
   verifyHistoryChain,
   verifySettlementWebhook,
@@ -6665,10 +6667,27 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
     /Batch totals \(totalDeposited \/ totalLocked \/ totalReleased\):/,
   );
   assert.ok(
+    out.includes(
+      "  batch of 4: totalDeposited 4600, totalLocked 1250, totalReleased 2850, returned 500 (conservation: deposited 4600 = locked 1250 + released 2850 + returned 500; terminal escrows hold 0 locked, and the refunded escrow counts only its pre-refund tranche as released)",
+    ),
+  );
+  // Unspecified-currency tail: the closing segment shows the
+  // currency-less report landing in the UNSPECIFIED bucket beside
+  // an explicit-USD report.
+  assert.match(
+    out,
+    /Unspecified settlement currency \(UNSPECIFIED_SETTLEMENT_CURRENCY\):/,
+  );
+  assert.ok(
+    out.includes(
+      '  DEMO-CURRENCY-UNSPECIFIED: report currency absent (no currency key) -> summary bucket "UNSPECIFIED" (UNSPECIFIED_SETTLEMENT_CURRENCY = "UNSPECIFIED"; a missing label is not folded into any real currency\'s bucket)',
+    ),
+  );
+  assert.ok(
     out
       .trimEnd()
       .endsWith(
-        "  batch of 4: totalDeposited 4600, totalLocked 1250, totalReleased 2850, returned 500 (conservation: deposited 4600 = locked 1250 + released 2850 + returned 500; terminal escrows hold 0 locked, and the refunded escrow counts only its pre-refund tranche as released)",
+        "  batch buckets: [UNSPECIFIED, USD], 1 report each, totalDeposit 10630 per bucket (a mixed batch is read bucket by bucket, never as single-currency money)",
       ),
   );
 });
@@ -14756,21 +14775,80 @@ test("demo shows the batch-totals segment in-process: mixed batch conserves depo
     ),
   );
   assert.ok(
-    text
-      .trimEnd()
-      .endsWith(
-        "  batch of 4: totalDeposited 4600, totalLocked 1250, totalReleased 2850, returned 500 (conservation: deposited 4600 = locked 1250 + released 2850 + returned 500; terminal escrows hold 0 locked, and the refunded escrow counts only its pre-refund tranche as released)",
-      ),
+    text.includes(
+      "  batch of 4: totalDeposited 4600, totalLocked 1250, totalReleased 2850, returned 500 (conservation: deposited 4600 = locked 1250 + released 2850 + returned 500; terminal escrows hold 0 locked, and the refunded escrow counts only its pre-refund tranche as released)",
+    ),
   );
 });
 
 test("demo batch-totals segment is deterministic: two runs print byte-identical lines", async () => {
   const header = "Batch totals (totalDeposited / totalLocked / totalReleased):";
-  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const nextHeader =
+    "Unspecified settlement currency (UNSPECIFIED_SETTLEMENT_CURRENCY):";
+  const segment = (ls: string[]) =>
+    ls.slice(ls.indexOf(header) - 1, ls.indexOf(nextHeader) - 1);
   const a = await runDemo();
   const b = await runDemo();
   const segA = segment(a.lines);
   assert.equal(segA.length, 7);
   assert.deepEqual(segA, segment(b.lines));
   assert.deepEqual(a.batchTotals, b.batchTotals);
+});
+
+test("demo shows the unspecified-currency segment in-process: currency-less report buckets under UNSPECIFIED beside explicit USD", async () => {
+  const { unspecifiedCurrency, lines } = await runDemo();
+  const text = lines.join("\n");
+
+  assert.deepEqual(DEMO_UNSPECIFIED_CURRENCY_INPUTS, {
+    unspecifiedId: "DEMO-CURRENCY-UNSPECIFIED",
+    explicitId: "DEMO-CURRENCY-USD",
+    explicitCurrency: "USD",
+  });
+  assert.equal(UNSPECIFIED_SETTLEMENT_CURRENCY, "UNSPECIFIED");
+  assert.deepEqual(unspecifiedCurrency, {
+    constant: "UNSPECIFIED",
+    unspecifiedEscrowId: "DEMO-CURRENCY-UNSPECIFIED",
+    unspecifiedReportCurrency: null,
+    unspecifiedBucketReports: 1,
+    unspecifiedBucketTotalDeposit: 10630,
+    explicitEscrowId: "DEMO-CURRENCY-USD",
+    explicitReportCurrency: "USD",
+    explicitBucketReports: 1,
+    explicitBucketTotalDeposit: 10630,
+    bucketKeys: ["UNSPECIFIED", "USD"],
+  });
+
+  const header =
+    "Unspecified settlement currency (UNSPECIFIED_SETTLEMENT_CURRENCY):";
+  assert.ok(
+    text.indexOf(header) >
+      text.indexOf(
+        "Batch totals (totalDeposited / totalLocked / totalReleased):",
+      ),
+    "unspecified-currency segment must follow the batch-totals segment",
+  );
+  assert.ok(
+    text.includes(
+      '  DEMO-CURRENCY-USD: report currency "USD" -> summary bucket "USD" (explicit code carried verbatim)',
+    ),
+  );
+  assert.ok(
+    text
+      .trimEnd()
+      .endsWith(
+        "  batch buckets: [UNSPECIFIED, USD], 1 report each, totalDeposit 10630 per bucket (a mixed batch is read bucket by bucket, never as single-currency money)",
+      ),
+  );
+});
+
+test("demo unspecified-currency segment is deterministic: two runs print byte-identical lines", async () => {
+  const header =
+    "Unspecified settlement currency (UNSPECIFIED_SETTLEMENT_CURRENCY):";
+  const segment = (ls: string[]) => ls.slice(ls.indexOf(header) - 1);
+  const a = await runDemo();
+  const b = await runDemo();
+  const segA = segment(a.lines);
+  assert.equal(segA.length, 5);
+  assert.deepEqual(segA, segment(b.lines));
+  assert.deepEqual(a.unspecifiedCurrency, b.unspecifiedCurrency);
 });
