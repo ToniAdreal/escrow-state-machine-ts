@@ -2248,6 +2248,35 @@
  *      escrow), and a 257-character eventId is pinned to the
  *      exact build rejection. No network, no randomness, and no
  *      wall clock.
+ * 123. evidence and actor length caps — two rows sitting exactly
+ *      on the VERIFY_PASS evidence and dispatch-actor guards. The
+ *      evidence row rebuilds a submitted escrow (FUND of the
+ *      golden 10,630 at the base instant, SUBMIT_MILESTONE at
+ *      BASE + 1s) and dispatches VERIFY_PASS at BASE + 2s with a
+ *      32,768-character evidence reference on every iteration,
+ *      pinning the VERIFIED state, the three-entry history, the
+ *      evidence recorded verbatim on the VERIFY_PASS entry, and
+ *      the entry hash (the at-cap evidence is hashed into the
+ *      audit chain, so that hashing cost is inside the timed
+ *      region). The actor row dispatches FUND of the golden
+ *      10,630 at the base instant with a 256-character `actor`
+ *      on a fresh escrow on every iteration and pins the FUNDED
+ *      state, the single history entry, the actor recorded
+ *      verbatim, and the entry hash. Boundary sizes are
+ *      hand-pinned literals (32,768 / 256 accepted, 32,769 / 257
+ *      rejected), and the exported `MAX_EVIDENCE_LENGTH` /
+ *      `MAX_ACTOR_LENGTH` constants are pinned to 32,768 / 256
+ *      outside the timed loops so a drift in either cap fails
+ *      the bench instead of silently moving the fixture. Also
+ *      outside the timed loops, a 32,769-character evidence is
+ *      pinned to the exact dispatch rejection leaving the
+ *      submitted escrow's state and history byte-identical (the
+ *      at-cap evidence then passes on the same escrow), and a
+ *      257-character actor is pinned to the exact dispatch
+ *      rejection leaving the escrow untouched (the at-cap actor
+ *      then succeeds on the same escrow). With these two rows
+ *      every `MAX_*` input cap in the library has a throughput
+ *      row. No network, no randomness, and no wall clock.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2312,8 +2341,10 @@ import {
   isOverdue,
   isSettlementComplete,
   lockedBalanceFromHistory,
+  MAX_ACTOR_LENGTH,
   MAX_ESCROW_ID_LENGTH,
   MAX_EVENT_ID_LENGTH,
+  MAX_EVIDENCE_LENGTH,
   MAX_IDEMPOTENCY_KEY_LENGTH,
   MAX_NOTE_LENGTH,
   MAX_OUTBOX_ERROR_LENGTH,
@@ -18538,6 +18569,242 @@ function benchEventIdLengthCap(): number {
   }, ITERATIONS);
 }
 
+// ---------------------------------------------------------------------
+// Evidence / actor length-cap guard fixture (backlog #1710): the
+// 32,768-character VERIFY_PASS evidence cap and the 256-character
+// dispatch-actor cap as cost paths, each measured with a legal
+// value sitting exactly on the cap. These are the last two
+// `MAX_*` input caps without a throughput row (#1704 covered the
+// escrow-id and idempotency-key caps, #1707 the note and
+// eventId caps). Boundary sizes are hand-pinned literals
+// (32,768 / 256 accepted, 32,769 / 257 rejected) rather than
+// derived from the exported constants, and the constants
+// themselves are pinned below, so a drift in either cap fails
+// the bench instead of silently moving the fixture. Hand-written
+// expectations, cross-checked against src/stateMachine.ts (the
+// dispatch evidence check, before the requireVerifyEvidence
+// gate, never truncating; the dispatch actor check, up front
+// before the idempotency dedup and the RBAC check, never
+// truncating):
+//   - VERIFY_PASS at BASE + 2s with a 32,768-character evidence
+//     reference on a submitted escrow (FUND of the golden
+//     10,630 at the base instant, SUBMIT_MILESTONE at BASE + 1s)
+//     lands VERIFIED with exactly three history entries, the
+//     VERIFY_PASS entry (seq 3, MILESTONE_SUBMITTED -> VERIFIED)
+//     carrying the evidence verbatim and the pinned entry hash
+//     — the evidence is hashed into the audit chain, so the
+//     at-cap hashing cost is inside the timed region;
+//   - FUND of the golden 10,630 at the base instant with a
+//     256-character actor lands FUNDED with exactly one history
+//     entry (seq 1, FUND, CREATED -> FUNDED, amount 10,630, at
+//     the base instant) carrying the actor verbatim and the
+//     pinned entry hash;
+//   - a 32,769-character evidence throws the exact dispatch
+//     error leaving the submitted escrow's state and history
+//     byte-identical, so the at-cap evidence then passes on
+//     the same escrow; a 257-character actor throws the exact
+//     dispatch error leaving the escrow CREATED with an empty
+//     history, so the at-cap actor then succeeds on the same
+//     escrow.
+// Both escrows are rebuilt on every iteration (dispatch
+// mutates), so the rebuild cost is inside the timed region.
+// Fixed timestamps, no network, no randomness, no wall clock.
+// ---------------------------------------------------------------------
+const EVIDENCE_AT_CAP = "e".repeat(32768);
+const EVIDENCE_OVER_CAP = "e".repeat(32769);
+const ACTOR_AT_CAP = "a".repeat(256);
+const ACTOR_OVER_CAP = "a".repeat(257);
+const EVIDENCE_OVER_CAP_ERROR =
+  "invalid dispatch: evidence must be at most 32768 characters, got 32769";
+const ACTOR_OVER_CAP_ERROR =
+  "invalid dispatch options: actor must be at most 256 characters, got 257";
+
+// Outside the timed loops: the exported caps are the hand-pinned
+// 32,768 / 256 the fixtures above sit on.
+if (MAX_EVIDENCE_LENGTH !== 32768 || MAX_ACTOR_LENGTH !== 256) {
+  throw new Error(
+    "benchmark fixture failed: MAX_EVIDENCE_LENGTH / MAX_ACTOR_LENGTH differ from the hand-pinned 32768 / 256",
+  );
+}
+
+function buildSubmittedEscrowForEvidenceCap(id: string): Escrow {
+  const escrow = new Escrow(id);
+  escrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+    at: new Date(BASE_MS).toISOString(),
+  });
+  escrow.dispatch("SUBMIT_MILESTONE", undefined, undefined, {
+    at: new Date(BASE_MS + 1000).toISOString(),
+  });
+  return escrow;
+}
+
+function runEvidenceAtCap(): { escrow: Escrow; verifiedState: EscrowState } {
+  const escrow = buildSubmittedEscrowForEvidenceCap("BENCH-EVIDENCE-CAP");
+  const verifiedState = escrow.dispatch("VERIFY_PASS", undefined, undefined, {
+    at: new Date(BASE_MS + 2000).toISOString(),
+    evidence: EVIDENCE_AT_CAP,
+  });
+  return { escrow, verifiedState };
+}
+
+// The at-cap VERIFY_PASS entry's hash, pinned from one
+// deterministic run: every timed iteration must reproduce it
+// exactly, which proves the 32,768-character evidence landed
+// verbatim in the hash-chain input, not merely in a side field.
+const EVIDENCE_AT_CAP_HASH = runEvidenceAtCap().escrow.history[2]!.hash;
+
+function checkEvidenceAtCap(
+  escrow: Escrow,
+  verifiedState: EscrowState,
+  where: string,
+): void {
+  const entry = escrow.history[2]!;
+  if (
+    verifiedState !== "VERIFIED" ||
+    escrow.state !== "VERIFIED" ||
+    escrow.history.length !== 3 ||
+    entry.seq !== 3 ||
+    entry.event !== "VERIFY_PASS" ||
+    entry.from !== "MILESTONE_SUBMITTED" ||
+    entry.to !== "VERIFIED" ||
+    entry.at !== new Date(BASE_MS + 2000).toISOString() ||
+    entry.evidence !== EVIDENCE_AT_CAP ||
+    entry.evidence?.length !== 32768 ||
+    entry.hash !== EVIDENCE_AT_CAP_HASH
+  ) {
+    throw new Error(`benchmark self-check failed: ${where}`);
+  }
+}
+
+function runActorAtCap(): { escrow: Escrow; fundedState: EscrowState } {
+  const escrow = new Escrow("BENCH-ACTOR-CAP");
+  const fundedState = escrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+    actor: ACTOR_AT_CAP,
+    at: new Date(BASE_MS).toISOString(),
+  });
+  return { escrow, fundedState };
+}
+
+// The at-cap FUND entry's hash, pinned from one deterministic
+// run: every timed iteration must reproduce it exactly, which
+// proves the 256-character actor landed verbatim in the
+// hash-chain input, not merely in a side field.
+const ACTOR_AT_CAP_HASH = runActorAtCap().escrow.history[0]!.hash;
+
+function checkActorAtCap(
+  escrow: Escrow,
+  fundedState: EscrowState,
+  where: string,
+): void {
+  const entry = escrow.history[0]!;
+  if (
+    fundedState !== "FUNDED" ||
+    escrow.state !== "FUNDED" ||
+    escrow.history.length !== 1 ||
+    entry.seq !== 1 ||
+    entry.event !== "FUND" ||
+    entry.from !== "CREATED" ||
+    entry.to !== "FUNDED" ||
+    entry.amount !== DEPOSIT_AMOUNT ||
+    entry.at !== new Date(BASE_MS).toISOString() ||
+    entry.actor !== ACTOR_AT_CAP ||
+    entry.actor?.length !== 256 ||
+    entry.hash !== ACTOR_AT_CAP_HASH
+  ) {
+    throw new Error(`benchmark self-check failed: ${where}`);
+  }
+}
+
+// Pre-checks outside timing: the timed shapes themselves are
+// correct.
+{
+  const run = runEvidenceAtCap();
+  checkEvidenceAtCap(run.escrow, run.verifiedState, "evidence cap fixture");
+}
+{
+  const run = runActorAtCap();
+  checkActorAtCap(run.escrow, run.fundedState, "actor cap fixture");
+}
+
+// Outside the timed loops: one character over either cap is
+// rejected with the exact named error, never truncated.
+{
+  const escrow = buildSubmittedEscrowForEvidenceCap("BENCH-EVIDENCE-OVER-CAP");
+  const historyBefore = historyToNdjson(escrow.history);
+  let evidenceError = "";
+  try {
+    escrow.dispatch("VERIFY_PASS", undefined, undefined, {
+      at: new Date(BASE_MS + 2000).toISOString(),
+      evidence: EVIDENCE_OVER_CAP,
+    });
+  } catch (err) {
+    evidenceError = err instanceof Error ? err.message : String(err);
+  }
+  if (
+    evidenceError !== EVIDENCE_OVER_CAP_ERROR ||
+    escrow.state !== "MILESTONE_SUBMITTED" ||
+    escrow.history.length !== 2 ||
+    historyToNdjson(escrow.history) !== historyBefore
+  ) {
+    throw new Error(
+      "benchmark fixture failed: over-cap evidence rejection mismatch",
+    );
+  }
+  // The rejected evidence left no trace: the at-cap evidence
+  // passes on the same escrow and is recorded verbatim.
+  const verifiedState = escrow.dispatch("VERIFY_PASS", undefined, undefined, {
+    at: new Date(BASE_MS + 2000).toISOString(),
+    evidence: EVIDENCE_AT_CAP,
+  });
+  checkEvidenceAtCap(
+    escrow,
+    verifiedState,
+    "evidence cap after over-cap rejection",
+  );
+}
+{
+  const escrow = new Escrow("BENCH-ACTOR-OVER-CAP");
+  let actorError = "";
+  try {
+    escrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+      actor: ACTOR_OVER_CAP,
+      at: new Date(BASE_MS).toISOString(),
+    });
+  } catch (err) {
+    actorError = err instanceof Error ? err.message : String(err);
+  }
+  if (
+    actorError !== ACTOR_OVER_CAP_ERROR ||
+    escrow.state !== "CREATED" ||
+    escrow.history.length !== 0
+  ) {
+    throw new Error(
+      "benchmark fixture failed: over-cap actor rejection mismatch",
+    );
+  }
+  // The rejected actor left no trace: the at-cap actor succeeds
+  // on the same escrow and is recorded verbatim.
+  const fundedState = escrow.dispatch("FUND", undefined, DEPOSIT_AMOUNT, {
+    actor: ACTOR_AT_CAP,
+    at: new Date(BASE_MS).toISOString(),
+  });
+  checkActorAtCap(escrow, fundedState, "actor cap after over-cap rejection");
+}
+
+function benchEvidenceLengthCap(): number {
+  return measure(() => {
+    const run = runEvidenceAtCap();
+    checkEvidenceAtCap(run.escrow, run.verifiedState, "evidence cap");
+  }, ITERATIONS);
+}
+
+function benchActorLengthCap(): number {
+  return measure(() => {
+    const run = runActorAtCap();
+    checkActorAtCap(run.escrow, run.fundedState, "actor cap");
+  }, ITERATIONS);
+}
+
 // Quorum approval-statement construction fixture (backlog #1166):
 // the fixed 5-of-9 quorum's five approvers (the first five of the
 // bench's 9-signer set, dao-1..dao-5 — the same signers the quorum
@@ -20955,6 +21222,8 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "dispatch FUND (256-char idempotencyKey at MAX_IDEMPOTENCY_KEY_LENGTH cap)", ops: benchIdempotencyKeyLengthCap() },
   { path: "dispatch FUND (32768-char note at MAX_NOTE_LENGTH cap)", ops: benchNoteLengthCap() },
   { path: "buildSettlementWebhook (256-char eventId at MAX_EVENT_ID_LENGTH cap)", ops: benchEventIdLengthCap() },
+  { path: "dispatch VERIFY_PASS (32768-char evidence at MAX_EVIDENCE_LENGTH cap)", ops: benchEvidenceLengthCap() },
+  { path: "dispatch FUND (256-char actor at MAX_ACTOR_LENGTH cap)", ops: benchActorLengthCap() },
 ];
 
 console.log("path                                              throughput");
