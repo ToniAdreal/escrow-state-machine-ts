@@ -1578,10 +1578,72 @@ const { payload, signature } = buildSettlementWebhook(report, { secret: process.
 const ok = verifySettlementWebhook(rawBody, receivedSignature, secret);
 ```
 
-`payload` is `{ event: "escrow.settled", eventId, escrowId, outcome, releasePath?, deposit, parties, at }`,
+`payload` is `{ event: "escrow.settled", eventId, escrowId, outcome, releasePath?, deposit, currency?, parties, at }`,
 derived entirely from the audit-backed settlement report. The comparison is
 constant-time (`timingSafeEqual`); malformed signatures fail closed as
 `false`, never throw.
+
+The payload type is `SettlementWebhookPayload` (`src/webhooks.ts`). The
+signature is computed over the whole canonical JSON body, so every field
+present in the payload is signature-covered: changing, adding, or stripping
+any of them fails verification. The two optional fields are omitted entirely
+(never serialized as `undefined`) when they do not apply, which keeps the
+legacy payload shape exact.
+
+| Field | Type | Meaning | Signed |
+| --- | --- | --- | --- |
+| `event` | `"escrow.settled"` | Constant event name for every settlement notification. | Yes |
+| `eventId` | `string` (at most `MAX_EVENT_ID_LENGTH`, 256 characters) | Unique delivery id and the receiver's deduplication key. By default it is derived deterministically from the report's settlement-evidence anchor (`settlement-<escrowId>-<terminalSeq>-<first 12 hex of terminalHash>`), so rebuilding the same settlement re-issues the same id; a report without an anchor falls back to a UUID. Retries always reuse the original id. | Yes |
+| `escrowId` | `string` | The settled escrow's id, copied from the settlement report. | Yes |
+| `outcome` | `SettlementOutcome`: `"released"` \| `"refunded"` \| `"expired"` \| `"split"` \| `"partially-released"` | Settlement outcome, copied verbatim from the report, including `"partially-released"` for a still-funded escrow reported on one released slice. | Yes |
+| `releasePath?` | `string`, optional | How a `released` settlement was reached (for example `"VERIFY_PASS → RELEASE"` or `"DISPUTE → ARBITRATE_RELEASE"`), copied verbatim from the report. Present only when the outcome is `released` and the report carries a path; omitted entirely otherwise. | Yes, when present |
+| `deposit` | `number` | Locked deposit total accounted for by the report (`deposit.deposit`). | Yes |
+| `currency?` | `string`, optional (3-letter uppercase ISO 4217 code) | Currency code copied verbatim from the report, present only when the report was built with one. A label only; no conversion is performed anywhere. | Yes, when present |
+| `parties` | `Array<{ party: PartyRole; inflow: number; outflow: number; net: number }>` | Per-party ledger rows copied from the report. `PartyRole` is `"sponsor"` \| `"creator"` \| `"platform"` \| `"referrer"`. | Yes |
+| `at` | `string` (ISO 8601) | Timestamp of when the payload was built. The freshness gates (`maxAgeMs`, `maxFutureSkewMs`) measure from this value. | Yes |
+
+The signed envelope returned by `buildSettlementWebhook` is
+`SettlementWebhook`: `{ payload, signature, keyId? }`, where `signature` is
+`sha256=<hex>` on the HMAC path or `ed25519=<base64>` on the Ed25519 path,
+and `keyId` is present only on the Ed25519 path (delivery sends the same
+value as the `X-Key-Id` header).
+
+Build options (`BuildWebhookOptions`, `src/webhooks.ts`). Unknown option
+keys throw a configuration error before anything is signed.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `secret` | `string \| Buffer` | — (required unless `signingKey` is given) | HMAC-SHA256 secret; must be non-empty. Exactly one of `secret` and `signingKey` must be present; passing both or neither is a configuration error. |
+| `signingKey` | `SettlementWebhookSigningKey` (`{ keyId: string; privateKey: KeyObject }`) | — (absent means the HMAC path) | Opt-in Ed25519 signing key: `keyId` must be a non-empty string and `privateKey` an Ed25519 private `KeyObject`. Mutually exclusive with `secret`. Only the `keyId` travels with the webhook; the private key is never copied into the payload. |
+| `now` | `Date \| string` | Real clock (`new Date()`) | Payload `at` timestamp. Inject a fixed value for deterministic signatures; an invalid timestamp throws. |
+| `eventId` | `string` | Derived anchor id, or a UUID when the report has no anchor | Payload `eventId` override. Must be a non-empty string of at most 256 characters. |
+
+Verify options (`VerifyWebhookOptions`, `src/webhooks.ts`). The bare
+string/Buffer third argument is the single-secret form. Unknown option keys
+throw a configuration error before the signature is compared, and every
+gate below runs only after the signature matches, so a forgery fails on the
+signature and never reaches a gate.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `secrets` | `(string \| Buffer)[]` | — (required unless an Ed25519 credential is given) | Candidate HMAC secrets for rotation windows; must be a non-empty array of non-empty secrets. The first candidate whose HMAC matches wins, so order is a performance preference, never a security one. Composes with one Ed25519 shape (`publicKey`, or `keyResolver` + `keyId`) for dual-credential migration. |
+| `maxAgeMs` | `number` | Unset (signature-only verification) | Maximum payload age in milliseconds, from `payload.at` to `now`. A verified payload older than the window returns `false`; the boundary is inclusive (an age exactly equal to `maxAgeMs` passes). Must be a finite non-negative number, else a configuration error throws. |
+| `maxFutureSkewMs` | `number` | Unset (future timestamps unbounded) | Maximum tolerated future skew in milliseconds, from `now` to `payload.at`. A verified payload further in the future returns `false`; the boundary is inclusive. Must be a finite non-negative number, else a configuration error throws. Together with `maxAgeMs` it forms a two-sided freshness window; neither replaces deduplication on `eventId`. |
+| `requireEventId` | `boolean` | `false` | When `true`, a verified payload whose `eventId` is missing, not a string, or empty returns `false` (an unparseable string body fails the same way, never throws). |
+| `now` | `number` (epoch milliseconds) | `Date.now()` | Receiver clock for the freshness gates. Inject a fixed value in tests. |
+| `publicKey` | `KeyObject` (Ed25519 public key) | — | Single-key Ed25519 verification for `ed25519=` signatures. Mutually exclusive with `keyResolver`; a non-KeyObject or non-Ed25519-public value throws a configuration error. |
+| `keyResolver` | `(keyId: string) => KeyObject \| undefined` | — | Per-`keyId` Ed25519 public-key lookup, called with `keyId`. An unknown id, a bad return value, or a resolver that throws all fail closed as `false`; a non-function value throws a configuration error. Mutually exclusive with `publicKey`. |
+| `keyId` | `string` | — | The `X-Key-Id` header value (or the built webhook's `keyId`). Required in effect with `keyResolver`: absent, verification returns `false`. Present without a resolver it throws, except alongside `publicKey` + `expectedKeyId`, where it is the observed header value checked against the pin. Must be a non-empty string when present. |
+| `expectedKeyId` | `string` | — (no pin) | Pins the one signing-key id this receiver accepts. After an Ed25519 signature matches, `keyId` must equal this value or verification returns `false`; a missing `keyId` fails closed the same way. The HMAC path has no key id and is unaffected. Must be a non-empty string when present. |
+
+`verifySettlementWebhookStrict` takes the same options and switches the
+three gates on by default: `maxAgeMs` defaults to
+`STRICT_SETTLEMENT_WEBHOOK_MAX_AGE_MS` (300,000 ms),
+`maxFutureSkewMs` to `STRICT_SETTLEMENT_WEBHOOK_MAX_FUTURE_SKEW_MS`
+(60,000 ms), and `requireEventId` to `true`. Each default is overridable
+per field, but explicitly disabling a freshness window while also setting
+`requireEventId: false` throws, so strict cannot be quietly downgraded to
+signature-only verification.
 
 **Ed25519 public-key signing (opt-in).** When receivers verify against a
 published public key instead of a shared secret, pass a signing key
