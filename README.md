@@ -2372,6 +2372,52 @@ deadline that fires while endpoints are still queued reports those
 endpoints as deadline failures with 0 attempts and no request made;
 results stay in endpoint order either way.
 
+#### Delivery result types
+
+The three exported result types in `src/webhooks.ts` (re-exported from
+the package entry) are what a TypeScript caller branches on after a
+delivery. They are not interchangeable: a single delivery returns a
+result only on success and throws every failure, while the fan-out
+returns one outcome per endpoint and throws only call-level
+configuration errors.
+
+`WebhookDeliveryResult` is the success-only return of
+`deliverSettlementWebhook`:
+
+| Field | Type | Present | Meaning |
+| --- | --- | --- | --- |
+| `status` | `number` | Always | HTTP status of the attempt that succeeded. The delivery returns only on a `response.ok`, so this is a 2xx status (200–299); no result is returned for a non-2xx response. |
+| `attempts` | `number` | Always | Total HTTP attempts made, including the initial one: a first-try success reports `1`, and a success after k retries reports `k + 1`. |
+
+There is deliberately no `ok` or `error` field on this type:
+configuration errors, aborts, non-retryable 3xx/4xx responses, and
+exhausted retries all throw instead of returning a result.
+
+`SettlementWebhookEndpointResult` is one endpoint's outcome inside a
+fan-out:
+
+| Field | Type | Present | Meaning |
+| --- | --- | --- | --- |
+| `url` | `string` | Always | The endpoint's URL exactly as supplied — the identifier joining this result back to its input endpoint. A malformed entry that is not an object with a string `url` reports `""` here and still gets its own failed result rather than failing the whole call. |
+| `ok` | `boolean` | Always | `true` exactly when this endpoint returned a 2xx within its retry budget. |
+| `attempts` | `number` | Always | Total HTTP attempts actually made for this endpoint, including the initial one. `0` when the endpoint failed before any request: a malformed entry or unknown per-endpoint key, a missing/conflicting/invalid credential, an invalid URL, an unsupported protocol, a plaintext-`http:` refusal, an invalid per-endpoint override — or, under `maxConcurrency`, an endpoint still queued when the overall deadline fired. |
+| `status` | `number` | Only when a response was received | On `ok: true`, the successful 2xx status. On `ok: false`, the last failed response's status when one was received (an exhausted 429/5xx, or a non-retried 3xx/4xx). Absent when no response arrived: a final network error, timeout, or abort, and every `attempts: 0` pre-flight failure. |
+| `error` | `string` | Only when `ok` is `false` | Failure summary: the single-endpoint delivery error's message. A deadline-stopped endpoint reports `settlement webhook delivery timed out: overall deadline of <ms>ms exceeded` instead of the plain abort text. Absent on success. |
+
+`DeliverSettlementWebhookToManyResult` is the fan-out aggregate:
+
+| Field | Type | Present | Meaning |
+| --- | --- | --- | --- |
+| `results` | `SettlementWebhookEndpointResult[]` | Always | One result per input endpoint, with `results[i]` always corresponding to `endpoints[i]`: input order is preserved even though deliveries run concurrently or through the bounded `maxConcurrency` pool. |
+| `delivered` | `number` | Always | How many endpoints reported `ok: true`. |
+| `failed` | `number` | Always | How many endpoints reported `ok: false`. |
+| `deadlineExceeded` | `boolean` | Always | `true` only when an `overallDeadlineMs` budget was set and its timer fired before every endpoint had settled. `false` in every other case, including a call with no deadline at all and a call where every endpoint settled before the timer fired. Endpoints that already completed keep their results either way. |
+
+The aggregate invariant is `delivered + failed === results.length`
+(and therefore `=== endpoints.length`). Call-level configuration
+errors still throw before any request and produce no aggregate result
+at all; only per-endpoint failures are reported as results.
+
 Honest limit: there is no durable queue. If the process dies
 mid-fan-out, some endpoints may have received the event and others
 not — the caller reconciles by re-delivering and letting receivers
