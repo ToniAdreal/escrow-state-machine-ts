@@ -1505,6 +1505,88 @@ callers should not need to read the source to learn their shapes:
   cumulative guard compares against `grossCents - cumulative` instead
   of adding first, so a batch near the safe-integer ceiling cannot
   over-pay by float addition rounding either.
+
+  The cents settlement types (`src/settlement.ts`, re-exported from the
+  package entry) come in input/result pairs, one pair per helper.
+  Every money field is a whole number of cents: inputs must be finite,
+  non-negative safe integers (anything else throws
+  `<field> must be a finite non-negative integer number of cents`),
+  `proFeeBps` must be an integer in [0, 10000] (500 = 5%), and unknown
+  input keys are rejected rather than ignored. The fee is
+  `round(grossCents * proFeeBps / 10000)`, rounded once, half-up, in
+  `BigInt` arithmetic. `referralCreditsCents` is optional everywhere
+  it appears and defaults to 0; a net that would go negative throws
+  `net payout would be negative`.
+
+  `SettlementInputsCents` → `SettlementCents`
+  (`settleReleaseCents`, full release):
+
+  | Field | In/Out | Meaning |
+  | --- | --- | --- |
+  | `grossCents` | In, echoed out | Gross amount in integer cents, e.g. 1999 for $19.99. |
+  | `proFeeBps` | In | Platform fee in basis points, charged on the whole gross. |
+  | `referralCreditsCents` | In (optional), echoed out | Referral credits deducted from the net, in cents. |
+  | `proFeeCents` | Out | The platform fee: half-up `round(grossCents * proFeeBps / 10000)`. |
+  | `netCents` | Out | Creator net: `grossCents - proFeeCents - referralCreditsCents`. |
+
+  `PartialSettlementInputsCents` → `PartialSettlementCents`
+  (`settlePartialReleaseCents`, one tranche out of a locked gross):
+
+  | Field | In/Out | Meaning |
+  | --- | --- | --- |
+  | `grossCents` | In | The locked gross the tranche is split out of, in cents. Not echoed in the result. |
+  | `releasedCents` | In, echoed out | Amount released now, in cents; must not exceed `grossCents` (`releasedCents must not exceed grossCents`). |
+  | `proFeeBps` | In | Platform fee in basis points, charged on the released amount only, never on the whole gross. |
+  | `referralCreditsCents` | In (optional), echoed out | Referral credits deducted from this tranche's net, in cents. |
+  | `proFeeCents` | Out | Fee on `releasedCents`, with the same half-up rounding as the full release. |
+  | `netCents` | Out | Tranche net: `releasedCents - proFeeCents - referralCreditsCents`. |
+  | `remainingCents` | Out | Still locked after this tranche: `grossCents - releasedCents`. |
+
+  `PartialReleasesInputsCents` → `PartialReleasesCents`
+  (`settlePartialReleasesCents`, a batch of tranches in one call):
+
+  | Field | In/Out | Meaning |
+  | --- | --- | --- |
+  | `grossCents` | In, echoed out | The locked gross the batch settles against, in cents. |
+  | `releasesCents` | In | Release amounts in order, in cents; each tranche settles against the balance still locked after the previous ones, and the cumulative total must not exceed `grossCents`. An empty array is a valid no-op batch. |
+  | `proFeeBps` | In | Platform fee in basis points, charged on each released amount, never on the whole gross. |
+  | `referralCreditsCents` | In (optional) | Referral credits for the batch, in cents, applied to the first tranche only. Non-zero credits with no releases throw instead of being silently dropped. |
+  | `releases` | Out | Per-tranche ledger (`PartialSettlementCents[]`), in the order the releases were given; each entry's `remainingCents` is the balance still locked after that tranche. |
+  | `totalReleasedCents` | Out | Sum of all tranches, in cents. |
+  | `totalProFeeCents` | Out | Sum of the per-tranche fees, in cents. |
+  | `totalReferralCreditsCents` | Out | The batch's referral credits as applied: the input value, or 0 for an empty batch. |
+  | `totalNetCents` | Out | Sum of the per-tranche nets, in cents. |
+  | `remainingCents` | Out | Still locked after the whole batch: `grossCents - totalReleasedCents`. |
+
+  `RefundSettlementInputsCents` → `RefundSettlementCents`
+  (`settleRefundCents`, full refund):
+
+  | Field | In/Out | Meaning |
+  | --- | --- | --- |
+  | `depositCents` | In, echoed out | Locked deposit to return in full, in cents. |
+  | `sponsorCents` | Out | Full deposit returned to the sponsor (depositor): always equal to `depositCents`. |
+  | `creatorCents` | Out | Always 0: no creator payout on the refund path. |
+  | `platformCents` | Out | Always 0: no platform fee is charged on the refund path. |
+  | `referrerCents` | Out | Always 0: no referral credit is paid out on the refund path. |
+  | `totalOutflowCents` | Out | Sum of the party amounts; equals `depositCents` when balanced. |
+  | `balanced` | Out | True when `totalOutflowCents` equals `depositCents` exactly. Amounts pass through with no rounding, so a refund result is always balanced. |
+
+  `ArbitrationSplitSettlementInputsCents` →
+  `ArbitrationSplitSettlementCents` (`settleArbitrationSplitCents`,
+  arbitrated split of the still-locked balance):
+
+  | Field | In/Out | Meaning |
+  | --- | --- | --- |
+  | `grossCents` | In, echoed out | Still-locked balance to divide, in cents. |
+  | `creatorCents` | In, echoed out | Creator's gross share of the locked balance, in cents; must not exceed `grossCents`. |
+  | `proFeeBps` | In | Platform fee in basis points, charged on the creator share only. |
+  | `referralCreditsCents` | In (optional), echoed out | Referral credits deducted from the creator net, in cents. |
+  | `sponsorCents` | Out | Sponsor's share (refund, no fee): `grossCents - creatorCents`. |
+  | `proFeeCents` | Out | Platform fee on the creator share only, half-up like the partial release. |
+  | `creatorNetCents` | Out | Creator's net payout: `creatorCents - proFeeCents - referralCreditsCents`. |
+  | `totalOutflowCents` | Out | Sum of the party amounts (creator net + fee + referral credits + sponsor share); equals `grossCents` when balanced. |
+  | `balanced` | Out | True when `totalOutflowCents` equals `grossCents` exactly. The two shares sum to the gross by construction, so a split result is always balanced. |
+
   Finite-but-huge fee inputs that would overflow the deposit computation
   to `Infinity` are rejected: `calculateDeposit` throws
   `deposit computation overflowed: inputs too large` instead of returning
