@@ -389,6 +389,37 @@ drifts; `--write <file>` writes bare mermaid source for standalone `.mmd`
 use). `test/stateDiagram.test.ts` asserts edge parity and
 `test/diagram.test.ts` guards the generator and CLI.)
 
+### Core types
+
+The three exported core types in `src/stateMachine.ts` (re-exported from
+the package entry) are the vocabulary every other API speaks. TypeScript
+callers should not need to read the source to learn their shapes:
+
+| Type | Shape | Notes |
+| --- | --- | --- |
+| `EscrowState` | String union: `"CREATED" \| "FUNDED" \| "MILESTONE_SUBMITTED" \| "VERIFIED" \| "DISPUTED" \| "RELEASED" \| "REFUNDED" \| "EXPIRED"` | The escrow's lifecycle position. `RELEASED`, `REFUNDED`, and `EXPIRED` are terminal (no outgoing edges; see `isTerminal(state)`). A new escrow starts at `CREATED`. |
+| `EscrowEvent` | String union: `"FUND" \| "SUBMIT_MILESTONE" \| "VERIFY_PASS" \| "VERIFY_FAIL" \| "PARTIAL_RELEASE" \| "RELEASE" \| "DISPUTE" \| "ARBITRATE_RELEASE" \| "ARBITRATE_REFUND" \| "ARBITRATE_SPLIT" \| "EXPIRE"` | The dispatch verb. Legality is state-dependent: `transition(state, event)` throws `invalid transition: <event> from <state>` for an event with no edge from the current state, and `allowedEvents(state)` lists the events that do have one. Two self-loops exist: `FUND` from `FUNDED` (top-up) and `PARTIAL_RELEASE` from `FUNDED` (one tranche out, escrow stays open). |
+| `EscrowHistoryEntry` | Object interface (field table below) | One append-only audit-log record per successful dispatch. `Escrow.history` is a `readonly EscrowHistoryEntry[]`; snapshots serialize the same entries verbatim. |
+
+`EscrowHistoryEntry` fields, in declaration order:
+
+| Field | Type | Present | Meaning |
+| --- | --- | --- | --- |
+| `seq` | `number` | Always | 1-based position in the log: the first entry is `seq: 1` and each next entry increments by exactly 1, with no gaps. Parsers reject any other numbering. |
+| `event` | `EscrowEvent` | Always | The event that produced this entry. |
+| `from` | `EscrowState` | Always | State before the dispatch. The first entry's `from` is `CREATED`, and every later entry's `from` equals the previous entry's `to` (the chain is continuous). |
+| `to` | `EscrowState` | Always | State after the dispatch: `transition(from, event)`. Parsers reject an entry whose `to` is not the legal target of its `event` from its `from`. |
+| `at` | `string` | Always | Canonical ISO-8601 timestamp of the dispatch. Timestamps are non-decreasing along the log; parsers reject a decreasing pair. |
+| `actor` | `string` | Optional | Caller-supplied actor name for this dispatch, at most `MAX_ACTOR_LENGTH` (256) characters. Absent means anonymous; legacy pre-RBAC entries carry none. Covered by the hash chain. |
+| `note` | `string \| undefined` | Optional | Caller-supplied human-readable annotation, at most `MAX_NOTE_LENGTH` (32,768) characters. |
+| `amount` | `number \| undefined` | Only on `FUND` and `PARTIAL_RELEASE` | Deposit or tranche amount in base currency units: a finite non-negative number on `FUND`; on `PARTIAL_RELEASE` additionally greater than zero and no larger than the still-locked balance. |
+| `evidence` | `string` | Only on `VERIFY_PASS` | Reference to the oracle/attestation evidence behind the pass (request ID, proof commitment, quote hash), non-empty and at most `MAX_EVIDENCE_LENGTH` (32,768) characters. The library records the reference; it does not verify the evidence is real. |
+| `settlementRef` | `string` | Only on `RELEASE` and `ARBITRATE_SPLIT` | Reference to the external settlement (transaction hash, transfer reference, payout batch id), non-empty and at most `MAX_SETTLEMENT_REF_LENGTH` (256) characters. On a split it names the one batch carrying both legs. Recorded as the caller's claim, not verified; covered by the hash chain. |
+| `refundRef` | `string` | Only on `ARBITRATE_REFUND` | The refund-side mirror of `settlementRef`: reference to the external refund, non-empty and at most `MAX_SETTLEMENT_REF_LENGTH` (256) characters. Recorded as the caller's claim, not verified; covered by the hash chain. |
+| `splitCents` | `ArbitrationSplitCents` (`{ creatorCents: number, sponsorCents: number }`) | Only on `ARBITRATE_SPLIT` (required there) | How the still-locked balance was divided, in whole integer cents. The two shares must sum exactly to the still-locked balance at dispatch time; either share may be zero. Covered by the hash chain. |
+| `prevHash` | `string` | On hash-chained entries | The previous entry's `hash`; the first entry links to `GENESIS_PREV_HASH` (`"GENESIS"`). Legacy pre-chain snapshots carry neither hash field and are still accepted; mixing chained and hashless entries in one log is rejected. |
+| `hash` | `string` | On hash-chained entries | SHA-256 of the canonical entry serialization concatenated with `prevHash` — or HMAC-SHA256 under the escrow's `auditKey` when one is configured. `verifyHistoryChain(history)` recomputes every link. |
+
 - `transition(state, event)` is a pure function; invalid transitions throw.
 - `Escrow` wraps it with an append-only history (the case study's "immutable
   operational audit log"): every dispatch records seq, event, from → to,
