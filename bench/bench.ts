@@ -2303,6 +2303,34 @@
  *      the exact parse rejection naming history[2] — the same
  *      shared cap on both external references. No network, no
  *      randomness, and no wall clock.
+ * 125. unspecified-currency fallback in the batch summary — one
+ *      row over a fixed mixed-currency batch of 4 reports
+ *      (released and refunded reports built with no currency,
+ *      a released report in USD on the golden 10,630, and a
+ *      released report in EUR on a 5,000 single-FUND deposit).
+ *      The plain batch-summary row (item 11) never asserts the
+ *      per-currency breakdown, so the fallback path that groups
+ *      currency-less reports under
+ *      `UNSPECIFIED_SETTLEMENT_CURRENCY` ("UNSPECIFIED") had
+ *      no throughput row. Every timed iteration re-summarizes
+ *      the pre-built results and pins the fallback bucket
+ *      (2 reports, 21,260 deposit/inflow/outflow, 0 remaining),
+ *      the USD bucket (1 report, 10,630), the EUR bucket
+ *      (1 report, 5,000), the exact bucket key set, the
+ *      top-level totals (36,890), and the party ledgers, so a
+ *      currency-less report leaking into a real currency's
+ *      bucket fails the bench instead of silently moving
+ *      money. The exported fallback constant is pinned to the
+ *      hand-written "UNSPECIFIED" literal outside the timed
+ *      loop, the fixture's own currency fields are pinned
+ *      there too (absent on the two fallback reports, "USD"
+ *      and "EUR" on the others), and an all-unspecified batch
+ *      is pinned outside the timed loop to a single
+ *      UNSPECIFIED bucket (2 reports, 21,260), with the plain
+ *      batch's 3 reports + 1 error pinned to the same single
+ *      bucket at 31,890 — the error entry counted in the
+ *      summary's error total but in no currency bucket. No
+ *      network, no randomness, and no wall clock.
  *
  * Fixtures are fully deterministic: fixed escrow id, the portfolio
  * golden deposit (10,000 / 600 / 1.0x / -30 / +60 -> 10,630), fixed
@@ -2425,6 +2453,7 @@ import {
   truncateOutboxError,
   summarizeSettlementReports,
   transition,
+  UNSPECIFIED_SETTLEMENT_CURRENCY,
   unreconciledSettlements,
   verifyHistoryChain,
   verifySettlementWebhook,
@@ -2974,6 +3003,196 @@ function checkTopupBatchResults(
 }
 const topupBatchResults = buildSettlementReports(topupBatchInputs);
 checkTopupBatchResults(topupBatchResults);
+// Mixed-currency summary fixture (backlog #1722): the plain batch
+// above carries no currency on any report, and checkBatchSummary
+// never asserts the per-currency breakdown, so the fallback path
+// that groups currency-less reports under
+// UNSPECIFIED_SETTLEMENT_CURRENCY had no throughput row. This
+// fixture mixes specified and unspecified currencies in one fixed
+// batch of 4 reports, built ONCE outside the timed loop (the
+// summarizer only reads them). Hand-derived expectations (NOT
+// produced by the implementation), cross-checked against
+// test/settlementReportsSummaryCurrency.test.ts:
+//   - BENCH-CURRENCY-001 released, no currency -> fallback bucket,
+//     golden deposit 10,630 in = 10,630 out (creator 10,098.50 +
+//     platform 531.50 at proFeeBps 500);
+//   - BENCH-CURRENCY-002 refunded, no currency -> fallback bucket,
+//     the full 10,630 returns to the sponsor;
+//   - BENCH-CURRENCY-003 released, USD, golden deposit 10,630;
+//   - BENCH-CURRENCY-004 released, EUR, single-FUND deposit 5,000
+//     (creator 4,750 + platform 250 at proFeeBps 500).
+//   summary: total 4, reports 4, errors 0; outcomes released 3,
+//   refunded 1; totalDeposit = totalInflow = totalOutflow =
+//   3 * 10,630 + 5,000 = 36,890; totalRemaining 0; balanced true.
+//   byCurrency keys exactly {UNSPECIFIED, USD, EUR}:
+//     UNSPECIFIED: 2 reports, 21,260 / 21,260 / 21,260 / 0
+//     USD:         1 report,  10,630 / 10,630 / 10,630 / 0
+//     EUR:         1 report,   5,000 /  5,000 /  5,000 / 0
+//   The three buckets sum back to the top-level totals — no
+//   currency-less money leaks into a real currency's bucket and
+//   nothing is double-counted. Parties: sponsor inflow 10,630
+//   (the refund), outflow 36,890, net -26,260; creator inflow
+//   2 * 10,098.50 + 4,750 = 24,947; platform inflow
+//   2 * 531.50 + 250 = 1,313; referrer 0.
+// Outside the timed loop, an all-unspecified batch (released +
+// refunded, both currency-less) is pinned to a single
+// UNSPECIFIED bucket (2 reports, 21,260), and the plain batch
+// above (3 reports + 1 error, all currency-less) to the same
+// single bucket at 31,890 with the error in no bucket.
+if (UNSPECIFIED_SETTLEMENT_CURRENCY !== "UNSPECIFIED") {
+  throw new Error(
+    "benchmark fixture failed: UNSPECIFIED_SETTLEMENT_CURRENCY differs from the hand-pinned UNSPECIFIED",
+  );
+}
+const mixedCurrencyInputs: SettlementReportInputs[] = [
+  settlementInputsFor(runReleasedLifecycle("BENCH-CURRENCY-001")),
+  settlementInputsFor(runRefundedLifecycle("BENCH-CURRENCY-002")),
+  {
+    ...settlementInputsFor(runReleasedLifecycle("BENCH-CURRENCY-003")),
+    currency: "USD",
+  },
+  {
+    ...settlementInputsFor(
+      runSingleFundReleasedLifecycle("BENCH-CURRENCY-004"),
+    ),
+    deposit: topupControlDeposit,
+    currency: "EUR",
+  },
+];
+const mixedCurrencyResults = buildSettlementReports(mixedCurrencyInputs);
+// Outside the timed loop: the fixture really is mixed — the two
+// fallback reports carry no currency at all, the USD/EUR reports
+// carry their codes, and every entry produced a balanced report.
+{
+  const [fallbackReleased, fallbackRefunded, usd, eur] =
+    mixedCurrencyResults;
+  if (
+    mixedCurrencyResults.length !== 4 ||
+    mixedCurrencyResults.some((r) => r.error !== undefined || !r.report?.balanced) ||
+    fallbackReleased!.report?.outcome !== "released" ||
+    fallbackReleased!.report?.currency !== undefined ||
+    fallbackRefunded!.report?.outcome !== "refunded" ||
+    fallbackRefunded!.report?.currency !== undefined ||
+    usd!.report?.outcome !== "released" ||
+    usd!.report?.currency !== "USD" ||
+    usd!.report?.deposit.deposit !== 10630 ||
+    eur!.report?.outcome !== "released" ||
+    eur!.report?.currency !== "EUR" ||
+    eur!.report?.deposit.deposit !== 5000
+  ) {
+    throw new Error("benchmark fixture failed: mixed currency fixture mismatch");
+  }
+}
+function checkMixedCurrencySummary(
+  summary: ReturnType<typeof summarizeSettlementReports>,
+  where: string,
+): void {
+  const fallback = summary.byCurrency[UNSPECIFIED_SETTLEMENT_CURRENCY];
+  const usd = summary.byCurrency.USD;
+  const eur = summary.byCurrency.EUR;
+  const parties: Array<[string, number, number, number]> = [
+    ["sponsor", 10630, 36890, -26260],
+    ["creator", 24947, 0, 24947],
+    ["platform", 1313, 0, 1313],
+    ["referrer", 0, 0, 0],
+  ];
+  if (
+    summary.total !== 4 ||
+    summary.reports !== 4 ||
+    summary.errors !== 0 ||
+    summary.outcomes.released !== 3 ||
+    summary.outcomes.refunded !== 1 ||
+    summary.outcomes.expired !== 0 ||
+    summary.outcomes.split !== 0 ||
+    summary.outcomes["partially-released"] !== 0 ||
+    summary.totalDeposit !== 36890 ||
+    summary.totalInflow !== 36890 ||
+    summary.totalOutflow !== 36890 ||
+    summary.totalRemaining !== 0 ||
+    summary.balanced !== true ||
+    Object.keys(summary.byCurrency).sort().join(",") !==
+      "EUR,UNSPECIFIED,USD" ||
+    fallback?.reports !== 2 ||
+    fallback?.totalDeposit !== 21260 ||
+    fallback?.totalInflow !== 21260 ||
+    fallback?.totalOutflow !== 21260 ||
+    fallback?.totalRemaining !== 0 ||
+    usd?.reports !== 1 ||
+    usd?.totalDeposit !== 10630 ||
+    usd?.totalInflow !== 10630 ||
+    usd?.totalOutflow !== 10630 ||
+    usd?.totalRemaining !== 0 ||
+    eur?.reports !== 1 ||
+    eur?.totalDeposit !== 5000 ||
+    eur?.totalInflow !== 5000 ||
+    eur?.totalOutflow !== 5000 ||
+    eur?.totalRemaining !== 0 ||
+    fallback.totalDeposit + usd.totalDeposit + eur.totalDeposit !==
+      summary.totalDeposit ||
+    fallback.totalInflow + usd.totalInflow + eur.totalInflow !==
+      summary.totalInflow ||
+    fallback.totalOutflow + usd.totalOutflow + eur.totalOutflow !==
+      summary.totalOutflow ||
+    summary.parties.length !== parties.length ||
+    summary.parties.some(
+      (party, i) =>
+        party.party !== parties[i]![0] ||
+        party.inflow !== parties[i]![1] ||
+        party.outflow !== parties[i]![2] ||
+        party.net !== parties[i]![3],
+    )
+  ) {
+    throw new Error(`benchmark summary check failed: ${where}`);
+  }
+}
+checkMixedCurrencySummary(
+  summarizeSettlementReports(mixedCurrencyResults),
+  "mixed currency fixture",
+);
+// Outside the timed loop: an all-unspecified batch lands in the
+// single fallback bucket and nowhere else, and the plain batch's
+// error entry is counted as an error but enters no bucket.
+{
+  const allUnspecifiedResults = buildSettlementReports([
+    settlementInputsFor(runReleasedLifecycle("BENCH-CURRENCY-ALL-001")),
+    settlementInputsFor(runRefundedLifecycle("BENCH-CURRENCY-ALL-002")),
+  ]);
+  const allUnspecified = summarizeSettlementReports(allUnspecifiedResults);
+  const fallbackOnly =
+    allUnspecified.byCurrency[UNSPECIFIED_SETTLEMENT_CURRENCY];
+  if (
+    allUnspecified.total !== 2 ||
+    allUnspecified.reports !== 2 ||
+    allUnspecified.errors !== 0 ||
+    Object.keys(allUnspecified.byCurrency).join(",") !== "UNSPECIFIED" ||
+    fallbackOnly?.reports !== 2 ||
+    fallbackOnly?.totalDeposit !== 21260 ||
+    fallbackOnly?.totalInflow !== 21260 ||
+    fallbackOnly?.totalOutflow !== 21260 ||
+    fallbackOnly?.totalRemaining !== 0 ||
+    fallbackOnly.totalDeposit !== allUnspecified.totalDeposit
+  ) {
+    throw new Error(
+      "benchmark fixture failed: all-unspecified single-bucket mismatch",
+    );
+  }
+  const plainBatch = summarizeSettlementReports(batchResults);
+  const plainFallback =
+    plainBatch.byCurrency[UNSPECIFIED_SETTLEMENT_CURRENCY];
+  if (
+    plainBatch.errors !== 1 ||
+    Object.keys(plainBatch.byCurrency).join(",") !== "UNSPECIFIED" ||
+    plainFallback?.reports !== 3 ||
+    plainFallback?.totalDeposit !== 31890 ||
+    plainFallback?.totalInflow !== 31890 ||
+    plainFallback?.totalOutflow !== 31890 ||
+    plainFallback?.totalRemaining !== 0
+  ) {
+    throw new Error(
+      "benchmark fixture failed: plain batch fallback bucket mismatch",
+    );
+  }
+}
 // Batch-webhook fixture: the pre-built batch results above are piped
 // straight into `buildSettlementWebhooks` — the reports -> webhooks
 // hand-off the batch API is designed for. Expectations are hand-derived
@@ -14246,6 +14465,15 @@ function benchSummarizeSettlementReports(): number {
   }, ITERATIONS);
 }
 
+function benchSummarizeSettlementReportsCurrencyFallback(): number {
+  return measure(() => {
+    checkMixedCurrencySummary(
+      summarizeSettlementReports(mixedCurrencyResults),
+      "mixed currency",
+    );
+  }, ITERATIONS);
+}
+
 function benchBuildSettlementWebhooks(): number {
   return measure(() => {
     checkBatchWebhooks(
@@ -21345,6 +21573,7 @@ const results: Array<{ path: string; ops: number }> = [
   { path: "buildSettlementReports (batch 4 x 4 entries)", ops: benchBuildSettlementReports() },
   { path: "buildSettlementReports x top-up (batch 2, FUND sum 10630)", ops: benchBuildSettlementReportsTopup() },
   { path: "summarizeSettlementReports (batch 4 results)", ops: benchSummarizeSettlementReports() },
+  { path: "summarizeSettlementReports (UNSPECIFIED fallback, mixed batch 4)", ops: benchSummarizeSettlementReportsCurrencyFallback() },
   { path: "reconcileSettlements (3 reports, 3 ledger rows, 4 groups)", ops: benchReconcileSettlements() },
   { path: "diffEscrowSnapshots (23-entry history, 2 appended)", ops: benchDiffEscrowSnapshots() },
   { path: "diffQuorumSnapshots (9 signers, threshold 5 vs 6, 7 approvals)", ops: benchDiffQuorumSnapshots() },
