@@ -389,6 +389,64 @@ drifts; `--write <file>` writes bare mermaid source for standalone `.mmd`
 use). `test/stateDiagram.test.ts` asserts edge parity and
 `test/diagram.test.ts` guards the generator and CLI.)
 
+### Transition table
+
+Callers building their own diagram, audit view, or UI gating should read
+the table from code instead of copying the diagram above:
+`transitionTable()` returns every legal edge as a `TransitionEdge[]`
+(18 edges today), and `TransitionEdge` is the plain-data shape of one
+edge:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `from` | `EscrowState` | State before the dispatch. |
+| `event` | `EscrowEvent` | The event that takes the escrow along this edge. |
+| `to` | `EscrowState` | State after the dispatch: `transition(from, event)` returns exactly this value, and `event` appears in `allowedEvents(from)`. |
+
+All three fields are always present; an edge carries no optional fields
+and no methods. Self-loops are ordinary edges with `from === to` (today:
+`FUND` and `PARTIAL_RELEASE` from `FUNDED`). An edge existing means the
+state/event pair is legal — dispatch-level payload rules (amounts,
+evidence, budgets, role policy) can still reject a particular dispatch
+along a legal edge, so the table answers "may this event fire from this
+state", not "will this exact call succeed".
+
+Ordering is declaration order, and it is part of the contract: states
+appear in the order they are declared in the table (`CREATED`, `FUNDED`,
+`MILESTONE_SUBMITTED`, `VERIFIED`, `DISPUTED`, then the three terminal
+states, which contribute no edges), and within a state its events appear
+in declaration order. `allowedEvents(state)` returns exactly the events
+of the edges with that `from`, in the same order. Each call builds a
+fresh array of fresh edge objects, so mutating a returned table cannot
+affect the machine — the underlying table itself is module-private and
+is not exported.
+
+One table drives everything, which is what keeps the diagram honest:
+`transition()`, `allowedEvents()`, `transitionTable()`, and
+`stateDiagram()` all read the same declaration, so the rendered diagram
+cannot drift from dispatch legality. `stateDiagram()` emits one line per
+edge (`from --> to : event`), opens with the first declared state as the
+start state (`[*] --> CREATED`), and closes with a `--> [*]` line for
+each state with no outgoing edges, all in declaration order.
+
+For tooling that wants the table as data, `transitionTableJson()`
+serializes the same edges as canonical JSON (2-space indent, keys in
+`from`/`event`/`to` order, trailing newline). The committed snapshot at
+`test/__snapshots__/transitionTable.snapshot.json` pins that output, so
+any table change shows up as a snapshot diff in review
+(`test/transitionSnapshot.test.ts` fails until the snapshot is
+regenerated).
+
+```ts
+import { transitionTable } from "escrow-state-machine-ts";
+
+// Every event that can fire from FUNDED, in declaration order:
+const fundedEvents = transitionTable()
+  .filter((edge) => edge.from === "FUNDED")
+  .map((edge) => edge.event);
+// ["FUND", "PARTIAL_RELEASE", "SUBMIT_MILESTONE", "DISPUTE", "EXPIRE"]
+```
+
 ### Core types
 
 The three exported core types in `src/stateMachine.ts` (re-exported from
