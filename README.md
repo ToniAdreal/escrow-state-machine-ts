@@ -3156,6 +3156,93 @@ different escrows throw
 the same fail-fast identity rule `diffEscrowSnapshots` uses for
 snapshots. The function is pure and returns detached copies.
 
+The report diff types (`src/settlementReport.ts`, re-exported from
+the package entry) are three plain-data shapes built on one rule:
+absent means unchanged. Every field of `SettlementReportDiff` is
+optional, so two identical reports diff to `{}` and a field present
+in the diff always carries a real move — there is no
+`changed: false` placeholder to filter out. The `escrowId` itself
+is never reported: it is the identity the two reports must share,
+and reports of different escrows throw instead of diffing.
+
+`SettlementReportDiff` (the return of `diffSettlementReports(a, b)`;
+each present field is a `{ from, to }` pair holding the `a` value
+and the `b` value, with object values as detached copies):
+
+| Field | `{ from, to }` types | Reported when |
+| --- | --- | --- |
+| `currencyChanged` | `string \| undefined` | The currency codes differ; an absent code and a present one are different states. |
+| `settlementRefChanged` | `string \| undefined` | The settlement references differ — a re-settlement against a new real-world payment is a change even when every figure agrees. |
+| `refundRefChanged` | `string \| undefined` | The refund references differ, the same rule on the refund side. |
+| `outcomeChanged` | `SettlementOutcome` (`"released" \| "refunded" \| "expired" \| "split" \| "partially-released"`) | The outcomes differ. |
+| `releasePathChanged` | `string \| undefined` | The release paths differ, absent versus present included. |
+| `depositChanged` | `FeeBreakdown` | Any deposit money field moves at integer-cent precision, or the `complexityMultiplier` differs at all — the multiplier is a plain ratio and compares exactly, not at cent precision. |
+| `settlementChanged` | `Settlement \| undefined` | The settlement figures move at cent precision, or the settlement is present on one side only. |
+| `splitSettlementChanged` | `ArbitrationSplitSettlement \| undefined` | The split figures (including its `balanced` flag) move, or the split is present on one side only. |
+| `partialSettlementChanged` | `PartialSettlement \| undefined` | The partial figures move at cent precision, or the partial settlement is present on one side only. |
+| `remainingChanged` | `number \| undefined` | The still-locked remainder moves at cent precision, or appears/disappears. |
+| `partiesChanged` | `SettlementReportPartiesDiff` | At least one party role was added, removed, or changed (see below); absent when the party ledgers are identical. |
+| `totalInflowChanged` | `number` | The inflow total moves at cent precision. |
+| `totalOutflowChanged` | `number` | The outflow total moves at cent precision. |
+| `balancedChanged` | `boolean` | The `balanced` flag flips — its own entry, so a report that stopped balancing is visible even when no single amount looks wrong. |
+| `eventCountChanged` | `number` | The audit event counts differ (exact compare; counts are integers, not money). |
+| `firstEventAtChanged` | `string \| undefined` | The audit window's first timestamp differs. |
+| `lastEventAtChanged` | `string \| undefined` | The audit window's last timestamp differs. |
+| `terminalSeqChanged` | `number \| undefined` | The terminal entry's sequence differs, absent versus present included. |
+| `terminalHashChanged` | `string \| undefined` | The terminal entry's hash differs, absent versus present included. |
+
+`SettlementReportPartiesDiff` (how the party ledgers moved; all
+three fields always present once `partiesChanged` itself is
+present, each role listed at most once):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `added` | `PartyRole[]` | Roles present in `b`'s parties but not in `a`'s, in `b`'s party order. |
+| `removed` | `PartyRole[]` | Roles present in `a`'s parties but not in `b`'s, in `a`'s party order. |
+| `changed` | `SettlementReportPartyDiff[]` | Roles present on both sides whose ledger row moved, in `a`'s party order. |
+
+`SettlementReportPartyDiff` (one role whose ledger moved):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `role` | `PartyRole` (`"sponsor" \| "creator" \| "platform" \| "referrer"`) | The party role the two rows belong to. |
+| `from` | `PartyLedger` | The `a` row, as a detached copy — mutating it never touches either compared report. |
+| `to` | `PartyLedger` | The `b` row, likewise detached. |
+
+A `PartyLedger` row is `{ party, label, inflow, outflow, net }`
+with `net` defined as `inflow − outflow`. A role counts as changed
+when its `label` differs (exact compare) or any of `inflow`,
+`outflow`, or `net` moves at integer-cent precision — a
+label-only rename is a move, sub-cent float noise is not. Parties
+align by role, never by array position, so reordering the party
+rows is not a change; a role listed twice on one side compares by
+its first row (the build path never emits a duplicate role).
+
+Three reading rules complete the contract. Money compares at
+integer-cent precision everywhere in this diff (`Math.round(n *
+100)` on both sides), the library's money model: figures that
+differ only below a cent are the same amount, a one-cent
+difference is a change. Both inputs are shape-checked before any
+field compare, so a non-report throws instead of diffing as "no
+change" — but the diff is a comparison, not a validation: it does
+not re-check that either report's figures are internally
+consistent or that its history chain holds. And the call is pure:
+neither report is mutated, and every object the diff carries —
+the `FeeBreakdown`, settlement, and party-row copies — is
+detached from the inputs.
+
+```ts
+import { diffSettlementReports } from "escrow-state-machine-ts";
+
+const diff = diffSettlementReports(stored, rebuilt);
+if (diff.balancedChanged) {
+  // the rebuilt report stopped balancing: investigate before paying
+}
+for (const party of diff.partiesChanged?.changed ?? []) {
+  // party.role moved from party.from.net to party.to.net
+}
+```
+
 To answer what changed between two stored batch summaries — the same
 reconciliation question one level up — `diffSettlementReportsSummaries(a, b)`
 compares two `SettlementReportsSummary` values field by field and
