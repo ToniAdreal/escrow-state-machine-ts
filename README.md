@@ -478,6 +478,116 @@ callers should not need to read the source to learn their shapes:
 | `prevHash` | `string` | On hash-chained entries | The previous entry's `hash`; the first entry links to `GENESIS_PREV_HASH` (`"GENESIS"`). Legacy pre-chain snapshots carry neither hash field and are still accepted; mixing chained and hashless entries in one log is rejected. |
 | `hash` | `string` | On hash-chained entries | SHA-256 of the canonical entry serialization concatenated with `prevHash` — or HMAC-SHA256 under the escrow's `auditKey` when one is configured. `verifyHistoryChain(history)` recomputes every link. |
 
+### Snapshot diff types
+
+Two stored snapshots answer the audit question "what moved since the
+last snapshot I stored?" through `diffEscrowSnapshots(a, b)` (escrow
+snapshots, `src/stateMachine.ts`) and `diffQuorumSnapshots(a, b)`
+(quorum snapshots, `src/quorum.ts`). Both return a structured diff
+object whose shapes are documented here so a change-review caller does
+not have to read the source to interpret a result. The shared reading
+rule is that **an absent key means "unchanged"** — with one deliberate
+exception on the quorum side, called out below.
+
+`EscrowSnapshotDiff` fields, in declaration order. Every field is
+optional, and two identical snapshots diff to the empty object `{}`:
+
+| Field | Type | Present when | Meaning |
+| --- | --- | --- | --- |
+| `stateChanged` | `{ from: EscrowState, to: EscrowState }` | The live `state` moved | The escrow's lifecycle position before and after. |
+| `deadlineChanged` | `{ from: string \| undefined, to: string \| undefined }` | The advisory `deadline` moved | Setting or clearing a deadline is a change even though it appends no history entry (`setDeadline` / `clearDeadline` touch no audit log), so `undefined` → a timestamp (or the reverse) is reported, not treated as a no-op. |
+| `historyAppended` | `{ fromSeq: number, toSeq: number, entries: EscrowHistoryEntry[] }` | `b`'s history is longer than `a`'s | The appended tail: `fromSeq` is the first appended entry's `seq`, `toSeq` the last, and `entries` holds detached copies of those entries in log order. |
+| `rolePolicyChanged` | `boolean` | The role policy moved | Always `true` when present (never `false`). The policy is compared as a whitelist set — event names and each event's roles are sorted and deduped — so reordering roles or listing one twice is not a change, and an absent policy compares equal to an empty one. |
+| `depositCapChanged` | `{ from: number \| undefined, to: number \| undefined }` | The `maxDeposit` cap moved | Setting, clearing, or changing the cap is a change: absent means "no cap", so `undefined` → a number is reported. |
+| `evidenceGateChanged` | `{ from: boolean, to: boolean }` | The `requireVerifyEvidence` gate flipped | Reported as plain booleans. An absent field and an explicit `false` are the same gate-off state, so only a true off→on or on→off flip is a change. |
+| `actorGateChanged` | `{ from: boolean, to: boolean }` | The `requireActor` gate flipped | Same flip-only reporting as `evidenceGateChanged`: absent and `false` are the same gate-off state. |
+| `settlementRefGateChanged` | `{ from: boolean, to: boolean }` | The `requireSettlementRef` gate flipped | Same flip-only reporting as `evidenceGateChanged`. |
+| `refundRefGateChanged` | `{ from: boolean, to: boolean }` | The `requireRefundRef` gate flipped | Same flip-only reporting as `evidenceGateChanged`. |
+| `idempotencyKeysChanged` | `boolean` | The consumed idempotency-key set moved | Always `true` when present. The set is compared order-insensitively (first-consumption order is not meaning), and a snapshot without the field — legacy, or no key consumed yet — compares as the empty set, so "no field" and an empty array are the same state. A key consumed, or dropped on restore, is reported: a dispatch replayed because its key vanished is exactly what the set exists to prevent. |
+| `idempotencyKeyFingerprintsChanged` | `boolean` | The per-key fingerprint record moved | Always `true` when present. The record is compared as a whole (key order is not a change), and a missing field compares as the empty record. A binding recorded, changed, or dropped on restore is reported even when the key set itself is byte-identical — a dropped binding turns a loud dispatch conflict into a silent no-op, so it is a real audit signal. |
+
+Reading rules for `diffEscrowSnapshots`:
+
+- Only the dimensions above are compared. The snapshot version `v` is
+  deliberately not reported: it is schema metadata, not escrow state.
+- History is append-only, so `b`'s history must be an extension of
+  `a`'s — the same entries in the same order (compared by canonical
+  JSON, so key order alone is not a rewrite), then zero or more new
+  ones. A shorter `b` or a rewritten entry throws
+  `snapshot diff failed: history of escrow … diverged at entry N …`
+  instead of being silently reported as an append: a rewritten audit
+  entry is tampering (or a restore from a different lineage), not
+  progress. Snapshots of different escrows throw the same way
+  (`cannot diff snapshots of different escrows …`).
+- Both inputs are shape-checked first (tagged `invalid snapshot
+  diff`), so a non-snapshot fails here rather than diffing as "no
+  change". This is a comparison, not a validation: transition
+  legality, seq continuity, and the hash chain are not re-checked —
+  run untrusted input through `Escrow.fromJSON()` (or
+  `verifyHistoryChain`) first.
+- The call is pure: neither snapshot is mutated, and
+  `historyAppended.entries` are detached copies.
+
+`QuorumSnapshotDiff` fields, in declaration order:
+
+| Field | Type | Present when | Meaning |
+| --- | --- | --- | --- |
+| `thresholdChanged` | `{ from: number, to: number }` | The approval threshold moved | For example a 2-of-5 quorum re-chartered to 3-of-5. |
+| `signersChanged` | `{ from: string[], to: string[] }` | The signer set moved | Compared as a set: `signers` is config order, not meaning, so a pure reordering is not a change. `from` / `to` each keep their own snapshot's order. |
+| `maxApprovalAgeMsChanged` | `{ from: number \| undefined, to: number \| undefined }` | The approval expiry window moved | Absent means "no window", so setting or clearing the window (`undefined` → a number, or the reverse) is a change, not a no-op. |
+| `approvalsAdded` | `ApprovalLogEntry[]` | At least one approval is in `b` but not in `a` | Detached copies of the new entries, in snapshot order. Present only when non-empty. |
+| `approvalsRemoved` | `ApprovalLogEntry[]` | At least one approval is in `a` but not in `b` | Detached copies of the vanished entries (for example a revoke), in snapshot order. Present only when non-empty. |
+| `approvalsModified` | `ApprovalLogEntry[]` | An entry kept its identity but its content moved | The `b` version of each such entry. In practice this is the in-place `verified` upgrade — `approveSigned()` on a still-counted approval flips its flag without appending a new entry — and its mirror, the unsigned-restore downgrade that drops the flags. Reporting either as an add plus a remove would double-count one vote. Present only when non-empty. |
+| `approvalsChanged` | `boolean` | Always | The master switch: `true` when any approval was added, removed, or modified. A caller can branch on this one field without probing the three lists. |
+
+Reading rules for `diffQuorumSnapshots`:
+
+- `approvalsChanged` is the one deliberate departure from the
+  absent-means-unchanged rule: it is always present, so two identical
+  quorum snapshots diff to `{ approvalsChanged: false }`, not to
+  `{}`. Every other key follows the shared rule.
+- An approval's identity is its signer id plus its timestamp
+  (`signerId` + `at`); its content is the whole entry (`evidence` /
+  `verified`). That makes the three approval cases fall out exactly
+  once each: a fresh approval is one added entry; a revoke removes
+  the signer's entries; an expired signer's re-approval appends a
+  fresh entry while the old one stays in the trail, so it is one
+  added entry, not an add-plus-remove pair; and a same-identity
+  content move is one modified entry, never an add-plus-remove pair.
+- Only `threshold`, the `signers` set, `maxApprovalAgeMs`, and the
+  approval set are compared; `v` is not reported. The two snapshots
+  may legitimately have been taken under different configurations —
+  that is the point of diffing them.
+- Both inputs are validated through the same strict shape bar
+  `restoreQuorum` applies (minus the config match), so a malformed
+  snapshot throws `invalid quorum snapshot: …` instead of being
+  silently compared. This is a comparison, not a lineage check: a
+  quorum log legitimately shrinks on revoke, so no append-only
+  invariant is enforced the way the escrow diff enforces one.
+- The call is pure: neither snapshot is mutated, and the returned
+  entries are detached copies.
+
+Worked example — one milestone step on the escrow side, one fresh
+vote on the quorum side:
+
+```ts
+const before = escrow.toJSON();
+escrow.dispatch("SUBMIT_MILESTONE");
+diffEscrowSnapshots(before, escrow.toJSON());
+// { stateChanged: { from: "FUNDED", to: "MILESTONE_SUBMITTED" },
+//   historyAppended: { fromSeq: 2, toSeq: 2, entries: [/* seq 2 */] } }
+
+diffEscrowSnapshots(before, before); // {} — identical snapshots
+
+const qBefore = quorum.snapshot();
+quorum.approve("dao-3");
+diffQuorumSnapshots(qBefore, quorum.snapshot());
+// { approvalsAdded: [{ signerId: "dao-3", at: "…" }],
+//   approvalsChanged: true }
+
+diffQuorumSnapshots(qBefore, qBefore); // { approvalsChanged: false }
+```
+
 - `transition(state, event)` is a pure function; invalid transitions throw.
 - `Escrow` wraps it with an append-only history (the case study's "immutable
   operational audit log"): every dispatch records seq, event, from → to,
