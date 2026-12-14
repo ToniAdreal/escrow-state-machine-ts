@@ -1008,7 +1008,71 @@ callers should not need to read the source to learn their shapes:
   re-ages the escrow). Terminal escrows never appear; a non-terminal
   escrow with no `FUND` entry (never funded) lands in `unknown`
   rather than being silently dropped. It mirrors the dataquest
-  lifecycle's `payoutAging` and is pure. The released-side
+  lifecycle's `payoutAging` and is pure.
+
+  The aging result types (`src/stateMachine.ts`, re-exported from the
+  package entry) are three small plain-data shapes. Every non-terminal
+  escrow in the batch lands in exactly one of the four buckets, and a
+  terminal escrow (`RELEASED` / `REFUNDED` / `EXPIRED`) lands in none,
+  so the four bucket lengths sum to the batch's non-terminal count:
+
+  `SettlementAgingResult` (the return of
+  `settlementAging(escrows, now?)`; all four fields always present,
+  each bucket in input order, never sorted by age):
+
+  | Field | Type | Bucket rule |
+  | --- | --- | --- |
+  | `under7Days` | `SettlementAgingEntry[]` | `0 <= ageDays < 7` |
+  | `days7To30` | `SettlementAgingEntry[]` | `7 <= ageDays < 30` |
+  | `over30Days` | `SettlementAgingEntry[]` | `ageDays >= 30` (exactly 30 included, despite the name) |
+  | `unknown` | `UnknownSettlementAgingEntry[]` | No usable funding timestamp (below) |
+
+  `SettlementAgingEntry` (one aged escrow; exactly these two fields,
+  both always present, and no state, amount, or escrow reference —
+  join back to the batch by `id` for those):
+
+  | Field | Type | Meaning |
+  | --- | --- | --- |
+  | `id` | `string` | The escrow's id. |
+  | `ageDays` | `number` | Whole days from the most recent `FUND` entry's `at` to `now`: the exact age floored to days (6 days 23 hours is 6), never negative — a `FUND` timestamp after `now` (clock skew, not a real age) counts as 0. |
+
+  `UnknownSettlementAgingEntry` has a single field, `id: string`, and
+  deliberately no `ageDays`: an escrow with no `FUND` entry — a
+  never-funded `CREATED` escrow — has no age to report, so the type
+  refuses to fabricate one (no `0`, no `null` placeholder), and a
+  TypeScript caller cannot read an age off an unknown entry without
+  handling that bucket separately. The code's second route into
+  `unknown`, a most-recent `FUND` timestamp that does not parse, is
+  defensive: histories the library itself produces carry canonical
+  timestamps, so in practice an escrow reaches `unknown` by never
+  having funded. The entry carries no reason field either, so
+  never-funded and unparseable are indistinguishable from the result
+  alone; inspect the escrow's history when the distinction matters.
+
+  Three reading rules complete the contract. The age origin is the
+  most recent `FUND` entry only: a top-up re-ages the escrow, but a
+  `PARTIAL_RELEASE` tranche, a milestone submission, or a dispute
+  does not — funds that partially paid out yesterday still age from
+  their last funding. Every live state ages, not just `FUNDED`:
+  `MILESTONE_SUBMITTED`, `VERIFIED`, and `DISPUTED` escrows bucket by
+  the same rule. And the guards fail fast in a fixed order: the batch
+  is validated first (a non-array batch or a non-`Escrow` entry throws
+  `invalid settlementAging: …`), then `now` (an invalid `Date` throws
+  `invalid now: expected a valid Date`); an empty batch is not an
+  error and returns four empty buckets. Each call returns fresh
+  arrays of fresh entry objects, so mutating a result cannot affect
+  the escrows or a later call.
+
+  ```ts
+  import { settlementAging } from "escrow-state-machine-ts";
+
+  const aging = settlementAging(allEscrows, now);
+  const chaseFirst = aging.over30Days.map((entry) => entry.id);
+  // aging.unknown entries carry no ageDays to sort by: fund or close
+  // those escrows instead of chasing them as stale settlements.
+  ```
+
+  The released-side
   counterpart is `unreconciledSettlements(escrows)`: it returns the
   RELEASED escrows whose RELEASE entry carries no `settlementRef` —
   releases with no pointer to the real-world payment — so finance ops
