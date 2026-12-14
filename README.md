@@ -2823,6 +2823,91 @@ omits the code, the previous rules apply unchanged. The function is
 pure: it reads both inputs, dispatches nothing, and an empty batch
 against an empty ledger returns five empty groups.
 
+The reconcile result types (`src/settlementReport.ts`, re-exported
+from the package entry) are three plain-data shapes. The ledger side
+of a pairing is a `LedgerSettlement`: an `escrowId: string` plus two
+optional fields, `amount?: number` and `currency?: string` (an ISO
+4217 alpha-3 code, shape-checked as three uppercase letters, registry
+membership not verified). Both optional fields matter below: an
+omitted amount and an omitted currency each change which group a pair
+can land in. Every report lands in exactly one of `matched`,
+`reportOnly`, `amountMismatch`, or `currencyMismatch`, and every
+ledger row either pairs with a report or lands in `ledgerOnly`, so
+the four report-group lengths always sum to the report count:
+
+`ReconcileSettlementsResult` (the return of
+`reconcileSettlements(reports, ledger)`; all five fields always
+present, each group in input order — the report groups in `reports`
+order, `ledgerOnly` in `ledger` order — and holding the caller's own
+report and ledger objects, never copies):
+
+| Field | Type | Group rule |
+| --- | --- | --- |
+| `matched` | `SettlementReport[]` | Paired by `escrowId`, not currency-mismatched, and either the ledger row recorded no amount (a reference-only match) or the amounts agree at cent precision. |
+| `reportOnly` | `SettlementReport[]` | No ledger row carries the report's `escrowId`: a settlement the ledger never paid. |
+| `ledgerOnly` | `LedgerSettlement[]` | No report carries the row's `escrowId`: a ledger payment no report accounts for. |
+| `amountMismatch` | `SettlementAmountMismatch[]` | Paired by `escrowId`, the ledger row recorded an amount, and the amounts disagree at cent precision (and the pair is not currency-mismatched — see the verdict order below). |
+| `currencyMismatch` | `SettlementCurrencyMismatch[]` | Paired by `escrowId`, both sides carry a currency code, and the codes differ. |
+
+`SettlementAmountMismatch` (one paired disagreement on money; the
+entry object is built per call, while `report` and `ledger` are the
+caller's own objects):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `report` | `SettlementReport` | The report whose settled amount disagrees with the ledger. |
+| `ledger` | `LedgerSettlement` | The ledger row carrying the same `escrowId`. |
+| `reportAmount` | `number` | The report-side figure that was compared: `totalOutflow` for the terminal outcomes, `partialSettlement.released` for a `partially-released` report — the amount that actually left escrow, which is what the ledger records. Never `undefined`. |
+| `ledgerAmount` | `number` | The amount recorded on the ledger row. Never `undefined`: a row with no recorded amount is a reference-only match, not a disagreement. |
+| `reason` | `string` (optional) | Why the report side carries this figure, present only when it is not the plain `totalOutflow`: for a `partially-released` report, exactly `"partial release: compared against partialSettlement.released, not totalOutflow"`. Absent for terminal outcomes, where the figure is `totalOutflow` and needs no explanation. |
+
+`SettlementCurrencyMismatch` (one paired disagreement on the currency
+label; exactly these four fields, and deliberately no amount fields —
+the pair's amounts were never compared):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `report` | `SettlementReport` | The report whose currency disagrees with the ledger row. |
+| `ledger` | `LedgerSettlement` | The ledger row carrying the same `escrowId`. |
+| `reportCurrency` | `string` | The currency code from the report. Never `undefined`: a pair is only currency-compared when both sides carry a code. |
+| `ledgerCurrency` | `string` | The currency code from the ledger row. Never `undefined`, for the same reason. |
+
+Three reading rules complete the contract. The currency verdict
+comes first and stands alone: a pair whose codes both exist and
+differ lands in `currencyMismatch` and in no other group, even when
+its amounts also disagree, because figures in different currencies
+are not comparable numbers — the code disagreement is the more
+fundamental break, and reporting both verdicts would double-count
+one bad pairing. No conversion is ever performed: a code is a label,
+and a label disagreement is itself the finding. When either side
+omits its code there is no currency verdict at all, and the amount
+rules decide the pair. The amount verdict is taken at cent precision
+(`round2` on both sides), the library's money model: a ledger figure
+that differs only by float noise matches, a one-cent difference is a
+mismatch; and a ledger row with no recorded amount can never be an
+`amountMismatch` — it pairs on the reference alone and lands in
+`matched`, which asserts the pairing, not that any amount was
+verified. The `reason` field tracks the comparison basis exactly: it
+is present precisely when `reportAmount` is a partial report's
+released slice, and a hand-built `partially-released` report carrying
+no `partialSettlement` (never produced by `buildSettlementReport`)
+falls back to `totalOutflow` with no `reason`. Validation runs
+before any pairing, so a malformed or duplicated input throws
+instead of returning a partial result; an empty report batch against
+an empty ledger returns five empty groups.
+
+```ts
+import { reconcileSettlements } from "escrow-state-machine-ts";
+
+const result = reconcileSettlements(reports, ledgerRows);
+const chase = [
+  ...result.reportOnly.map((report) => report.escrowId),
+  ...result.amountMismatch.map((mismatch) => mismatch.report.escrowId),
+];
+// currencyMismatch pairs need the code fixed first: their amounts
+// were never compared, so no amount verdict exists for them yet.
+```
+
 To answer what changed between two stored reports of the same escrow,
 `diffSettlementReports(a, b)` compares them field by field and returns
 a `SettlementReportDiff` carrying only the fields that moved — an
