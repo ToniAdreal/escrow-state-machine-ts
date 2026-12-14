@@ -1109,7 +1109,83 @@ diffQuorumSnapshots(qBefore, qBefore); // { approvalsChanged: false }
   is the single obvious action for an overdue escrow, but a stale
   escrow's right disposition — notify the parties, escalate to
   arbitration, or expire it — is a state-dependent caller decision,
-  so the action is a required argument. A distinct aging view is
+  so the action is a required argument.
+
+  The stale-action types (`src/stateMachine.ts`, re-exported from the
+  package entry) are the callback contract of that executor. The
+  action type is `StaleEscrowAction = (escrow: Escrow, context:
+  StaleEscrowActionContext) => void`: it receives the escrow itself
+  (the same object as in the batch, not a copy) plus a context
+  carrying the run's pinned audit timestamp, and it runs
+  synchronously (below).
+
+  `StaleEscrowActionContext` has exactly one field, always present:
+
+  | Field | Type | Meaning |
+  | --- | --- | --- |
+  | `at` | `string` | The run's pinned audit timestamp, canonical ISO-8601 (it round-trips through `new Date(Date.parse(at)).toISOString() === at`, so it always carries milliseconds and a `Z` suffix). It is `opts.at` normalized when a pin is given, otherwise the screening `now` rendered with `toISOString()` — never the wall clock at dispatch time, so a patrol screened at a fixed `now` stamps that instant even when the run happens later. The same pin string is handed to every escrow in the run, in a fresh context object per escrow, so an action that mutates its context cannot leak the change into the next escrow's context. |
+
+  A dispatch-style action passes the pin through
+  (`dispatch(…, { at: context.at })`) so its audit entry carries the
+  run's instant; a notify-only action ignores the context entirely.
+  The pin is advisory, not enforced: an action may dispatch with its
+  own `at` instead, and the executor records that entry as-is
+  without rewriting it to `context.at`.
+
+  `ActOnStaleEscrowsOptions` is the optional last argument of
+  `actOnStaleEscrows(escrows, action, maxAgeByState, now?, opts?)`.
+  Both fields are optional, and an omitted `opts`, an empty object,
+  and explicit `undefined` field values all behave identically:
+
+  | Field | Type | Default | Meaning |
+  | --- | --- | --- | --- |
+  | `dryRun` | `boolean` | `false` | Rehearse instead of acting. With `true`, the executor screens the same stale set in the same batch order but calls the action for none of them: no dispatch, no history append, no subscription notification. Each result is exactly `{ escrow, acted: false, wouldAct: true }` — `error` and `entry` are never present on a dry-run result. `wouldAct` answers only "this escrow is in the stale selection", never "the action would succeed": a stale `DISPUTED` escrow rehearses as `wouldAct: true` even for an `EXPIRE`-dispatch action that the live run then reports as failed, because `DISPUTED` has no `EXPIRE` edge. A non-boolean `dryRun` throws `invalid actOnStaleEscrows options: dryRun must be a boolean, got …` (the value rendered with `JSON.stringify`, so a `BigInt` or circular `dryRun` value surfaces as that serializer's bare `TypeError` instead of the named error — pass a real boolean). |
+  | `at` | `Date \| string` | The screening `now` | The audit-timestamp pin handed to the action as `context.at`. A `Date` is normalized with `toISOString()`; a string must already be canonical ISO-8601 under the round-trip rule above, so a date-only string (`"2026-10-07"`), a no-milliseconds string, and an offset form (`+09:00`) are all rejected. Anything else — a non-canonical string, a number, `null`, an invalid `Date` — throws `invalid at: …` before any escrow is screened or acted on, and a dry run validates the pin the same way while still calling nothing. The pin never affects screening: selection is decided by `now` and the per-state budgets alone, so a pin in the distant past still acts on the escrows stale at `now`, and a future pin does not make a fresh escrow stale. |
+
+  Four reading rules complete the contract. Validation runs in a
+  fixed order and any throw leaves every escrow untouched: the
+  `opts` shape first (a `null`, array, or non-object `opts` throws
+  `invalid actOnStaleEscrows options: opts must be an object`), then
+  the action (a non-function throws `invalid action: expected a
+  function (escrow) => void`), then the `at` pin, then screening
+  (the batch, `maxAgeByState`, and `now` checks of `staleEscrows()`,
+  with an invalid `now` reported as `invalid now: expected a valid
+  Date`, never a bare `RangeError`). Unknown `opts` keys are
+  ignored — this options type has no unknown-key gate — so a
+  misspelled key silently does nothing; check the spelling against
+  the table. The action contract is synchronous: the executor does
+  not await a returned promise, so an `async` action is reported
+  `acted: true` immediately, a dispatch it performs after an
+  `await` is not captured in the result's `entry`, and a later
+  rejection is not caught into `error` — keep the action
+  synchronous. And a throwing action is isolated per escrow: its
+  result carries `acted: false` with `error` set to the caught
+  `Error`'s message (a non-`Error` throw is stringified), the batch
+  continues, and an action that dispatched and then threw keeps its
+  dispatch (there is no rollback) while its result still leaves
+  `entry` absent. An empty batch, or a batch with no stale escrows,
+  returns `[]` and calls nothing.
+
+  ```ts
+  import { actOnStaleEscrows } from "escrow-state-machine-ts";
+
+  const expireStale = (escrow, context) =>
+    escrow.dispatch("EXPIRE", undefined, undefined, { at: context.at });
+
+  // Rehearse first: same selection, nothing called.
+  const rehearsal = actOnStaleEscrows(allEscrows, expireStale, budgets, now, {
+    dryRun: true,
+  });
+  // rehearsal: [{ escrow, acted: false, wouldAct: true }, …]
+
+  // Then act for real; every EXPIRE entry is stamped with `now`
+  // (or with opts.at, when a pin is given).
+  const results = actOnStaleEscrows(allEscrows, expireStale, budgets, now);
+  const expired = results.filter((r) => r.acted).length;
+  const blocked = results.filter((r) => !r.acted); // e.g. DISPUTED: no EXPIRE edge
+  ```
+
+  A distinct aging view is
   `settlementAging(escrows, now?)`: it buckets every funded,
   non-terminal escrow by whole days since its most recent `FUND`
   entry — `under7Days` / `days7To30` / `over30Days`, with exactly 7
