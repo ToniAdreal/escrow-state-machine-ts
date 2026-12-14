@@ -1707,6 +1707,58 @@ diffQuorumSnapshots(qBefore, qBefore); // { approvalsChanged: false }
   Non-integer, negative, non-safe-integer, or non-finite cent inputs
   fail fast, as do a non-positive multiplier, a negative deposit, and
   an overflowing computation (same error messages as the dollar version).
+
+  The fee calculator's cents types (`src/feeCalculator.ts`,
+  re-exported from the package entry) are one input/result pair,
+  `FeeInputsCents` → `FeeBreakdownCents` (`calculateDepositCents`).
+  Every money field is a whole number of cents; the multiplier stays
+  a plain ratio, exactly as in the dollar `FeeInputs`. The result
+  extends the inputs, so all five input fields come back echoed
+  alongside the two computed ones:
+
+  | Field | In/Out | Meaning |
+  | --- | --- | --- |
+  | `creatorPoolCents` | In, echoed out | Creator pool in integer cents, e.g. 1000000 for $10,000. |
+  | `baseFeeCents` | In, echoed out | Base service fee in integer cents, e.g. 60000. |
+  | `complexityMultiplier` | In, echoed out | Complexity multiplier, e.g. 1.0. A plain ratio, not cents; must be finite and positive. |
+  | `loyaltyDiscountCents` | In, echoed out | Loyalty discount in integer cents, subtracted, e.g. 3000. |
+  | `oracleFeeCents` | In, echoed out | Oracle verification fee in integer cents, added, e.g. 6000. |
+  | `adjustedBaseFeeCents` | Out | `roundHalfUp(baseFeeCents * complexityMultiplier)`, rounded a single time to the nearest cent. |
+  | `depositCents` | Out | `creatorPoolCents + adjustedBaseFeeCents - loyaltyDiscountCents + oracleFeeCents`. |
+
+  Reading rules for the pair: the input gates run shape-first — a
+  non-object or array `inputs` throws `calculateDepositCents: inputs
+  must be an object, got …`, an unknown key (the dollar field names
+  such as `creatorPool` included) throws `calculateDepositCents:
+  unknown field "…"` before any value is consumed, each money field
+  must be a finite non-negative safe integer (fractional, negative,
+  `NaN`/`Infinity`, and past-`Number.MAX_SAFE_INTEGER` values all
+  throw `<field> must be a finite non-negative integer number of
+  cents`), and the multiplier must be finite and positive
+  (`complexityMultiplier must be a finite positive number`). All
+  five fields are required: a missing multiplier fails with that
+  named error, while a missing money field currently surfaces as a
+  `TypeError` (`Cannot convert undefined to a BigInt`) from the exact
+  arithmetic rather than the named cents error, so supply every
+  field. The multiplier is applied once and rounded a single time,
+  half-up, in exact `BigInt` arithmetic — the multiplier is first
+  read as the exact rational named by its shortest decimal string,
+  so `100¢ × 1.005` is exactly 100.5¢ and rounds up to 101¢, where
+  the dollar twin's float product sits a hair below the tie
+  (`calculateDeposit` with baseFee 1.00 at 1.005 gives 1.00); on
+  ordinary inputs the two calculators agree to the cent. A deposit
+  that would go negative throws `deposit would be negative`, and an
+  adjusted fee or deposit total past `Number.MAX_SAFE_INTEGER`
+  throws `deposit computation overflowed: inputs too large` — the
+  adjusted fee is checked before the sum, so an overflowing
+  `baseFeeCents × complexityMultiplier` reports overflow even when a
+  large discount would have made the deposit negative. The result
+  is a fresh object; the caller's `inputs` is not mutated. Worked
+  example: the golden vector — pool 1,000,000¢, base 60,000¢ at
+  1.0x, loyalty −3,000¢, oracle +6,000¢ — gives
+  `adjustedBaseFeeCents` 60,000 and `depositCents` 1,063,000, the
+  dollar golden 10,630 at exactly x100.
+
   Integer cents can be rendered exactly for statements and
   reconciliation text with `formatMinorUnits` (`1,063,000` cents →
   `"10630.00"`: exactly two decimals, no thousands separator, no
