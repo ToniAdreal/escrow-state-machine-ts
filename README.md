@@ -588,6 +588,130 @@ diffQuorumSnapshots(qBefore, quorum.snapshot());
 diffQuorumSnapshots(qBefore, qBefore); // { approvalsChanged: false }
 ```
 
+### Arbitration types
+
+`dispatchArbitration(escrow, quorum, outcome, note?, opts?)`
+(`src/arbitration.ts`) wires the quorum count to the escrow's
+arbitration transitions: the dispatch happens only when the quorum
+gate passes, and the escrow is left completely untouched when it
+does not. Its two exported types are the integration surface — the
+outcome discriminant and the dispatch options — documented here so a
+caller wiring a multi-sig arbitration does not have to read the
+source to learn their shapes.
+
+`ArbitrationOutcome` is the string union
+`"release" | "refund" | "split"` — the three directions a `DISPUTED`
+escrow can be arbitrated. The value is a lowercase outcome name, not
+an event name; each value dispatches exactly one event:
+
+| Value | Dispatch event | Lands in | Meaning |
+| --- | --- | --- | --- |
+| `"release"` | `ARBITRATE_RELEASE` | `RELEASED` | The creator side wins: the still-locked balance settles as a release. No split amounts are carried, and — unlike a plain `RELEASE` — the entry cannot carry a `settlementRef` (see the `settlementRef` row below). |
+| `"refund"` | `ARBITRATE_REFUND` | `REFUNDED` | The sponsor side wins: the still-locked balance is refunded. A `refundRef` may name the external refund. |
+| `"split"` | `ARBITRATE_SPLIT` | `RELEASED` | The still-locked balance is divided between creator and sponsor. `opts.split` is required (see below); the amounts are recorded as `splitCents` on the audit entry, so a split `RELEASED` is distinguishable from a full release, and `buildSettlementReport` reports it with outcome `"split"`. A `settlementRef` may name the one batch carrying both legs. |
+
+Reading rules for the outcome:
+
+- The three values are exhaustive. A runtime value outside the union
+  throws `invalid arbitration outcome: … (expected "release",
+  "refund", or "split")` before anything is dispatched — the outcome
+  check runs first, ahead of the escrow/quorum shape guard and the
+  quorum gate, so a misspelled outcome reports itself even when the
+  quorum is also short.
+- Do not confuse the outcome with the quorum scope's direction: a
+  `QuorumConfig.statementScope` outcome may also be `"arbitration"`
+  (direction left open), which is not an `ArbitrationOutcome` value
+  and cannot be dispatched.
+- The quorum endorses the outcome, not the division: a split-scoped
+  quorum dispatches a 99/1 split as readily as a 70/30 one (see the
+  FAQ). The split sum check is an arithmetic guardrail, not approval
+  of the division.
+
+`ArbitrationDispatchOptions` is
+`Pick<DispatchOptions, "at" | "actor" | "idempotencyKey" |
+"expectedSeq" | "split" | "settlementRef" | "refundRef"> &
+{ requireVerifiedApprovals?: boolean }` — the plain dispatch's
+audit/retry metadata, narrowed to the fields an arbitration entry
+can carry, plus one gate-only flag. Every field is optional;
+omitting `opts` entirely keeps the exact historical behavior.
+Fields, in declaration order:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `at` | `Date \| string` | Injectable audit timestamp for the arbitration entry. A string must already be canonical ISO-8601 (exactly `new Date(ms).toISOString()` form); a `Date` is normalized via `toISOString()` and an invalid `Date` throws. The value must not precede the previous entry's `at`. Recorded verbatim and covered by the hash chain. |
+| `actor` | `string` | Caller-asserted actor name, non-empty and at most `MAX_ACTOR_LENGTH` (256) characters, recorded verbatim on the entry. When the escrow's `rolePolicy` lists the arbitration event, the actor must be present and allowlisted or dispatch throws `actor not authorized for …`. An assertion, not authentication. |
+| `idempotencyKey` | `string` | Retry safety: non-empty, at most `MAX_IDEMPOTENCY_KEY_LENGTH` (256) characters. A repeat of the same dispatch under a consumed key is a pure no-op returning the current state. The key is consumed only when the arbitration dispatch itself succeeds — a quorum-gated rejection never uses it up, so the caller can gather approvals and retry with the same key. Reusing the key for a different event, actor, reference, or split throws `dispatch conflict: idempotency key …` (the fingerprint binding; `at` and `expectedSeq` are excluded from it). |
+| `expectedSeq` | `number` | Optimistic-concurrency guard: the history length (last entry's `seq`; `0` for an empty history) the caller based its decision on. Checked first inside the dispatch, before the idempotency dedupe, so a stale seq throws `dispatch conflict: expected seq <n> but escrow is at seq <m>` instead of silently no-op'ing — a guarded retry must pin the seq it actually read. A conflict changes nothing and consumes no key. A non-integer or negative value throws `invalid dispatch options: …`. |
+| `split` | `ArbitrationSplitCents` (`{ creatorCents: number, sponsorCents: number }`) | The arbitrated division, in whole cents. Required for `"split"` and rejected for the other outcomes (`split is only accepted on ARBITRATE_SPLIT, not on …`; a split without it throws `split is required on ARBITRATE_SPLIT: …`). Each share must be a non-negative safe integer (either may be zero; unknown fields are rejected), and the two must sum exactly to the still-locked balance — compared in `BigInt`, so an overflowing sum is a mismatch, never a rounded total. Recorded as a detached `splitCents` copy on the entry. |
+| `settlementRef` | `string` | External settlement reference (transaction hash, transfer reference, payout batch id), non-empty and at most `MAX_SETTLEMENT_REF_LENGTH` (256) characters, recorded verbatim and not verified. Within arbitration it is accepted only on `"split"`, where it names the one batch carrying both legs: the dispatch accepts a `settlementRef` only on `RELEASE` and `ARBITRATE_SPLIT`, so a `"release"` outcome carrying one throws `settlementRef is only accepted on RELEASE and ARBITRATE_SPLIT, not on ARBITRATE_RELEASE` — an arbitrated release cannot carry a settlement reference; the plain `RELEASE` path is the one that records one. When the escrow was constructed with `requireSettlementRef: true`, a `"split"` without a ref is rejected. |
+| `refundRef` | `string` | The refund-side mirror of `settlementRef`: accepted only on `"refund"` (`refundRef is only accepted on ARBITRATE_REFUND, not on …`), non-empty and at most `MAX_SETTLEMENT_REF_LENGTH` (256) characters, recorded verbatim and not verified. When the escrow was constructed with `requireRefundRef: true`, a `"refund"` without one is rejected. |
+| `requireVerifiedApprovals` | `boolean` | Gate-only flag, default `false`. When `true`, the threshold is re-counted on signature-verified votes only (`verifiedApprovalCount()` / `verifiedApprovals()`, same expiry semantics as `hasQuorum()`): a short verified count throws `arbitration requires quorum: <verified>/<threshold> verified approvals` and leaves the escrow untouched, and the audit note records the verified signers only. `hasQuorum()` / `approvalCount()` / `approvals()` keep reporting the full count — the flag changes only what the gate requires. A duck-typed quorum without the verified views fails closed under this flag, and a non-boolean value throws before either gate runs. The flag is consumed by the gate and never forwarded to the dispatch. Verified means the signer held the key — signature authenticity, not arbitration fairness. |
+
+Reading rules for `dispatchArbitration`:
+
+- Check order: outcome, note type, escrow/quorum shape, statement
+  scope binding, `requireVerifiedApprovals` shape, then the quorum
+  gate, then the merged-note length check, then the dispatch itself
+  (whose own validation — `expectedSeq`, unknown keys, actor/key
+  shape, dedupe, reference/split placement and shape, transition
+  legality, RBAC, split sum — runs last). A below-quorum call
+  therefore reports the quorum error even when its `split` is also
+  malformed, and every rejection leaves state, history, and the
+  idempotency-key set untouched.
+- `evidence` is deliberately absent from the pick: arbitration
+  events take no evidence reference (the dispatch accepts one only on
+  `VERIFY_PASS`). Runtime callers that smuggle extra keys past the
+  type get the dispatch's own verdicts — an unknown key throws
+  `invalid dispatch options: unknown option "<key>"`, and an
+  `evidence` key throws `evidence is only accepted on VERIFY_PASS,
+  not on …`.
+- On success the call returns the new `EscrowState` (`RELEASED` or
+  `REFUNDED`) and appends one audit entry whose note records the
+  counted voters: `quorum <approvals>/<threshold> [signer, …]` —
+  the approvals that actually counted, in approval-time order,
+  deduplicated, with expired approvals excluded (the verified subset
+  under `requireVerifiedApprovals`). A caller `note` rides in front
+  of it as `<note> [quorum …]`; if the merged note exceeds
+  `MAX_NOTE_LENGTH` (32,768) the call throws `arbitration note too
+  long: …` naming the suffix as the cause, and the escrow is left
+  untouched so the caller can shorten the note and retry.
+- The gate runs on every call, including retries: a repeated call
+  whose `idempotencyKey` was already consumed still has to pass the
+  quorum gate before the dispatch dedupe can no-op it, so approvals
+  that expired in the meantime fail the retry at the gate. A retry
+  that pins a stale `expectedSeq` conflicts loudly instead of
+  no-op'ing (see the `expectedSeq` row).
+- A reached quorum does not override the state machine: only
+  `DISPUTED` has arbitration edges, so calling from any other state
+  fails with the usual `invalid transition` error once the gate has
+  passed.
+
+Worked example — a 2-of-3 split arbitration with retry-safe
+metadata:
+
+```ts
+const quorum = createQuorum({
+  threshold: 2,
+  signers: ["dao-1", "dao-2", "dao-3"],
+});
+quorum.approve("dao-1");
+quorum.approve("dao-2");
+
+// Escrow is DISPUTED with 10630 still locked (1063000 cents):
+dispatchArbitration(escrow, quorum, "split", "panel ruling 2026-03-09", {
+  split: { creatorCents: 744100, sponsorCents: 318900 },
+  settlementRef: "wire-2026-03-09-001",
+  idempotencyKey: "arb-2026-03-09-split",
+  actor: "dao-arbitrator",
+});
+// -> "RELEASED"; the ARBITRATE_SPLIT entry carries splitCents
+//    { creatorCents: 744100, sponsorCents: 318900 }, the
+//    settlementRef, and the note
+//    "panel ruling 2026-03-09 [quorum 2/2 [dao-1, dao-2]]".
+//    Repeating the same call returns "RELEASED" and appends
+//    nothing (consumed idempotencyKey).
+```
+
 - `transition(state, event)` is a pure function; invalid transitions throw.
 - `Escrow` wraps it with an append-only history (the case study's "immutable
   operational audit log"): every dispatch records seq, event, from → to,
