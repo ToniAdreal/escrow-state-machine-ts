@@ -1672,8 +1672,9 @@ dispatchArbitration(escrow, quorum, "split", "panel ruling 2026-03-09", {
   (the dataquest lifecycle's `remainingOwed(task)` is the same shape
   of read on that side). It is pure delegation, no new summation
   logic, and it inherits the terminal locked-is-0 model: before any
-  terminal event the triple adds up (`funded === released +
-  locked`), but after one it does not — `locked` drops to 0 while
+  terminal event the triple adds up at cent precision (the
+  field-by-field contract is the Settlement position types table
+  below), but after one it does not — `locked` drops to 0 while
   `released` stays at the tranche total, because the terminal leg is
   not a tranche, so a RELEASED escrow with no prior tranches reports
   `{ funded: 10630, released: 0, locked: 0 }` and the amount that
@@ -1716,6 +1717,68 @@ dispatchArbitration(escrow, quorum, "split", "panel ruling 2026-03-09", {
   fractional minor-unit input throws `minor units must be an integer`.
   Both mirror the dataquest sibling's helpers (same guards, same
   messages) and are pure.
+
+### Settlement position types
+
+`settlementPosition(escrow)` returns a `SettlementPosition` — the
+three money figures for one escrow, read from its audit history so a
+reconciliation screen can show funded, paid-out, and still-held
+amounts without re-deriving them from the entries. It is pure
+delegation with no summation logic of its own: each field is one of
+the history-level readers applied to the escrow's own history and
+labelled with its id. All three fields are always present, in
+declaration order, as major-unit `number`s:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `funded` | `number` | Total funded, via `depositAmountFromHistory`: the sum of the `amount` on every `FUND` entry — the initial deposit plus every top-up, never just the first `FUND`. The sum is returned raw, not re-rounded. When the total cannot be corroborated the read throws instead of guessing: no `FUND` entry throws `settlement requires a FUND amount for <id>: no FUND event in the audit history`, and a `FUND` recorded without an amount throws the same prefix with `a FUND event was recorded without an amount` — an unknown slice of the total is never silently treated as zero. |
+| `released` | `number` | Total released in `PARTIAL_RELEASE` tranches so far, via `releasedAmountFromHistory`: the sum of every tranche amount, also returned raw. No tranche at all reads `0`, not an error — a fresh escrow's released total is zero by definition. The one strict case is a `PARTIAL_RELEASE` entry recorded without an amount, which throws `settlement requires a PARTIAL_RELEASE amount for <id>: …` rather than understating the paid-out total; dispatch always records a tranche amount, so only hand-built or legacy histories reach that throw. The terminal leg is deliberately not counted: a full `RELEASE`, an arbitrated release / split / refund, or an expiry moves the still-locked remainder out without recording a tranche. |
+| `locked` | `number` | Still-locked remainder, via `lockedBalanceFromHistory`: `round2(funded - released)` while the escrow is open, and `0` once a terminal settlement event has landed — `RELEASE`, `ARBITRATE_RELEASE`, `ARBITRATE_REFUND`, `ARBITRATE_SPLIT`, or `EXPIRE`. The `FUND` requirement is inherited, so a never-funded escrow throws the `funded` error above instead of reporting a zero position. |
+
+Reading rules for `SettlementPosition`:
+
+- Before any terminal settlement event the triple conserves at cent
+  precision: `funded` equals `released + locked` to the cent. Compare
+  in cents, not with `===` — `funded` and `released` are raw sums and
+  can carry binary-float dust (top-ups of `0.1` and `0.2` read
+  `funded: 0.30000000000000004` against `locked: 0.3`), while `locked`
+  is the cent-rounded figure.
+- After a terminal event the identity breaks by design: `locked`
+  drops to `0` while `released` stays at the tranche total, because
+  the terminal leg is not a tranche — a `RELEASED` escrow with no
+  prior tranches reports `{ funded: 10630, released: 0, locked: 0 }`,
+  and an escrow expired after a 150 tranche on a 400 deposit reports
+  `{ funded: 400, released: 150, locked: 0 }`. The amount that left on
+  the terminal leg is visible in the settlement report, not in this
+  triple. Do not read `funded - released` as "still locked" after
+  settlement; read `locked`. This is also where the batch reader
+  differs: `totalReleased` counts a terminal escrow's leg under its
+  own per-escrow rule, while `SettlementPosition.released` never
+  counts it — the two released figures answer different questions.
+- A non-`Escrow` argument throws
+  `invalid settlementPosition: escrow must be an Escrow, got …`
+  (the same `instanceof Escrow` rule the batch selectors use), so a
+  duck-typed object with the right fields is rejected rather than
+  read. Callers holding a bare history instead of an instance use the
+  three history-level readers directly; there the `escrowId`
+  argument only labels error messages (default `"escrow"`, an
+  explicitly passed label validated like a report identity).
+- The call is pure: it reads the history, never dispatches or
+  mutates, and returns a fresh object on every call, so mutating a
+  returned triple cannot touch the escrow or a later read.
+
+```ts
+import { settlementPosition } from "escrow-state-machine-ts";
+
+// FUND 10630, one 2500 tranche, then a 370 top-up:
+const pos = settlementPosition(escrow);
+// pos = { funded: 11000, released: 2500, locked: 8500 }
+
+const stillHeld = pos.locked; // read this, not funded - released:
+                              // after settlement locked is 0 while
+                              // released keeps the tranche total
+```
+
 - Dispatch subscriptions (in-process fan-out seam): `escrow.subscribe(listener)`
   registers a listener called with `(event, from, to, entry)` after every
   *successful* dispatch, in subscription order; the returned function
