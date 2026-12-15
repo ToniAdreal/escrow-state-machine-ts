@@ -595,6 +595,136 @@ escrow.dispatch("FUND", undefined, 200, {
     // was already used for FUND, got FUND
 ```
 
+### Subscription types
+
+`EscrowEventListener`, `SubscribeOptions`, and `ListenerErrorContext`
+(`src/stateMachine.ts`, re-exported from the package entry) are the
+in-process notification surface behind `escrow.subscribe()`: the seam
+where an audit integration, a metrics hook, or a fan-out adapter
+learns that a dispatch landed without polling `history`. A listener
+runs after the audit entry is appended, so it observes committed
+history and can never roll a dispatch back.
+
+`EscrowEventListener` is a callback type,
+`(event, from, to, entry) => void`. Its parameters, in order:
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `event` | `EscrowEvent` | The event that just executed — the same value the dispatch was called with. |
+| `from` | `EscrowState` | The state the escrow was in before this dispatch. |
+| `to` | `EscrowState` | The state the dispatch landed in — also the value `dispatch` returns to its caller. |
+| `entry` | `EscrowHistoryEntry` | The audit entry this dispatch appended, hash chain included: `seq`, `event`, `from`, `to`, `at`, `prevHash`, `hash`, plus whichever optional fields the dispatch carried (`actor`, `note`, `amount`, `evidence`, `settlementRef`, `refundRef`, `splitCents`). The object handed over is a frozen copy, detached from the stored entry, so rewriting its top-level fields cannot rewrite the audit trail — with one shallow-copy limit stated in the reading rules below. |
+
+`SubscribeOptions` has exactly one field:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `onError` | `((err: unknown, context: ListenerErrorContext) => void) \| undefined` | Called when this subscription's listener throws, with the caught value and the dispatch context. The error is still swallowed after `onError` runs, and a throwing `onError` is swallowed too: no error hook can break dispatch, starve later listeners, or corrupt the audit trail. Omitting it (or passing `undefined`) keeps the documented silence. |
+
+`ListenerErrorContext` is the context object `onError` receives: a
+fresh `{ event, from, to }` per failure — the same three values the
+listener was called with, and deliberately no `entry` and no escrow
+reference, so an error hook reports the failed notification without
+gaining a handle on the audit trail.
+
+Reading rules for the subscription surface:
+
+- **Notification follows the append, and only a successful dispatch
+  notifies.** Listeners run after the entry is pushed to `history`
+  (and after a carried idempotency key is consumed), before
+  `dispatch` returns the new state. A dispatch that throws — an
+  invalid transition, a rejected amount, a fingerprint conflict —
+  appends nothing and notifies nobody, and an idempotent no-op retry
+  under a consumed key is likewise silent: listeners observe history
+  growth, not dispatch attempts. Helpers that execute through
+  `dispatch` notify through the same path, so a `dispatchArbitration`
+  outcome and an `actOnStaleEscrows` action reach listeners exactly
+  like a direct call.
+- **Listeners run in subscription order, over a snapshot of the
+  listener list.** Subscribing or unsubscribing from inside a
+  listener takes effect from the next dispatch: a listener removed
+  mid-round still receives the current notification if its turn has
+  not come, and one added mid-round first hears the next dispatch.
+  Every listener in one round receives the same frozen `entry`
+  object, not a per-listener copy.
+- **A throwing listener is isolated.** The throw is caught, the
+  remaining listeners still run, and `dispatch` returns the new state
+  with the audit entry intact — a bad fan-out consumer cannot break
+  the state machine. `onError` receives the thrown value verbatim,
+  including non-`Error` values, so failure visibility does not
+  require wrapping every listener in `try`/`catch`.
+- **The contract is synchronous.** `dispatch` does not await
+  listeners: an `async` listener's post-`await` work runs after
+  `dispatch` has returned, and its rejection is not caught by the
+  isolation above and never reaches `onError` — it surfaces as an
+  unhandled rejection. A listener that needs asynchronous fan-out
+  should hand off to its own queue and return.
+- **`subscribe` returns an unsubscribe function that removes by
+  listener identity.** For a function registered once, calling it
+  twice is a no-op. Registering the same function twice creates two
+  registrations and the listener is called twice per dispatch; each
+  unsubscribe call removes one registration of that function, so
+  calling one unsubscribe twice removes both. `escrow.listenerCount`
+  reports the live registration count for debugging and
+  observability.
+- **Argument validation is fail-fast, at subscribe time.** A
+  non-function listener throws
+  `invalid subscribe: listener must be a function, got <typeof>`;
+  `opts` must be an object or `undefined` (`null` and arrays are
+  named in the same `invalid subscribe: options must be an object`
+  error); a present-but-non-function `onError` throws
+  `invalid subscribe: onError must be a function, got <typeof>`. A
+  failed `subscribe` registers nothing. Unknown `opts` keys are
+  ignored — only `onError` is read — so a misspelled `onerror`
+  silently subscribes without an error hook.
+- **Subscriptions are in-memory only.** They are not part of the
+  JSON snapshot: `toJSON()` writes no listener state, and an escrow
+  restored with `fromJSON()` or `fromHistory()` starts with zero
+  listeners. Durable fan-out — queues, webhooks, retries — stays the
+  caller's infrastructure; the webhook outbox documented below is
+  the durable counterpart of this in-process seam.
+- **A listener may itself dispatch.** The nested dispatch appends
+  its entry and runs its own notification round before the outer
+  round moves to the next listener. Nothing guards against a
+  listener that dispatches on every event it hears; recursion depth
+  is the caller's responsibility.
+- **The frozen entry is a shallow copy.** Its top-level fields
+  cannot be rewritten, but the nested `splitCents` object on an
+  `ARBITRATE_SPLIT` entry is the stored entry's own object and is
+  not frozen: a listener that mutates `entry.splitCents` rewrites
+  the live history entry's split. The rewrite is detectable —
+  `verifyHistoryChain` then returns `false`, because the recorded
+  hash no longer matches the mutated entry — but the in-memory
+  entry is changed. Treat `entry` as read-only, nested objects
+  included.
+
+Worked example — one audit listener, one failing listener with an
+error hook, one unsubscribe:
+
+```ts
+const audit: string[] = [];
+const offAudit = escrow.subscribe((event, from, to, entry) => {
+  audit.push(`${entry.seq}: ${from} --${event}--> ${to}`);
+});
+escrow.subscribe(
+  () => {
+    throw new Error("metrics sink down");
+  },
+  {
+    onError: (err, ctx) =>
+      console.warn(`listener failed on ${ctx.event}`, err),
+  }
+);
+
+escrow.dispatch("FUND", undefined, 100); // "FUNDED"
+// audit: ["1: CREATED --FUND--> FUNDED"]
+// onError warned once; dispatch still returned "FUNDED"
+
+offAudit();
+escrow.dispatch("SUBMIT_MILESTONE"); // "MILESTONE_SUBMITTED"
+// audit unchanged: the unsubscribed listener heard nothing
+```
+
 ### Snapshot diff types
 
 Two stored snapshots answer the audit question "what moved since the
