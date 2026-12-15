@@ -478,6 +478,123 @@ callers should not need to read the source to learn their shapes:
 | `prevHash` | `string` | On hash-chained entries | The previous entry's `hash`; the first entry links to `GENESIS_PREV_HASH` (`"GENESIS"`). Legacy pre-chain snapshots carry neither hash field and are still accepted; mixing chained and hashless entries in one log is rejected. |
 | `hash` | `string` | On hash-chained entries | SHA-256 of the canonical entry serialization concatenated with `prevHash` — or HMAC-SHA256 under the escrow's `auditKey` when one is configured. `verifyHistoryChain(history)` recomputes every link. |
 
+### Idempotency fingerprint types
+
+`IdempotencyFingerprint` (`src/stateMachine.ts`, re-exported from the
+package entry) is the dispatch a consumed idempotency key is bound to:
+the event it first executed plus the payload fields that identify that
+execution. It is the integration surface behind the retry-safety rule
+below — a caller seeding or restoring bindings, or reading them back
+out of a snapshot, should not have to read the source to learn the
+shape. A fingerprint is recorded only when a dispatch carrying an
+`idempotencyKey` succeeds; a failed dispatch consumes no key and
+records no binding, so the caller can retry the same key with
+corrected input.
+
+`IdempotencyFingerprint` fields, in declaration order. `event` is
+always present; every other field is present only when the dispatch
+carried it:
+
+| Field | Type | Present | Meaning |
+| --- | --- | --- | --- |
+| `event` | `EscrowEvent` | Always | The event the key first executed. Seeding and snapshot validation reject an unknown event value: a fingerprint naming an event the machine does not know could never match a real dispatch, so it is refused instead of persisting as dead data. |
+| `actor` | `string` | When the dispatch carried `opts.actor` | Who executed the dispatch, recorded verbatim. On seeding/restore it must be a non-empty string of at most `MAX_ACTOR_LENGTH` (256) characters. A retry by a different actor under the same key is a different dispatch, not a redelivery. |
+| `amount` | `number` | When the dispatch carried a positional `amount` | The amount as `dispatch` records it, not the caller's raw sub-cent input: a finite amount is normalized with the same cent rounding (`round2`), so two calls whose raw inputs round to the same cent value are the same dispatch. On seeding/restore it must be a finite non-negative number. Comparison is numeric, so `100` and `100.0` are the same fingerprint. |
+| `settlementRef` | `string` | When the dispatch carried `opts.settlementRef` | The external settlement reference the dispatch claimed (transaction hash, transfer reference, payout batch id), recorded verbatim. On seeding/restore it must be non-empty and at most `MAX_SETTLEMENT_REF_LENGTH` (256) characters. A retry naming a different settlement is a different dispatch. |
+| `refundRef` | `string` | When the dispatch carried `opts.refundRef` | The refund-side mirror of `settlementRef`, recorded verbatim and held to the same bar on seeding/restore: non-empty, at most `MAX_SETTLEMENT_REF_LENGTH` (256) characters (the refund ref shares the settlement-ref cap; there is no separate constant). |
+| `splitCents` | `ArbitrationSplitCents` (`{ creatorCents: number, sponsorCents: number }`) | When the dispatch carried `opts.split` | How an `ARBITRATE_SPLIT` divided the locked balance, copied as exactly the two cent fields: the split amounts are the arbitration ruling, so a retry dividing differently is a different arbitration. On seeding/restore it must be a plain object with only those two fields, each a non-negative safe integer; the fingerprint bar checks the shape only — the shares summing to the still-locked balance is a dispatch rule, checked against the live escrow, not a fingerprint property. Comparison requires both cent values to match. |
+| `evidence` | `string` | When the dispatch carried `opts.evidence` | The evidence reference cited for a `VERIFY_PASS`, recorded verbatim: the cited basis identifies the decision, so a retry citing different evidence is a different dispatch. On seeding/restore it must be non-empty and at most `MAX_EVIDENCE_LENGTH` (32,768) characters. |
+
+Reading rules for `IdempotencyFingerprint`:
+
+- **Same dispatch means every recorded field matches.** An absent
+  field compares equal to an absent field, so a retry that omits
+  exactly what the first call omitted still matches; a retry that
+  adds, drops, or changes any recorded field does not. A mismatch
+  under a consumed key throws
+  `dispatch conflict: idempotency key "<key>" was already used for <event>, got <event>`
+  and leaves state, history, and the key untouched. The message
+  names only the two events — when the events agree and a payload
+  field differs (a different amount or actor under the same event),
+  the same message reads `was already used for FUND, got FUND`; the
+  conflict is real even though the named events match.
+- **`at`, `expectedSeq`, and `note` are deliberately excluded.** A
+  legitimate retry may carry a fresh timestamp or a fresh seq, and
+  binding either would turn a retry into a conflict; `note` is an
+  annotation, not payment identity, so two retries of one release
+  that differ only in their note are the same dispatch. The key
+  itself is the record key, not a fingerprint field.
+- **The conflict check runs inside the dedupe, before the
+  transition, RBAC, and amount checks** (after the `expectedSeq`
+  guard and the dispatch-option shape checks), so a conflict reports
+  itself rather than a downstream error — and a matching retry is a
+  pure no-op returning the current state with no history append,
+  without validating the transition: a duplicate delivery must not
+  fail just because the escrow has since moved on. The fingerprint
+  compared at the dedupe point and the one stored at the consume
+  point are built the same way, and the cent rounding is idempotent,
+  so the stored binding is always the one the check compared
+  against.
+- **A key with no fingerprint is a legacy bare key.** Seeded through
+  `EscrowOptions.idempotencyKeys`, or restored from a snapshot
+  written before fingerprints existed, it keeps the any-event
+  no-op: it dedupes whatever event it is replayed under, returning
+  the current state. The binding exists only where a dispatch
+  recorded it; it is never invented after the fact.
+- **The record rides in snapshots and constructor options under one
+  shape.** `EscrowSnapshot.idempotencyKeyFingerprints` and
+  `EscrowOptions.idempotencyKeyFingerprints` are both
+  `Record<string, IdempotencyFingerprint>`. `toJSON()` writes the
+  snapshot field only when at least one consumed key carries a
+  fingerprint, so an escrow whose keys are all legacy keeps its
+  exact legacy snapshot shape (the schema version stays 1), and the
+  written fingerprints are detached copies — mutating a snapshot
+  returned by `toJSON()`, including its nested `splitCents`, cannot
+  rewrite the binding the live escrow enforces. Validation is
+  fail-closed on both boundaries (`invalid option: …` at
+  construction, `invalid snapshot: …` on restore): the record keys
+  must be non-empty strings of at most
+  `MAX_IDEMPOTENCY_KEY_LENGTH` (256) characters and every one must
+  name a consumed key in `idempotencyKeys` — a fingerprint for a key
+  the escrow never consumed is rejected, not silently stored — and
+  each fingerprint must be an object carrying only the seven fields
+  above, each held to the bar in its table row; an unknown field is
+  rejected, never silently dropped. On `Escrow.fromJSON()`, an
+  explicit `opts.idempotencyKeyFingerprints` is unioned with the
+  snapshot's record rather than overriding it, with the caller's
+  entry winning when both name the same key, so a restore keeps the
+  binding a retry relies on while still letting the caller
+  re-attach one explicitly (the `fromHistory()` route). A binding
+  recorded, changed, or dropped on restore is reported by
+  `diffEscrowSnapshots` as `idempotencyKeyFingerprintsChanged` (see
+  Snapshot diff types below), even when the key set itself is
+  byte-identical.
+
+Worked example — one funding, one legitimate retry, one conflict:
+
+```ts
+escrow.dispatch("FUND", undefined, 100.004, {
+  idempotencyKey: "fund-1",
+  actor: "sponsor",
+  at: "2026-03-09T09:00:00.000Z",
+}); // "FUNDED", one history entry recording amount 100
+escrow.toJSON().idempotencyKeyFingerprints;
+// { "fund-1": { event: "FUND", actor: "sponsor", amount: 100 } }
+
+escrow.dispatch("FUND", "retry note", 100.001, {
+  idempotencyKey: "fund-1",
+  actor: "sponsor",
+  at: "2026-03-09T10:00:00.000Z",
+}); // "FUNDED" — same recorded cent value, fresh `at`/`note`
+    // excluded: a no-op, history still has one entry
+
+escrow.dispatch("FUND", undefined, 200, {
+  idempotencyKey: "fund-1",
+  actor: "sponsor",
+}); // throws: dispatch conflict: idempotency key "fund-1"
+    // was already used for FUND, got FUND
+```
+
 ### Snapshot diff types
 
 Two stored snapshots answer the audit question "what moved since the
