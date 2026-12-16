@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3595 tests, all local
+npm test   # 3605 tests, all local
 ```
 
 ## Quickstart
@@ -4018,7 +4018,7 @@ returns a `SettlementReportsSummaryDiff` carrying only the fields that
 moved; identical summaries diff to `{}`. Counts compare exactly and
 money compares at integer-cent precision, the same rule as the
 single-report diff; `outcomes` is one entry carrying the whole
-four-tier record, parties align by role, and currency buckets align by
+five-tier record, parties align by role, and currency buckets align by
 code, with a code present on one side only reported as added or
 removed instead of silently dropped — a summary always carries
 exactly the four party roles, so a missing role throws the shape
@@ -4038,6 +4038,39 @@ not a validation: it does not re-check that either summary's
 `totalRemaining` equals the sum of its reports' `remaining`, that its
 currency buckets sum to the top-level totals, or that `balanced`
 agrees with its totals.
+
+The nested shapes of `SettlementReportsSummaryDiff` are four exported
+subtypes, checked field by field against `src/settlementReport.ts`:
+
+| Type | Fields | Reading rules |
+| --- | --- | --- |
+| `SettlementReportsSummaryPartyDiff` | `role: PartyRole`, `from: PartyLedger`, `to: PartyLedger` | One role's move. A row counts as moved when its `label` differs or any of `inflow`/`outflow`/`net` differs at integer-cent precision — a label-only rename is a move, a one-cent move is a move, and cent rounding (not truncation) decides, so `0.28 → 0.29` reports. `from`/`to` are detached copies in the `PartyLedger` field order (`party`, `label`, `inflow`, `outflow`, `net`). |
+| `SettlementReportsSummaryPartiesDiff` | `added: PartyRole[]`, `removed: PartyRole[]`, `changed: SettlementReportsSummaryPartyDiff[]` | Present as `partiesChanged` only when at least one list is non-empty; once present, all three lists are present even when empty. `changed` follows `a`'s party order (row reorder alone is not a change). A shape-valid summary always carries exactly the four roles, so `added`/`removed` stay empty through this entry point — a missing or duplicated role throws the shape error instead of diffing. |
+| `SettlementReportsSummaryCurrencyDiff` | `currency: string`, `from: SettlementCurrencySummary`, `to: SettlementCurrencySummary` | One bucket's move. A bucket counts as moved when `reports` differs exactly or any of its four money figures differs at integer-cent precision. `from`/`to` are detached copies in the bucket field order (`reports`, `totalDeposit`, `totalInflow`, `totalOutflow`, `totalRemaining`). |
+| `SettlementReportsSummaryCurrenciesDiff` | `added: string[]`, `removed: string[]`, `changed: SettlementReportsSummaryCurrencyDiff[]` | Present as `byCurrencyChanged` only when at least one list is non-empty; once present, all three lists are present even when empty. `added` follows `b`'s key order; `removed` and `changed` follow `a`'s. A code present on one side only is reported whole in `added`/`removed`, never field by field in `changed`. |
+
+The parent diff carries only the fields that moved, in declaration
+order (`totalChanged`, `reportsChanged`, `errorsChanged`,
+`outcomesChanged`, `totalDepositChanged`, `totalInflowChanged`,
+`totalOutflowChanged`, `totalRemainingChanged`, `partiesChanged`,
+`byCurrencyChanged`, `balancedChanged`); every scalar entry is
+exactly `{ from, to }`. Money that is not cent-exact never reaches
+the cent-precision compares: the shape gate rejects it first with
+the field named (for example `parties.creator.inflow` or
+`byCurrency.USD.totalInflow`), so sub-cent drift throws rather than
+diffing as no change. Every object and list in the diff is a fresh
+detached copy — mutating the diff never touches either summary, and
+re-diffing the same inputs is unaffected.
+
+```ts
+const diff = diffSettlementReportsSummaries(lastNight, tonight);
+for (const party of diff.partiesChanged?.changed ?? []) {
+  // party.role: party.from.net -> party.to.net (label renames included)
+}
+for (const code of diff.byCurrencyChanged?.added ?? []) {
+  // a currency bucket that was not in last night's summary at all
+}
+```
 
 Currency: `buildSettlementReport({ ..., currency: "USD" })` accepts an
 optional ISO 4217 alpha-3 code — exactly three uppercase letters, checked
@@ -4434,7 +4467,7 @@ const parsed = parseSettlementReportCsv(text, csvOpts);
 
 ## Reproducibility
 
-`npm test` runs 3595 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3605 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

@@ -8,6 +8,11 @@ import {
   type SettlementReport,
   type SettlementReportResult,
   type SettlementReportsSummary,
+  type SettlementReportsSummaryCurrenciesDiff,
+  type SettlementReportsSummaryCurrencyDiff,
+  type SettlementReportsSummaryDiff,
+  type SettlementReportsSummaryPartiesDiff,
+  type SettlementReportsSummaryPartyDiff,
 } from "../src/index.js";
 
 // Backlog #1101: `diffSettlementReportsSummaries` answers "what moved
@@ -489,4 +494,340 @@ test("end to end: the same batch re-summarized after one payout changes diffs ex
   assert.equal(diff.byCurrencyChanged?.changed.length, 1);
   assert.equal(diff.byCurrencyChanged?.changed[0]!.currency, "USD");
   assert.deepEqual(diff.byCurrencyChanged?.changed[0].to.totalDeposit, 30630);
+});
+
+// ---------------------------------------------------------------------------
+// Backlog #1779: shape pins for the four diff subtypes
+// (`SettlementReportsSummaryPartyDiff`, `...PartiesDiff`,
+// `...CurrencyDiff`, `...CurrenciesDiff`) and their parent. The tests
+// above pin the diff's verdicts field by field; these pin the shapes
+// themselves — field sets, key order, list ordering, and the detached
+// copies — so a refactor that renames, reorders, or aliases a nested
+// object fails here instead of drifting silently.
+
+function bucket(
+  overrides: Partial<SettlementCurrencySummary> = {},
+): SettlementCurrencySummary {
+  return {
+    reports: 1,
+    totalDeposit: 1000,
+    totalInflow: 1000,
+    totalOutflow: 1000,
+    totalRemaining: 0,
+    ...overrides,
+  };
+}
+
+test("#1779: parent diff carries moved fields only, in declaration order", () => {
+  const after = fakeSummary({
+    total: 3,
+    reports: 3,
+    errors: 1,
+    outcomes: {
+      released: 2,
+      refunded: 1,
+      expired: 0,
+      split: 0,
+      "partially-released": 0,
+    },
+    totalDeposit: 31890,
+    totalInflow: 31890,
+    totalOutflow: 31890,
+    totalRemaining: 100,
+    balanced: false,
+  });
+  after.parties[1] = { ...after.parties[1]!, inflow: 10100, net: 10100 };
+  after.byCurrency = { USD: { ...after.byCurrency.USD!, totalInflow: 22000 } };
+  const diff: SettlementReportsSummaryDiff = diffSettlementReportsSummaries(
+    fakeSummary(),
+    after,
+  );
+  assert.deepEqual(Object.keys(diff), [
+    "totalChanged",
+    "reportsChanged",
+    "errorsChanged",
+    "outcomesChanged",
+    "totalDepositChanged",
+    "totalInflowChanged",
+    "totalOutflowChanged",
+    "totalRemainingChanged",
+    "partiesChanged",
+    "byCurrencyChanged",
+    "balancedChanged",
+  ]);
+  // Every { from, to } pair is exactly those two keys, in that order.
+  for (const key of [
+    "totalChanged",
+    "reportsChanged",
+    "errorsChanged",
+    "outcomesChanged",
+    "totalDepositChanged",
+    "totalInflowChanged",
+    "totalOutflowChanged",
+    "totalRemainingChanged",
+    "balancedChanged",
+  ] as const) {
+    assert.deepEqual(Object.keys(diff[key]!), ["from", "to"], key);
+  }
+  assert.deepEqual(Object.keys(diff.outcomesChanged!.from), [
+    "released",
+    "refunded",
+    "expired",
+    "split",
+    "partially-released",
+  ]);
+});
+
+test("#1779: party and currency subtype field sets and key order", () => {
+  const after = fakeSummary();
+  after.parties[2] = { ...after.parties[2]!, inflow: 600, net: 600 };
+  after.byCurrency = {
+    USD: { ...after.byCurrency.USD!, reports: 3 },
+    EUR: bucket(),
+  };
+  const diff = diffSettlementReportsSummaries(fakeSummary(), after);
+
+  const parties: SettlementReportsSummaryPartiesDiff = diff.partiesChanged!;
+  assert.deepEqual(Object.keys(parties), ["added", "removed", "changed"]);
+  assert.deepEqual(parties.added, []);
+  assert.deepEqual(parties.removed, []);
+  const party: SettlementReportsSummaryPartyDiff = parties.changed[0]!;
+  assert.deepEqual(Object.keys(party), ["role", "from", "to"]);
+  assert.equal(party.role, "platform");
+  assert.deepEqual(Object.keys(party.from), [
+    "party",
+    "label",
+    "inflow",
+    "outflow",
+    "net",
+  ]);
+  assert.deepEqual(Object.keys(party.to), Object.keys(party.from));
+
+  const currencies: SettlementReportsSummaryCurrenciesDiff =
+    diff.byCurrencyChanged!;
+  assert.deepEqual(Object.keys(currencies), ["added", "removed", "changed"]);
+  assert.deepEqual(currencies.added, ["EUR"]);
+  assert.deepEqual(currencies.removed, []);
+  const currency: SettlementReportsSummaryCurrencyDiff =
+    currencies.changed[0]!;
+  assert.deepEqual(Object.keys(currency), ["currency", "from", "to"]);
+  assert.equal(currency.currency, "USD");
+  assert.deepEqual(Object.keys(currency.from), [
+    "reports",
+    "totalDeposit",
+    "totalInflow",
+    "totalOutflow",
+    "totalRemaining",
+  ]);
+  assert.deepEqual(Object.keys(currency.to), Object.keys(currency.from));
+});
+
+test("#1779: partiesChanged/byCurrencyChanged appear only when their dimension moved", () => {
+  const partyOnly = fakeSummary();
+  partyOnly.parties[0] = { ...partyOnly.parties[0]!, outflow: 1, net: -1 };
+  const partyDiff = diffSettlementReportsSummaries(fakeSummary(), partyOnly);
+  assert.notEqual(partyDiff.partiesChanged, undefined);
+  assert.equal(partyDiff.byCurrencyChanged, undefined);
+
+  const currencyOnly = fakeSummary();
+  currencyOnly.byCurrency = {
+    USD: { ...currencyOnly.byCurrency.USD!, totalRemaining: 5 },
+  };
+  const currencyDiff = diffSettlementReportsSummaries(
+    fakeSummary(),
+    currencyOnly,
+  );
+  assert.equal(currencyDiff.partiesChanged, undefined);
+  assert.notEqual(currencyDiff.byCurrencyChanged, undefined);
+  // Once present, all three lists are present even when two are empty.
+  assert.deepEqual(Object.keys(currencyDiff.byCurrencyChanged!), [
+    "added",
+    "removed",
+    "changed",
+  ]);
+});
+
+test("#1779: a label-only party rename is a move", () => {
+  const after = fakeSummary();
+  after.parties[1] = { ...after.parties[1]!, label: "Creator (renamed)" };
+  const diff = diffSettlementReportsSummaries(fakeSummary(), after);
+  assert.deepEqual(
+    diff.partiesChanged?.changed.map((c) => c.role),
+    ["creator"],
+  );
+  const entry = diff.partiesChanged!.changed[0]!;
+  assert.equal(entry.from.label, "Creator (payee)");
+  assert.equal(entry.to.label, "Creator (renamed)");
+  assert.equal(entry.from.inflow, entry.to.inflow);
+  assert.equal(entry.from.net, entry.to.net);
+});
+
+test("#1779: party changed order follows a's party order, not b's", () => {
+  const base = fakeSummary();
+  const byRole = new Map(base.parties.map((p) => [p.party, p]));
+  const a = fakeSummary({
+    parties: [
+      byRole.get("platform")!,
+      byRole.get("creator")!,
+      byRole.get("sponsor")!,
+      byRole.get("referrer")!,
+    ],
+  });
+  const moved = (p: PartyLedger): PartyLedger => ({
+    ...p,
+    inflow: p.inflow + 1,
+    net: p.net + 1,
+  });
+  const b = fakeSummary({
+    parties: [
+      byRole.get("referrer")!,
+      moved(byRole.get("sponsor")!),
+      moved(byRole.get("creator")!),
+      moved(byRole.get("platform")!),
+    ],
+  });
+  const diff = diffSettlementReportsSummaries(a, b);
+  assert.deepEqual(
+    diff.partiesChanged?.changed.map((c) => c.role),
+    ["platform", "creator", "sponsor"],
+  );
+  assert.deepEqual(diff.partiesChanged?.added, []);
+  assert.deepEqual(diff.partiesChanged?.removed, []);
+});
+
+test("#1779: party one-cent move counts; sub-cent party money is rejected by the gate", () => {
+  const oneCent = fakeSummary();
+  oneCent.parties[1] = {
+    ...oneCent.parties[1]!,
+    inflow: 10098.51,
+    net: 10098.51,
+  };
+  assert.deepEqual(
+    diffSettlementReportsSummaries(fakeSummary(), oneCent).partiesChanged
+      ?.changed.map((c) => c.role),
+    ["creator"],
+  );
+  const subCent = fakeSummary();
+  subCent.parties[1] = { ...subCent.parties[1]!, inflow: 10098.504 };
+  assert.throws(
+    () => diffSettlementReportsSummaries(fakeSummary(), subCent),
+    (err: unknown) =>
+      err instanceof Error &&
+      err.message ===
+        "invalid settlement reports summary diff: parties.creator.inflow must be a cent-exact number, got 10098.504",
+  );
+});
+
+test("#1779: currency added/removed/changed ordering and whole-bucket reporting", () => {
+  const a = fakeSummary({
+    byCurrency: {
+      USD: bucket({ reports: 2, totalDeposit: 21260 }),
+      EUR: bucket(),
+      GBP: bucket({ totalDeposit: 2000 }),
+    },
+  });
+  const b = fakeSummary({
+    byCurrency: {
+      GBP: bucket({ totalDeposit: 2000, totalRemaining: 7 }),
+      JPY: bucket({ totalDeposit: 3000 }),
+      EUR: bucket({ reports: 2 }),
+      CHF: bucket({ totalDeposit: 4000 }),
+    },
+  });
+  const diff = diffSettlementReportsSummaries(a, b);
+  // added follows b's key order, removed and changed follow a's.
+  assert.deepEqual(diff.byCurrencyChanged?.added, ["JPY", "CHF"]);
+  assert.deepEqual(diff.byCurrencyChanged?.removed, ["USD"]);
+  assert.deepEqual(
+    diff.byCurrencyChanged?.changed.map((c) => c.currency),
+    ["EUR", "GBP"],
+  );
+  // One-sided buckets are reported whole: they never appear in changed.
+  for (const entry of diff.byCurrencyChanged!.changed) {
+    assert.ok(entry.currency !== "JPY" && entry.currency !== "CHF");
+  }
+});
+
+test("#1779: bucket reports-only and one-cent moves count; sub-cent bucket money is rejected", () => {
+  const reportsOnly = fakeSummary();
+  reportsOnly.byCurrency = {
+    USD: { ...reportsOnly.byCurrency.USD!, reports: 3 },
+  };
+  assert.deepEqual(
+    diffSettlementReportsSummaries(fakeSummary(), reportsOnly)
+      .byCurrencyChanged?.changed.map((c) => c.currency),
+    ["USD"],
+  );
+  const oneCent = fakeSummary();
+  oneCent.byCurrency = {
+    USD: { ...oneCent.byCurrency.USD!, totalRemaining: 0.01 },
+  };
+  assert.deepEqual(
+    diffSettlementReportsSummaries(fakeSummary(), oneCent).byCurrencyChanged
+      ?.changed.map((c) => c.currency),
+    ["USD"],
+  );
+  const subCent = fakeSummary();
+  subCent.byCurrency = {
+    USD: { ...subCent.byCurrency.USD!, totalInflow: 21260.004 },
+  };
+  assert.throws(
+    () => diffSettlementReportsSummaries(fakeSummary(), subCent),
+    (err: unknown) =>
+      err instanceof Error &&
+      err.message ===
+        "invalid settlement reports summary diff: byCurrency.USD.totalInflow must be a cent-exact number, got 21260.004",
+  );
+});
+
+test("#1779: 0.28 to 0.29 is a one-cent move (cent rounding, not truncation)", () => {
+  // 0.29 * 100 is 28.999999999999998 in binary floating point: a
+  // truncating cent conversion would read both sides as 28 cents and
+  // miss the move. The diff rounds to whole cents, so it reports.
+  const a = fakeSummary();
+  a.byCurrency = { USD: { ...a.byCurrency.USD!, totalRemaining: 0.28 } };
+  const b = fakeSummary();
+  b.byCurrency = { USD: { ...b.byCurrency.USD!, totalRemaining: 0.29 } };
+  const diff = diffSettlementReportsSummaries(a, b);
+  assert.deepEqual(
+    diff.byCurrencyChanged?.changed.map((c) => c.currency),
+    ["USD"],
+  );
+  assert.equal(diff.byCurrencyChanged!.changed[0]!.from.totalRemaining, 0.28);
+  assert.equal(diff.byCurrencyChanged!.changed[0]!.to.totalRemaining, 0.29);
+});
+
+test("#1779: nested party and currency copies are detached from both inputs", () => {
+  const a = fakeSummary();
+  const b = fakeSummary();
+  b.parties[1] = { ...b.parties[1]!, outflow: 50, net: 10048.5 };
+  b.byCurrency = {
+    USD: { ...b.byCurrency.USD!, totalInflow: 22000 },
+    EUR: bucket(),
+  };
+  const beforeA = JSON.stringify(a);
+  const beforeB = JSON.stringify(b);
+  const diff = diffSettlementReportsSummaries(a, b);
+
+  const party = diff.partiesChanged!.changed[0]!;
+  assert.notEqual(party.from, a.parties[1]);
+  assert.notEqual(party.to, b.parties[1]);
+  const currency = diff.byCurrencyChanged!.changed[0]!;
+  assert.notEqual(currency.from, a.byCurrency.USD);
+  assert.notEqual(currency.to, b.byCurrency.USD);
+  assert.notEqual(diff.byCurrencyChanged!.added, a.byCurrency);
+
+  party.from.inflow = 999;
+  party.to.net = 999;
+  currency.from.totalDeposit = 1;
+  currency.to.totalInflow = 1;
+  diff.byCurrencyChanged!.added.push("ZZZ");
+  diff.partiesChanged!.removed.push("referrer");
+  assert.equal(JSON.stringify(a), beforeA);
+  assert.equal(JSON.stringify(b), beforeB);
+
+  // A second diff of the same inputs is unaffected by the mutation.
+  const again = diffSettlementReportsSummaries(a, b);
+  assert.equal(again.partiesChanged!.changed[0]!.from.inflow, 10098.5);
+  assert.deepEqual(again.byCurrencyChanged!.added, ["EUR"]);
 });
