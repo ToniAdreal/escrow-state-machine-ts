@@ -1386,7 +1386,10 @@ dispatchArbitration(escrow, quorum, "split", "panel ruling 2026-03-09", {
   and so does an invalid `now` (not a `Date`, or an invalid `Date`):
   it throws `invalid now: expected a valid Date` before any escrow
   is screened, instead of screening nothing and failing later on a
-  bare `RangeError`.
+  bare `RangeError`. The full options contract — the
+  `ExpireOverdueEscrowsOptions` field table, the validation order,
+  and the dry-run prediction rules — is tabled under
+  [Watchdog expiry types](#watchdog-expiry-types) below.
   The scheduler companion is `nextEscrowDeadline(escrows, now?)`: it
   returns the non-terminal escrow whose deadline comes first, as
   `{ escrow, deadline }` (canonical ISO), or `undefined` when none
@@ -1937,6 +1940,94 @@ const stillHeld = pos.locked; // read this, not funded - released:
   import, and the key never appears in the text. Imported entries feed
   `Escrow.fromHistory(id, entries)` directly when a working escrow —
   not just the log — is what the receiving end needs.
+
+### Watchdog expiry types
+
+`ExpireOverdueEscrowsOptions` (`src/stateMachine.ts`, re-exported
+from the package entry) is the optional third argument of the batch
+expiry executor — `expireOverdueEscrows(escrows, now, opts)`. It has
+exactly two fields, and an omitted `opts`, an empty object,
+`{ dryRun: undefined }`, and `{ dryRun: false }` all behave
+identically (the live run); `{ at: undefined }` likewise means "no
+pin":
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `dryRun` | `boolean` | `false` | Rehearse instead of expiring. With `true`, the executor screens the same overdue set in the same batch order but dispatches nothing: no state change, no history append, no subscription notification. Each result carries `wouldExpire` — true exactly when the live run would have expired that escrow (an `EXPIRE` edge is legal from its current state, the resolved audit timestamp is not earlier than its last history entry, and the `system` actor passes its `rolePolicy` when the policy lists `EXPIRE`) — and, when false, either the same-wording `error` the live run would have reported or `unexpirable: true` when the escrow's state has no `EXPIRE` edge. `expired` is false throughout a dry run and `entry` is never present. A non-boolean `dryRun` throws `invalid expireOverdueEscrows options: dryRun must be a boolean, got …` (the value rendered with `JSON.stringify`, so a `BigInt` or circular `dryRun` value surfaces as that serializer's bare `TypeError` instead of the named error — pass a real boolean). |
+| `at` | `Date \| string` | The screening `now` | Audit-timestamp pin: the `at` stamped on every `EXPIRE` entry this run appends. A `Date` is normalized with `toISOString()`; a string must already be canonical ISO-8601 (it must survive the `Date.parse`/`toISOString` round-trip unchanged), and anything else — a non-string/non-`Date` value, an invalid `Date` (`invalid at: expected a valid Date`), a non-canonical string — throws `invalid at: …` fail-fast, before any escrow is screened or dispatched, on dry runs too (a dry run validates the pin and predicts against it, but dispatches nothing). Omitted, the pin stays the screening `now`, so a fixed screening instant yields identical audit entries across the batch and across replays; the wall clock never leaks in. The pin never changes selection — screening reads `now` alone — it only stamps (or, in a dry run, is predicted against). It inherits dispatch's no-backward-clock rule: a pin earlier than an escrow's last history entry lands as that escrow's `{ expired: false, error: "invalid dispatch options: at … is earlier than the previous entry's at …" }` and the batch continues; a pin exactly equal to the last entry's `at` is allowed. |
+
+Unknown `opts` keys are ignored — this options type has no
+unknown-key gate — so a misspelled key such as `dryrun` silently
+runs live, and a misspelled pin (`att`) silently stamps the
+screening `now`; check the spelling against the table.
+
+Four reading rules complete the contract. Validation runs in a
+fixed order and any throw leaves every escrow untouched: the `opts`
+shape first (a `null`, array, or non-object `opts` throws
+`invalid expireOverdueEscrows options: opts must be an object`,
+then the `dryRun` boolean check), then the screening clock
+(`invalid now: expected a valid Date` — the clock is checked before
+the pin, so a bad `now` is reported even when the pin is also bad),
+then the `at` pin (`invalid at: …`), then screening itself — the
+batch guard (`invalid expiredEscrows: …` for a non-array batch or a
+non-`Escrow` entry) inside `expiredEscrows`, which selects the
+non-terminal escrows whose deadline is at or before `now` (the
+boundary is inclusive). The result shapes are disjoint by mode: a
+dry-run result always carries `wouldExpire` and never `entry`,
+while a live result never carries `wouldExpire` — it reports
+`{ escrow, expired: true, entry }` on success (the `entry` a frozen
+detached copy of the appended `EXPIRE` audit entry),
+`{ escrow, expired: false, unexpirable: true }` for an escrow whose
+state has no `EXPIRE` edge (today: `DISPUTED`), and
+`{ escrow, expired: false, error }` for an attempted expiry that
+failed. The dry run predicts in a fixed check order — audit clock
+first, then edge legality, then the `system` actor's RBAC standing
+— which agrees with the live outcome on whether the escrow
+expires, with one reporting divergence worth knowing: a backdated
+pin on an unexpirable escrow (say an overdue `DISPUTED` escrow
+whose last entry postdates the pin) predicts `wouldExpire: false`
+with the clock `error`, because the predictor's clock check runs
+first, while the live run reports the same escrow as
+`unexpirable: true` with no error, because its failure path
+classifies by edge presence after the dispatch attempt. Both leave
+the escrow untouched and agree it will not expire; they differ
+only in which reason is reported, so a rehearsal that flags a
+clock error on a stuck escrow is telling you to fix the pin before
+the next live run, not that the live run would have failed
+differently. And a dry run leaves no residue: the same batch can
+immediately be expired for real, and an empty batch (or one with
+nothing overdue) returns `[]` in both modes.
+
+One structural contrast with the sibling dataquest executor is
+worth stating for integrators running both watchdogs:
+dataquest's `expireOverdueTasks(tasks, now, at, opts)` takes the
+pin as a positional third argument and its
+`ExpireOverdueTasksOptions` carries only `dryRun`, while this
+executor carries both fields in the single third-argument `opts`
+above; the dataquest executor also resolves its pin before
+screening, where this one checks the screening clock first. The
+pin semantics themselves — the screening-`now` fallback, the
+no-backward-clock per-item failure, fail-fast validation on dry
+runs too — are the same on both sides.
+
+```ts
+import { expireOverdueEscrows, Escrow } from "./src/index.js";
+import type { ExpireOverdueEscrowsOptions } from "./src/index.js";
+
+const escrows: Escrow[] = loadEscrows(); // your store
+const now = new Date("2026-06-01T00:00:00.000Z"); // pin the screening clock
+
+// Rehearse first: same selection, nothing dispatched.
+const rehearsalOpts: ExpireOverdueEscrowsOptions = { dryRun: true };
+const rehearsal = expireOverdueEscrows(escrows, now, rehearsalOpts);
+// rehearsal: [{ escrow, expired: false, wouldExpire: true }, …]
+const stuck = rehearsal.filter((r) => r.unexpirable); // route to arbitration
+
+// Then expire for real; every EXPIRE entry is stamped with `now`
+// (or with the `at` pin, when one is given in the same opts object).
+const outcomes = expireOverdueEscrows(escrows, now);
+const expired = outcomes.filter((r) => r.expired).length;
+```
 
 ## FAQ (honest)
 
