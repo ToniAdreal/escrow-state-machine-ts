@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3605 tests, all local
+npm test   # 3636 tests, all local
 ```
 
 ## Quickstart
@@ -1871,6 +1871,74 @@ const stillHeld = pos.locked; // read this, not funded - released:
   typo'd `expiry` throws `Escrow: exportSignedSnapshot: unknown
   option "expiry"` instead of silently producing a never-expiring
   envelope.
+
+  Signed snapshot options (`EscrowExportSignedSnapshotOptions`
+  / `EscrowRestoreSignedSnapshotOptions`, `src/stateMachine.ts`).
+  The two option types look symmetric but validate very
+  differently:
+
+  Export options — a closed three-key set. The envelope secret
+  is validated first, then the options-object shape, then the
+  unknown-key scan, then the mutual-exclusion check, then the
+  `now` rules, then the value checks, so a typo is always
+  reported as itself:
+
+  | Option | Type | Default | Meaning |
+  | --- | --- | --- | --- |
+  | `expiresAt` | `string` | — (no expiry) | Absolute envelope expiry, already in canonical ISO-8601 UTC form (`new Date(ms).toISOString()`); anything else throws `Escrow: exportSignedSnapshot option expiresAt must be a canonical ISO-8601 UTC timestamp string`. Mutually exclusive with `maxAgeMs`. A past timestamp exports fine — only restore judges expiry. |
+  | `maxAgeMs` | `number` | — (no expiry) | Relative expiry: the envelope's `expiresAt` is `new Date(now + maxAgeMs).toISOString()`. Must be a positive finite number, else `Escrow: exportSignedSnapshot option maxAgeMs must be a positive finite number`. Fractional values truncate through `Date` (a 0.5 ms budget lands exactly on `now`). |
+  | `now` | `number` (epoch milliseconds) | `Date.now()` | Clock used only with `maxAgeMs`. Supplying it without `maxAgeMs` throws `Escrow: exportSignedSnapshot option now is only used with maxAgeMs`; a non-finite or non-number value throws `Escrow: exportSignedSnapshot option now must be a finite number of milliseconds since the epoch`, judged before the `maxAgeMs` value check. Zero and negative readings are ordinary instants. |
+
+  An unknown key throws `Escrow: exportSignedSnapshot:
+  unknown option "<key>"` (the first unknown key in key
+  order), even when its value is `undefined` — the scan reads
+  key names. Combining the two expiry spellings throws
+  `Escrow: exportSignedSnapshot options must not combine
+  expiresAt and maxAgeMs`. Omitted options, `{}`, and
+  all-`undefined` fields all mean no expiry; an explicit
+  `undefined` spelling counts as absent, so the other spelling
+  stays usable beside it. A non-object `opts` throws `Escrow:
+  exportSignedSnapshot options must be an object`. Export is
+  deterministic for a fixed escrow, secret, and options, and
+  mutates neither the escrow nor the options object.
+
+  Restore options — `EscrowOptions` plus a clock. Validation
+  runs in a fixed order: envelope secret, envelope shape
+  (unknown field, version, `expiresAt` form, `mac` form,
+  snapshot object), MAC, then the `now` check and expiry,
+  then snapshot parsing, then the `auditKey` assertion inside
+  the chain check, then the constructor's option handling.
+  A tampered envelope therefore fails as a MAC mismatch
+  before any clock complaint, an expired envelope throws
+  before a malformed snapshot or a bad option is looked at, a
+  structurally malformed snapshot beats a bad `auditKey`, and
+  a bad `auditKey` beats an unknown option key:
+
+  | Option | Type | Default | Meaning |
+  | --- | --- | --- | --- |
+  | `now` | `number` (epoch milliseconds) | `Date.now()` | Clock for the envelope-expiry check, read only when the envelope carries `expiresAt`. Expiry is inclusive: the envelope is expired only when `now > Date.parse(expiresAt)`, so restoring at exactly `expiresAt` succeeds and any amount past it throws `Escrow: signed snapshot envelope expired at <expiresAt>`. `null` / `undefined` / omitted fall back to the real clock; a non-finite or non-number reading on an expiring envelope throws `Escrow: invalid signed snapshot envelope: restore option now must be a finite number of milliseconds since the epoch`, while the same value on a non-expiring envelope is never read. Stripped before `fromJSON`, so it is never an unknown constructor option. |
+  | `auditKey` | `AuditKey` (`string \| Buffer`) | — (unkeyed chain) | Handed through to `fromJSON`: a keyed history chain restores only under its own key (string and same-bytes `Buffer` interchangeable; the `Buffer` is copied at construction, so mutating the caller's buffer after the restore cannot change what the restored escrow signs with), and the key is re-attached so the next dispatch extends the keyed chain. An empty or mistyped key throws `invalid audit key: …`. Independent of the envelope secret in both directions. |
+  | `maxDeposit` | `number` | Snapshot's cap | Replaces the snapshot's deposit cap entirely when non-`undefined` (an explicit `undefined` keeps the snapshot's). Must be a finite non-negative number. |
+  | `maxVisitsByState` | `Partial<Record<EscrowState, number>>` | Snapshot's budget | Replaces the snapshot's per-state visit budget entirely; the used count still derives from the restored history, so a budget of 1 on the current state binds immediately. Each budget must be a positive integer. |
+  | `requireVerifyEvidence` / `requireActor` / `requireSettlementRef` / `requireRefundRef` | `boolean` | Snapshot's gates | Each gate turns on or off at restore when non-`undefined`; an explicit `undefined` keeps the snapshot's gate. A non-boolean value throws the gate's named error (`invalid option: requireActor must be a boolean, got <value>`; `requireVerifyEvidence` reports the value's type instead). |
+  | `rolePolicy` | `RolePolicy` | Snapshot's policy | Replaces the snapshot's policy entirely — an empty object clears it, an explicit `undefined` keeps it. |
+  | `deadline` | `string` | Snapshot's deadline | Replaces the snapshot's deadline entirely (canonical ISO-8601 UTC, validated as at construction); the moved deadline is live for `isOverdue` immediately. |
+  | `idempotencyKeys` / `idempotencyKeyFingerprints` | `string[]` / `Record<string, IdempotencyFingerprint>` | Snapshot's keys | Unioned with the snapshot's consumed keys and fingerprints, never a replacement: a key seeded at restore and a key consumed before the snapshot both stay consumed, and a fingerprint naming a key neither side consumed is rejected. |
+
+  Unknown restore keys fail closed through the constructor's
+  whitelist (`invalid escrow options: unknown option
+  "<key>"`), so a typo'd `noww` is an error, not a silent
+  clock fallback — with one asymmetry against the export
+  scan: an unknown key carrying `undefined` is filtered out
+  by `fromJSON`'s merge before the constructor sees it, so it
+  restores silently. Omitted options, `{}`, and a runtime
+  `null` all restore plainly, and neither the caller's
+  options object nor the envelope is mutated (`now` is
+  stripped into a fresh object). A failed restore of any kind
+  — expiry, MAC mismatch, clock, unknown key, audit key,
+  gate value — consumes nothing: the same envelope restores
+  once the options are fixed.
+
   Snapshot diffing:
   `diffEscrowSnapshots(before, after)` reports only what changed
   (`stateChanged` / `deadlineChanged` / `historyAppended` /
@@ -4560,7 +4628,7 @@ const parsed = parseSettlementReportCsv(text, csvOpts);
 
 ## Reproducibility
 
-`npm test` runs 3605 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3636 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
