@@ -2767,9 +2767,124 @@ if (dedupe.checkAndRecord(payload.eventId)) {
 // ... process the settlement exactly once
 ```
 
-For a whole batch, `buildSettlementWebhooks(buildSettlementReports(inputs), { secret })` pipes the batch report results straight into signed webhooks — one `{ escrowId, webhook }` per settled escrow, an `{ escrowId, error }` per failed entry (forwarded untouched, never blocking later entries), a shared secret and `now`, and a distinct `eventId` per settlement via `eventIdFactory` (default `crypto.randomUUID()`), so receivers deduplicating on `eventId` never drop a settlement as an apparent duplicate. A factory bug that repeats an `eventId` is caught in the batch itself: the later report fails as `{ escrowId, error }` with a `duplicate eventId` message, is never signed, and does not block later reports — only successfully signed ids are recorded, so a report whose build fails never claims its id. A repeated `escrowId` in the batch is the one exception to per-entry isolation, mirroring `buildSettlementReports`: it aborts the whole batch with an error naming the duplicate id(s) and produces no webhooks, since two signed webhooks with different `eventId`s for one settlement would look like two different settlements to a receiver deduplicating on `eventId`.
+For a whole batch, `buildSettlementWebhooks(buildSettlementReports(inputs), { secret })` pipes the batch report results straight into signed webhooks — one `{ escrowId, webhook }` per settled escrow, an `{ escrowId, error }` per failed entry (forwarded untouched, never blocking later entries), a shared secret and `now`, and a distinct `eventId` per settlement via `eventIdFactory` (default `crypto.randomUUID()`), so receivers deduplicating on `eventId` never drop a settlement as an apparent duplicate. A factory bug that repeats an `eventId` is caught in the batch itself: the later report fails as `{ escrowId, error }` with a `duplicate eventId` message, is never signed, and does not block later reports — only successfully signed ids are recorded, so a report whose build fails never claims its id. A repeated `escrowId` in the batch is the one exception to per-entry isolation, mirroring `buildSettlementReports`: it aborts the whole batch with an error naming the duplicate id(s) and produces no webhooks, since two signed webhooks with different `eventId`s for one settlement would look like two different settlements to a receiver deduplicating on `eventId`. The two exported batch types are tabulated under Batch webhook build types below.
 
 Option typos fail closed on the build side too: `buildSettlementWebhook` and `buildSettlementWebhooks` scan their options against their known keys (`secret`, `signingKey`, `now`, `eventId` / `secret`, `signingKey`, `now`, `eventIdFactory`) before any signing, and an unknown key throws `cannot build settlement webhook(s): unknown option "<key>"`. A typo'd `secrett` is therefore reported as itself instead of surfacing as a bare `TypeError` on the missing secret, and a typo'd `eventIdFactory` can never silently fall back to the default `randomUUID` factory. A missing or non-string/Buffer `secret` likewise throws a configuration error, never a bare `TypeError`.
+
+#### Batch webhook build types
+
+`BuildSettlementWebhooksOptions` and `BuildSettlementWebhooksResult`
+(`src/webhooks.ts`, re-exported from the package entry) are the option
+and result types of `buildSettlementWebhooks(results, options)`. The
+input is the `readonly SettlementReportResult[]` list
+`buildSettlementReports` returns (hand-assembled entries in the same
+shape work too); the output is one result per input entry, in input
+order. The split that matters is call-level versus per-report failure:
+a caller bug in the options, a non-array input, or a repeated
+`escrowId` throws for the whole batch before anything is signed,
+while an already-failed input entry, a structurally broken report, or
+a bad `eventIdFactory` return fails as that entry's own
+`{ escrowId, error }` result and never blocks later entries.
+
+`BuildSettlementWebhooksOptions` has exactly four fields, and an
+explicit `undefined` counts as absent for each of them:
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `secret` | `string \| Buffer` | — (required unless `signingKey` is given) | HMAC-SHA256 secret shared by every webhook in the batch. Exactly one of `secret` and `signingKey` must be present: passing both throws `cannot build settlement webhooks: pass either 'secret' or 'signingKey', not both` (checked before the `signingKey` shape), and passing neither, or a non-string/non-`Buffer` secret, throws `cannot build settlement webhooks: signing secret must be a string or Buffer`. An empty string or zero-length `Buffer` passes that type check and then throws the shared single-build wording `cannot build settlement webhook: signing secret must not be empty`. |
+| `signingKey` | `SettlementWebhookSigningKey` (`{ keyId: string; privateKey: KeyObject }`) | — (absent means the HMAC path) | Opt-in Ed25519 key for the whole batch: every webhook is signed under this one key, each built webhook carries the same `keyId`, and each signature is `ed25519=<base64>`. Validated up front, before any report is attempted: a non-object/array value, an empty or non-string `keyId`, a non-`KeyObject` `privateKey`, or a `privateKey` that is not an Ed25519 private key each throws its named `cannot build settlement webhook: signingKey…` configuration error. |
+| `now` | `Date \| string` | Per-build real clock | Payload `at` timestamp. A supplied value is passed unchanged to every single build, so all payloads in the batch share the same `at` (`new Date(now).toISOString()`). When absent, each attempted report's single build reads the real clock at its own build time, so `at` values can differ by a millisecond across the batch; the batch is not pinned to one resolved instant. An invalid value throws call-level: `cannot build settlement webhooks: invalid 'now' timestamp`. |
+| `eventIdFactory` | `() => string` | `crypto.randomUUID()` per report | Per-report `eventId` strategy: called once per report-carrying entry, in input order, and its return value becomes that report's `eventId` through the single-build validation — a non-string or empty return fails only that report with `'eventId' must be a non-empty string for <escrowId>`, and a return longer than `MAX_EVENT_ID_LENGTH` (256 characters) with `'eventId' must be at most 256 characters, got <n> for <escrowId>`. A non-function value throws call-level: `cannot build settlement webhooks: 'eventIdFactory' must be a function`. A factory that throws fails only its report (the thrown `Error`'s message, or `String(err)` for a non-`Error`). Runtime quirk, unreachable for typed `() => string` callers: a factory returning `undefined` is treated by the single build as no override, so the first such report signs under its derived default id (anchor-derived, or a UUID) and `undefined` is recorded as issued, making a second `undefined` return fail as `duplicate eventId "undefined" in batch`. |
+
+Unknown option keys fail closed against the same four-field
+allowlist: the scan runs first among the call-level validations, so a
+typo'd `eventIdFactor` throws
+`cannot build settlement webhooks: unknown option "eventIdFactor"`
+before the input array or the credential is even read, and never
+silently falls back to the default `randomUUID` factory. The options
+argument itself is required: TypeScript callers cannot omit it, and
+at runtime a missing or `null` options value throws a bare
+`TypeError` reading `signingKey` — the configuration-error wordings
+above cover the field-level failures, not a missing options object.
+
+`BuildSettlementWebhooksResult` is a discriminated union of two arms,
+`{ escrowId, webhook }` and `{ escrowId, error }`:
+
+| Field | Type | Present | Meaning |
+| --- | --- | --- | --- |
+| `escrowId` | `string` | Always | The input entry's `escrowId`, copied verbatim; a malformed entry with no string `escrowId` reports `"unknown"` here. The built webhook's `payload.escrowId` comes from the report itself: the two agree for `buildSettlementReports` output, and can differ only for a hand-assembled entry whose `escrowId` disagrees with its report. |
+| `webhook` | `SettlementWebhook` | Only on the success arm | The signed webhook exactly as the single build returns it: `{ payload, signature, keyId? }`, with `sha256=<hex>` on the HMAC path and `ed25519=<base64>` plus the batch `keyId` on the Ed25519 path. The key is absent (reads `undefined`) on the error arm. |
+| `error` | `string` | Only on the error arm | This entry's failure message (see the reading rules below). The key is absent (reads `undefined`) on the success arm. |
+
+Exactly one arm per result, and `results.length` always equals the
+input length when the call returns at all.
+
+Four reading rules complete the contract. Call-level validation order
+is fixed: the unknown-key scan, then the input-is-an-array check
+(`cannot build settlement webhooks: results must be an array`), then
+the credential exactly-one and shape checks, then the
+factory-is-a-function check, then the `now` validity check, and only
+then the duplicate-`escrowId` scan. That scan considers string
+`escrowId`s only — a malformed entry with no string id keeps its
+per-entry failure and is never counted as a duplicate — names every
+distinct duplicate id quoted
+(`buildSettlementWebhooks: duplicate escrowId "a", "b" in batch: escrowIds must be unique within a batch …`),
+and aborts before the factory is ever called, so no webhook is
+signed. An empty input returns `[]` only after the call-level checks
+pass: an empty secret with an empty input still throws. Per entry,
+an input that carries no report (not an object, or a missing/falsy
+`report`) forwards its non-empty string `error` untouched, or fails
+with `cannot build settlement webhook: missing settlement report`
+when it has no usable error; a forwarded entry never calls the
+factory, consumes no `eventId`, and claims none. A report-carrying
+entry calls the factory once, is checked against the `eventId`s
+already issued (successfully signed) in this batch before signing —
+a duplicate fails unsigned as
+`duplicate eventId "<id>" in batch: eventIds must be unique within a batch`
+and later entries are still attempted — and then goes through the
+single build, whose failures (a broken report shape, a bad factory
+value, an invalid currency) are caught as that entry's `error`. Only
+successfully signed ids are recorded as issued: a failed build never
+claims its `eventId`, so a later report may legitimately reuse that
+value. The input list, its entries, and the reports are only read,
+never mutated. Rebuild semantics differ from the single build: the
+factory supplies every id, so the single build's deterministic
+anchor derivation does not run here (the runtime `undefined` quirk
+above aside), the default batch mints a fresh UUID per report, and
+rebuilding the same batch re-issues fresh ids that a receiver
+deduplicating on `eventId` treats as new settlements — rebuild a
+single report with `buildSettlementWebhook` when the same derived
+`eventId` must be re-issued. Honest limit: this builds signed
+payloads only; nothing is POSTed, queued, or retried here — delivery
+is `deliverSettlementWebhook` per built webhook.
+
+```ts
+import { buildSettlementReports, buildSettlementWebhooks } from "./src/index.js";
+import type {
+  BuildSettlementWebhooksOptions,
+  BuildSettlementWebhooksResult,
+} from "./src/index.js";
+
+let n = 0;
+const batchOpts: BuildSettlementWebhooksOptions = {
+  secret: process.env.WEBHOOK_SECRET!,
+  now: "2026-12-16T00:00:00.000Z", // one shared `at` for the whole batch
+  eventIdFactory: () => `evt-batch-${++n}`, // evt-batch-1, evt-batch-2, …
+};
+
+const batch: BuildSettlementWebhooksResult[] = buildSettlementWebhooks(
+  buildSettlementReports(inputsList), // inputsList: SettlementReportInputs[]
+  batchOpts,
+);
+// batch[i] answers inputsList[i]: exactly one of webhook / error is set.
+for (const entry of batch) {
+  if (entry.webhook) {
+    // deliver entry.webhook (payload + signature) for entry.escrowId
+  } else {
+    // log entry.escrowId + entry.error; later entries were still attempted
+  }
+}
+```
 
 A hand-built report is validated before it is signed: `buildSettlementWebhook` (and the batch and fan-out paths, which share the same payload builder) checks that the report is an object with a non-empty-string `escrowId`, an `outcome` in the `SettlementOutcome` union (`released`, `refunded`, `expired`, `partially-released`), an object `deposit` with a finite non-negative `deposit`, and an array `parties` whose entries are objects with finite `inflow`/`outflow`/`net`. A malformed report throws a `cannot build settlement webhook: …` configuration error before anything is signed, so it can neither crash the signer with a bare `TypeError` nor ship a signed webhook whose figures are nonsense. Reports built by `buildSettlementReport` always pass this check.
 
