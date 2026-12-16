@@ -4131,7 +4131,11 @@ tampered figure or MAC, a missing trailer, or a non-`v1` trailer all
 fail closed, and the two forms never accept each other, so a signed
 import cannot silently downgrade to the unkeyed form. The MAC
 authenticates the CSV text only: it still does not re-verify the audit
-history, and the key itself is never written into the text.
+history, and the key itself is never written into the text. The full
+options contract — the `SettlementReportCsvOptions` field table, the
+MAC construction, and the trailer error wording — is tabled under
+[Settlement report CSV option types](#settlement-report-csv-option-types)
+below.
 
 For programmatic consumers instead of imports, `renderReportJson(report)`
 renders the same report as JSON — `JSON.stringify` of the report itself,
@@ -4218,6 +4222,100 @@ while an empty document still throws on import. The MAC
 authenticates each line only: it still does not re-verify the audit
 histories, carries no expiry, and the key itself is never written
 into the text.
+
+#### Settlement report CSV option types
+
+`SettlementReportCsvOptions` (`src/settlementReport.ts`, re-exported
+from the package entry) is the optional second argument of both
+single-report CSV entry points — `renderReportCsv(report, opts)` and
+`parseSettlementReportCsv(text, opts)`. It has exactly one field, and
+an omitted `opts`, an empty object, and `{ auditKey: undefined }` all
+behave identically (the plain, unkeyed form):
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `auditKey` | `AuditKey` (`string \| Buffer`) | Absent (plain form) | Key for the HMAC-SHA256 MAC trailer: the same `auditKey` shape the keyed audit hash chain takes (`EscrowOptions.auditKey`), so a caller already holding the report's audit key reuses it here. A string key and a `Buffer` holding the same bytes are interchangeable on both sides (`Buffer.from(key, "utf8")` renders byte-identically and cross-parses); a key with different bytes produces a different MAC. The key is never written into the rendered text — only the hex trailer is. An empty key (`""` or a zero-length `Buffer`) or a mistyped key throws a configuration error before anything is rendered or parsed: `cannot render settlement report as CSV: auditKey must not be empty (an empty key provides no MAC security)` on the render side (`cannot parse settlement report CSV: …` on the parse side), or `… auditKey must be a non-empty string or Buffer, got <typeof>` for a non-string/non-`Buffer` value (a `null` key therefore reads `got object`). |
+
+The MAC construction is fixed and has no other inputs. The plain text
+is exactly what the unkeyed renderer writes — the header, the four
+party rows, and the `TOTAL` row, joined by `\n` with no trailing
+newline. The MAC is the lowercase hex HMAC-SHA256 over the UTF-8 bytes
+of `settlement-report-csv:v1\n` followed by that plain text, and the
+keyed document is the plain text plus one appended line,
+`\n#mac:v1:<hex>`, where `<hex>` is 64 lowercase hex characters; the
+plain rows stay byte-identical and the rendered keyed text carries no
+trailing newline after the trailer. The domain tag is what separates
+this MAC from every other HMAC the same key might produce: an untagged
+HMAC over the plain text does not verify, and neither does a trailer
+minted under the summary CSV tag (`settlement-reports-summary-csv:v1`)
+— a keyed summary CSV document is refused by this parser, so a trailer
+minted for one document kind never verifies as another. The trailer
+carries no timestamp and no expiry: it authenticates the CSV text
+only, for as long as the key is trusted, and it still does not
+re-verify the audit history the report claims to summarize.
+
+Unknown `opts` keys are ignored — this options type has no
+unknown-key gate — so a misspelled key such as `auditkey` silently
+selects the plain form on both sides: the render writes no trailer,
+and the parse reads a keyed document as plain (and then refuses it on
+the record count below). Check the spelling against the table; at
+runtime a `null` `opts` also reads as the plain form, since only
+`opts?.auditKey` is ever read.
+
+Four reading rules complete the contract. Validation order is fixed
+and key-first on both sides: the renderer checks the key before the
+report shape check (a bad key with a bad report reports the key), and
+the parser checks the key before the input-is-a-string check
+(`cannot parse settlement report CSV: input must be a CSV string`),
+then the trailer and MAC, and only then the plain structural and
+arithmetic checks — so a correctly-signed but arithmetically wrong
+CSV still fails arithmetic (for example `TOTAL row net … does not
+equal the sum over party rows …`), never a silent accept. Before the
+MAC is compared, the parser normalizes only the transport noise the
+plain parser tolerates — a leading UTF-8 BOM is stripped, CRLF/CR
+endings become `\n`, and trailing blank lines are dropped — and then
+treats everything above the final line as the plain text exactly: a
+blank line inserted between the `TOTAL` row and the trailer changes
+the MAC input and reads as a mismatch, and any line after the trailer
+makes the trailer not-final. Trailer failures split by wording, all
+under the `cannot parse settlement report CSV: ` prefix: a final line
+of the form `#mac:v<N>:…` with `N` other than exactly `1` (so `v0`,
+`v2`, and `v01` alike) throws `unsupported mac trailer version
+"v<N>"`; any other final line — a missing trailer (the plain `TOTAL`
+row), an uppercase, short, overlong, or non-hex digest, or a
+non-trailer last line — throws `keyed CSV must end with a
+#mac:v1:<hex> trailer line`; and a well-formed trailer whose digest
+does not match (a wrong key, a tampered figure, or a tampered MAC)
+throws `mac mismatch`, the comparison being constant-time
+(`timingSafeEqual` behind a decoded-length guard, so a forged digest
+is a mismatch, never a throw). The two forms never accept each other:
+a keyed document parsed without a key fails the plain record count
+(`expected 6 records (header + 4 party rows + TOTAL row), got 7`,
+the trailer counting as the seventh record), and a plain document
+parsed with a key fails the trailer check — a signed import cannot
+silently downgrade to the unkeyed form. And the keyed form is
+deterministic and re-renderable: the same report under the same key
+renders byte-identically across calls, and a parsed keyed value
+re-renders byte-identically under the same key.
+
+```ts
+import { parseSettlementReportCsv, renderReportCsv } from "./src/index.js";
+import type { SettlementReportCsvOptions } from "./src/index.js";
+
+const auditKey = loadAuditKey(); // non-empty string | Buffer — the same
+// key the escrow's audit hash chain uses; never written into the text.
+const csvOpts: SettlementReportCsvOptions = { auditKey };
+
+const text = renderReportCsv(report, csvOpts);
+// text: the plain rows, then a final `#mac:v1:<hex>` line.
+// A spreadsheet can still read the rows; any silent edit to a figure
+// breaks the MAC at import.
+
+const parsed = parseSettlementReportCsv(text, csvOpts);
+// parsed: the CSV-carried subset (escrowId, outcome, parties, totals,
+// balanced) — verified before any CSV parsing, then cross-checked.
+// renderReportCsv(parsed, csvOpts) === text, byte for byte.
+```
 
 ## Reproducibility
 
