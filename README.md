@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3636 tests, all local
+npm test   # 3651 tests, all local
 ```
 
 ## Quickstart
@@ -2976,7 +2976,36 @@ widening the replay window the caller thought it had narrowed.
 An empty, non-string, or overlong (longer than `MAX_EVENT_ID_LENGTH`)
 `eventId` throws instead of silently passing.
 `size` and `stats()` (`{ size, hits, misses, evictions }`) expose
-observability, and `clear()` resets both. For a read-only question —
+observability, and `clear()` resets both.
+
+`stats()` returns a `SettlementEventDedupeStats` observability snapshot
+with exactly these four fields, in this order:
+
+| Field | Meaning |
+| --- | --- |
+| `size` | Live (unexpired) entries tracked, computed against the dedupe's clock — the same reading as the `size` getter. Expired records still sitting in the store do not count. |
+| `hits` | `checkAndRecord` calls whose `eventId` was already recorded within the TTL (duplicates/replays). |
+| `misses` | `checkAndRecord` calls whose `eventId` was unseen and got recorded — including an id whose previous record had expired, because expiry means "unseen". |
+| `evictions` | Entries dropped while making room for a new entry: expired-entry reclamation and LRU eviction both count, one per dropped entry. |
+
+Four reading rules pin the counters down. Every successful
+`checkAndRecord` increments exactly one of `hits`/`misses`, so
+`hits + misses` always equals the successful call count (a rejected
+call — an empty or overlong `eventId` — moves no counter). An expired
+id's delete-and-re-record inside `checkAndRecord` is part of the miss
+path, never an eviction, even at capacity; and reclamation stops as
+soon as one slot is free, leaving any other expired entries in place
+for a later call. Idle expiry moves nothing by itself: `size` drops
+as records age out, but `hits`/`misses`/`evictions` stay frozen until
+a recording call actually prunes. The counters are process-local
+observability only — they are not part of `exportSnapshot()` or the
+signed envelope, a restored store starts them at zero, and load-time
+drops (expired or over-capacity snapshot entries) are not counted as
+`evictions`. `stats()`, `size`, and `has()` are pure reads, the
+returned object is a detached copy, `clear()` zeroes all four fields,
+and a non-finite clock reading makes `stats()` throw the same
+configuration error as the other clock reads instead of reporting a
+snapshot computed against `NaN`. For a read-only question —
 "have I seen this `eventId`?" asked before the signature is verified,
 e.g. for logging or metrics — use `has(eventId, now?)`: it returns
 `true` when the id was recorded within the TTL and `false` otherwise,
@@ -4628,7 +4657,7 @@ const parsed = parseSettlementReportCsv(text, csvOpts);
 
 ## Reproducibility
 
-`npm test` runs 3636 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3651 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
