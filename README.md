@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3651 tests, all local
+npm test   # 3665 tests, all local
 ```
 
 ## Quickstart
@@ -4040,7 +4040,30 @@ lists, counted without materializing them:
 | `totalAttempts` | `number` | Always | The sum of `attempts` over every tracked pair, dead-lettered pairs included at their capped value — a pair that failed three times contributes `3`, not `1`. It is a cumulative failure count, not a delivery count: a pair stops contributing the moment it is delivered and cleared. |
 
 `stats()` is a pure read returning a fresh object: it records and
-drops nothing, and an empty ledger reports four zeros.
+drops nothing, and an empty ledger reports four zeros. The reading
+rules behind the table: the four fields always arrive in the order
+`size`, `pending`, `deadLettered`, `totalAttempts`, each a
+non-negative integer, with `size === pending + deadLettered` at
+every instant; the dead-letter boundary is inclusive, so a pair at
+exactly `maxAttempts` attempts is dead-lettered and one attempt
+below the cap is pending; failures recorded past the cap refresh
+the pair's `lastError`/`lastAt` without moving `totalAttempts`; a
+redriven pair counts as pending with `attempts: 0` and contributes
+`0` to `totalAttempts` until it fails again; the call reads no
+clock and a rejected `recordAttempt()` moves no counter. The
+counters are derived, never stored: the snapshot below carries no
+counter field (restore rejects a smuggled one by name), restore
+re-derives `pending`/`deadLettered` against the restoring
+outbox's `maxAttempts`, and `totalAttempts` keeps each entry's
+recorded `attempts` verbatim — a restored entry above the
+restoring cap counts as dead-lettered at its full recorded value,
+not re-capped. Capacity eviction shows up in the counts at once,
+dead letters evicted first. Worked example (`maxAttempts: 3`):
+`A/evt-1` failing twice, `A/evt-2` three times, and `B/evt-3` once
+reads `{ size: 3, pending: 2, deadLettered: 1, totalAttempts: 6 }`;
+one more `A/evt-1` failure reads `{ size: 3, pending: 1,
+deadLettered: 2, totalAttempts: 7 }`; redriving `A/evt-1` reads
+`{ size: 3, pending: 2, deadLettered: 1, totalAttempts: 4 }`.
 
 `SettlementWebhookOutboxSnapshot` is the persisted form produced by
 `exportSnapshot()` and consumed by
@@ -5050,7 +5073,7 @@ const parsed = parseSettlementReportCsv(text, csvOpts);
 
 ## Reproducibility
 
-`npm test` runs 3651 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3665 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
