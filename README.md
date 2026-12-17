@@ -3780,6 +3780,114 @@ exactly `[5000]` — the parsed 30,000 ms hint clamped to
 distribution remains the caller's responsibility: whoever holds it can forge
 signatures.
 
+#### Delivery option types
+
+`DeliverWebhookOptions` (`src/webhooks.ts`, re-exported from the
+package entry) is the optional third argument of
+`deliverSettlementWebhook(url, webhook, options)` — the collected
+contract behind the delivery prose above. Every field is optional;
+omitting `options` (or passing `undefined`) applies every default.
+Delivery is success-only: a 2xx resolves `{ status, attempts }` and
+every failure throws (see Delivery result types below).
+
+| Field | Type | Semantics |
+| --- | --- | --- |
+| `retries` | `number` | Retries after the initial attempt, default `3` (up to 4 total attempts). Must be a non-negative integer; `0` disables retries. Fractional, negative, `NaN`, infinite, and non-number values throw `cannot deliver settlement webhook: retries must be a non-negative integer, got …`. |
+| `backoffMs` | `number` | Base backoff between retries, default `1000`. Must be a finite non-negative number (`backoffMs must be a non-negative number, got …`); `0` and fractional values are accepted. Retry n (1-based) waits `backoffMs * 2^(n-1)`, plus jitter when configured. The default sleep arms the wait clamped to the Node `setTimeout` ceiling (`2^31 - 1` ms, ~24.8 days); an injected `sleepImpl` instead receives the requested wait verbatim — a `backoffMs` of `3e9` records a `3000000000` ms wait. |
+| `timeoutMs` | `number` | Per-attempt request timeout, default `10000`. Must be a finite positive number — fractional values are accepted; `0`, negatives, `NaN`, infinities, and non-numbers throw `cannot deliver settlement webhook: timeoutMs must be a positive number, got …`. Enforced with an `AbortController` whose signal is passed to the fetch implementation; the armed timer is clamped to the `setTimeout` ceiling, while the timeout text still reports the configured value, fractional values verbatim: `webhook delivery timed out after <timeoutMs>ms`. A timeout is a retryable failure, counted like a network error. Honest limit: enforcement rides the signal, so a `fetchImpl` that ignores its signal and later resolves a 2xx still succeeds, and one that never settles cannot be force-stopped by the timeout either. |
+| `maxRetryDelayMs` | `number` | Cap on the `Retry-After` wait honored on a 429, default `60000`. Must be a finite non-negative number (`maxRetryDelayMs must be a non-negative number, got …`); `0` retries a hinted 429 immediately. Only the hint is capped — the parsed hint is clamped to the `setTimeout` ceiling, then to this cap with `Math.min` — the exponential backoff used when the hint is absent or unparsable is unaffected. |
+| `jitterMs` | `number` | Opt-in jitter added on top of each exponential backoff wait, default `0` (the deterministic schedule, unchanged). Must be a finite non-negative number (`jitterMs must be a non-negative number, got …`). When greater than `0`, each backoff wait becomes `backoffMs * 2^(n-1) + Math.random() * jitterMs`, spreading retries that failed together across `[backoff, backoff + jitterMs)`. `Math.random` is used only for de-synchronization — never for secrets or signatures. A 429 `Retry-After` hint is the receiver's own prescribed time and is always waited exactly, with no jitter added. |
+| `signal` | `AbortSignal` | Optional external abort signal, wired into both the in-flight request and the backoff sleep. A value that is not an `AbortSignal` instance — `null` included — throws `cannot deliver settlement webhook: signal must be an AbortSignal, got …` before any request. A pre-aborted signal throws `webhook delivery aborted` with zero fetch calls; aborting mid-delivery rejects with the same text and makes no further attempts. An abort is a caller request to stop, never a retryable failure. The per-attempt `timeoutMs` still applies independently. |
+| `allowInsecureHttp` | `boolean` | Opt-out of the default plaintext refusal, default `false`. A non-boolean value throws `allowInsecureHttp must be a boolean, got …`. With the default, an `http:` URL throws `cannot deliver settlement webhook: refusing to POST over plaintext http (pass allowInsecureHttp: true to opt out)` before any request is made, because the signed payload (full amount breakdown) and the `X-Signature` header are copyable — and replayable — over plaintext. Set `true` only for a loopback/dev receiver or an endpoint secured some other way; `https:` URLs are never gated. Honest limit: this only rejects plaintext — it performs no certificate validation or TLS pinning, so an `https:` URL to an untrusted endpoint is still accepted. |
+| `fetchImpl` | `SettlementWebhookFetchImpl` | Fetch implementation, defaulting to the global `fetch`. A non-function value throws `fetchImpl must be a function, got …`. It is called as `fetchImpl(url, init)` with the normalized URL string and a `POST` init carrying the JSON body byte-identical to the signed bytes, the `content-type` / `X-Signature` / `X-Event-Id` / `Idempotency-Key` headers (plus `X-Key-Id` on the Ed25519 path only), the per-attempt `AbortSignal`, and `redirect: "manual"` — redirects are never followed with the signed payload. The implementation must honor `init.signal` exactly like the global `fetch`. Inject a stub to exercise delivery with no network at all, or a custom transport (proxy, mTLS, record/replay) in production. |
+| `sleepImpl` | `(ms: number, signal?: AbortSignal) => Promise<void>` | Sleep used for the backoff wait between retries, defaulting to an abortable `setTimeout` sleep whose timer stays ref'd so an awaited delivery keeps the process alive until the backoff settles. A non-function value throws `sleepImpl must be a function, got …`. It receives the requested wait and the delivery's `signal`, and must honor the signal like the default does. It is the caller's own timer: the `setTimeout` ceiling that caps the default sleep's armed wait does not apply to it (a 429 hint wait is still ceiling-clamped before it arrives, because `parseRetryAfter` clamps at parse time). A rejection ends the delivery with that rejection — the default sleep rejects with `webhook delivery aborted` on abort, while an injected sleep that rejects while the signal is aborted propagates its own error. Shape note: this takes `(ms, signal?)`, the same shape the outbox retry runner uses; the dataquest sibling's `sleepImpl` takes `(ms)` only. |
+
+Reading rules:
+
+- **Validation order is fixed, and every configuration error throws
+  before any request is made.** `deliverSettlementWebhook` scans
+  `options` for unknown keys first (see the next rule), then checks
+  the typed fields in the order `signal`, `allowInsecureHttp`,
+  `fetchImpl`, `sleepImpl`, then a pre-aborted `signal` throws
+  `webhook delivery aborted`, then the numeric fields in the order
+  `retries`, `backoffMs`, `timeoutMs`, `maxRetryDelayMs`,
+  `jitterMs`, and only then is the URL parsed (`invalid url …`),
+  its protocol checked (`unsupported protocol … (http/https
+  only)`), and the `http:` gate applied. The pinned consequences:
+  a bad field type beats an abort, an abort beats bad numeric
+  values and a bad URL alike (zero fetch calls either way), and a
+  numeric error beats a bad URL. Every configuration throw carries
+  the `cannot deliver settlement webhook: …` prefix and makes zero
+  fetch calls; delivery outcomes themselves also throw, because
+  the single-endpoint API is success-only.
+- **Unknown keys fail closed; `undefined` reads as omitted, and a
+  runtime `null` splits by field kind.** The options object is
+  scanned against the nine known keys before any other validation,
+  and an unknown key — even one whose value is `undefined` —
+  throws `cannot deliver settlement webhook: unknown option
+  "<key>"`, so a typo'd `timeouMs` is reported as itself instead
+  of silently running with the default 10s timeout. For known
+  keys, an explicit `undefined` reads as omitted field by field.
+  A runtime `null` on a numeric field also reads as omitted (the
+  defaults resolve with `??`), silently applying the default,
+  while a `null` `signal`, `allowInsecureHttp`, `fetchImpl`, or
+  `sleepImpl` is a type error — only `undefined` reads as absent
+  there. Typed callers compiled with `exactOptionalPropertyTypes`
+  (this repo's `tsconfig`) are held tighter: an explicit
+  `undefined` is a compile-time error, omission only. Measured
+  runtime shapes a typed caller cannot express: a `null` options
+  argument dies as a bare `TypeError` on the first field read,
+  while a string or an index-free array reads as all-defaults and
+  delivery proceeds (an array index key is an unknown option
+  `"0"`).
+- **Retry classification and outcome texts are fixed.** A 2xx
+  response resolves `{ status, attempts }`. Only 429, 5xx, and
+  network errors (per-attempt timeouts included; a non-`Error`
+  throw from the fetch implementation is wrapped with `String()`)
+  are retried, up to `retries` additional attempts; any other
+  3xx/4xx throws immediately as `webhook delivery to <url> failed
+  with status <s> (not retried)`. When retries are exhausted the
+  throw is `webhook delivery to <url> failed after <n>
+  attempt(s): <last cause>` — `server responded with status <s>`
+  for HTTP failures, the error's message for network failures,
+  and `webhook delivery timed out after <timeoutMs>ms` for a
+  final timeout.
+- **The 429 hint wins over backoff; everything else backs off.**
+  On a 429, a parsable `Retry-After` header — delay-seconds
+  (fractional values accepted) or an HTTP-date — prescribes the
+  wait: a past date means `0`, the parsed hint is clamped to the
+  `setTimeout` ceiling, then to `maxRetryDelayMs`, and waited
+  exactly with no jitter. An absent, unparsable, or signed hint
+  (`-5` is neither delay-seconds nor a date) falls back to the
+  exponential backoff plus jitter. The hint is honored on 429
+  only: a 503 carrying `Retry-After` still waits the computed
+  backoff. The same ceiling discipline covers every timer the
+  delivery arms — default-sleep backoff waits and the per-attempt
+  timeout — while timeout texts always report the configured
+  value; an injected `sleepImpl` is the one exception, receiving
+  requested backoff waits verbatim.
+- **The fan-out inherits this contract.**
+  `DeliverSettlementWebhookToManyOptions` extends
+  `DeliverWebhookOptions`, and `deliverSettlementWebhookToMany`
+  validates the call-level options once, up front, with the same
+  unknown-key scan (the nine delivery keys plus `now`, `eventId`,
+  `maxEndpoints`, `maxConcurrency`, `overallDeadlineMs`), the
+  same type gates, and the same numeric rules and error texts.
+  Each endpoint may override all nine delivery fields for itself,
+  with retry budgets counted per endpoint; a typo'd per-endpoint
+  override is reported as that endpoint's `{ ok: false,
+  attempts: 0, error }` result with no request made, while the
+  other endpoints still deliver.
+
+Worked example: with `{ retries: 3, backoffMs: 1000,
+maxRetryDelayMs: 5000, jitterMs: 0 }` and a recording `sleepImpl`,
+an endpoint answering `429` with `Retry-After: 30`, then `500`,
+then `200` records waits `[5000, 2000]` and resolves `{ status:
+200, attempts: 3 }` — the 30-second hint clamped to the 5-second
+cap, then the second retry's `1000 * 2^1` backoff. The same
+endpoint under the defaults would wait `[30000, 2000]`: the hint
+under the 60-second default cap, then the same backoff.
+
 Multi-endpoint fan-out is included too:
 `deliverSettlementWebhookToMany(report, endpoints)` delivers ONE
 settlement event concurrently to every endpoint — the shape where
