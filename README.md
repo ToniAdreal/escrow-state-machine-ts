@@ -1400,7 +1400,10 @@ dispatchArbitration(escrow, quorum, "split", "panel ruling 2026-03-09", {
   timer for the returned deadline and, when it fires, re-screens with
   `expiredEscrows` and expires via `expireOverdueEscrows`, so a
   deadline that moved or an escrow that settled in between cannot
-  expire something that should no longer expire.
+  expire something that should no longer expire. The return shape —
+  the `NextEscrowDeadline` field table, the four exclusions, and the
+  validation order — is tabled under
+  [Next deadline types](#next-deadline-types) below.
   The warn-before-it-is-too-late companion is
   `escrowsApproachingDeadline(escrows, withinMs, now?)`: it returns the
   non-terminal escrows whose deadline falls inside the half-open window
@@ -2096,6 +2099,92 @@ const stuck = rehearsal.filter((r) => r.unexpirable); // route to arbitration
 const outcomes = expireOverdueEscrows(escrows, now);
 const expired = outcomes.filter((r) => r.expired).length;
 ```
+
+### Next deadline types
+
+`NextEscrowDeadline` (`src/stateMachine.ts`, re-exported from the
+package entry) is the return shape of the scheduler helper
+`nextEscrowDeadline(escrows, now?)`: the one escrow a caller should
+arm a single timer for, instead of polling the whole batch. The
+helper returns `undefined` when no escrow qualifies — an empty batch
+included. When it does return a value, the object has exactly two
+fields, in this order:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `escrow` | `Escrow` | The escrow carrying the earliest upcoming deadline. This is the live object from the input batch — the identical reference (`===`), never a copy — so the caller can act on it directly, and its state and deadline keep moving under the reference if the escrow is dispatched or re-deadlined after the call. |
+| `deadline` | `string` | That escrow's deadline as canonical ISO-8601, exactly `escrow.getDeadline()` at call time. Deadlines are normalized on the way in (`setDeadline` accepts a `Date` or any parseable string and stores `toISOString()` form), so an offset input such as `2026-06-20T20:00:00+08:00` is reported as `2026-06-20T12:00:00.000Z`. The string is a snapshot: if the deadline moves after the call, this field keeps the armed value while `escrow.getDeadline()` reports the new one — one more reason to re-screen when the timer fires (below). |
+
+Qualification is a strict filter, and the only state test is
+terminal-ness. An escrow qualifies exactly when it is non-terminal
+(not `RELEASED`, `REFUNDED`, or `EXPIRED`), it has a deadline set,
+and that deadline is strictly after `now`. Every non-terminal state
+qualifies on the same terms — a `CREATED` escrow that has not been
+funded yet, and a `DISPUTED` escrow whose arbitration is still open,
+both schedule normally; the `DISPUTED` case only diverges later,
+when the expiry executor classifies it `unexpirable`. Four
+exclusions follow, each returning the escrow to a different owner:
+terminal escrows are settled and their deadlines schedule nothing;
+deadline-less escrows have nothing to schedule; overdue escrows
+(deadline before `now`) belong to `expiredEscrows`, which should
+already have acted on them; and an escrow whose deadline is exactly
+`now` is due, not upcoming — it is excluded here and included by
+`expiredEscrows`, whose boundary is inclusive, so the two helpers
+neither double-report nor leave a gap (a deadline 1 ms after `now`
+qualifies here). Among qualifying escrows the earliest deadline
+wins, and ties keep input order — only a strictly earlier deadline
+displaces the current best — so the result is deterministic for a
+fixed batch and `now`.
+
+Four reading rules complete the contract. Validation runs batch
+first, clock second, scan last, and any throw leaves every escrow
+untouched: a non-array batch throws `invalid nextEscrowDeadline:
+escrows must be an array, got …` and a non-`Escrow` entry throws
+`invalid nextEscrowDeadline: escrows[<i>] must be an Escrow, got …`
+(an `instanceof` test, so a plain object that merely implements
+`getDeadline()` is rejected), and either beats a bad clock; then an
+invalid `Date` throws `invalid now: expected a valid Date` — even
+for an empty batch, because the clock is checked before the scan.
+The clock guard is a finiteness test on `now.getTime()`, not an
+`instanceof Date` test (unlike `isOverdue`, which guards the type):
+pass a real `Date`, since a string or `null` clock surfaces as a
+bare `TypeError` from the `getTime` call rather than the named
+error. Omitted, `now` defaults to the real clock. The helper is
+pure: it reads states and deadlines, never mutates, dispatches, or
+reorders the batch, and each call returns a fresh result object (the
+`escrow` reference inside is shared, the wrapper is not). And the
+intended use is two-step: arm one timer for the returned
+`deadline`, and when it fires, re-screen with `expiredEscrows` and
+expire via `expireOverdueEscrows` rather than expiring the armed
+escrow directly — a deadline that moved, or an escrow that settled,
+between arming and firing then cannot expire something that should
+no longer expire, and the executor's per-escrow classification
+(`unexpirable` for `DISPUTED`, per-escrow `error` for a backdated
+clock) applies as usual.
+
+```ts
+import { Escrow, nextEscrowDeadline } from "./src/index.js";
+import type { NextEscrowDeadline } from "./src/index.js";
+
+const now = new Date("2026-06-01T00:00:00.000Z");
+const mk = (id: string, deadline: string) => {
+  const e = new Escrow(id);
+  e.dispatch("FUND", "initial deposit", 1000);
+  e.setDeadline(deadline);
+  return e;
+};
+const batch = [
+  mk("a", "2027-01-01T00:00:00.000Z"),
+  mk("b", "2026-06-15T00:00:00.000Z"),
+  mk("c", "2026-07-01T00:00:00.000Z"),
+];
+
+const next: NextEscrowDeadline | undefined = nextEscrowDeadline(batch, now);
+// next.escrow === batch[1] (id "b"); next.deadline === "2026-06-15T00:00:00.000Z"
+// Arm one timer for next.deadline; when it fires, re-screen and expire
+// via expireOverdueEscrows(batch, new Date()) — never expire blindly.
+```
+
 
 ## FAQ (honest)
 
