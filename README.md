@@ -3258,8 +3258,8 @@ over shared storage (a database unique constraint, Redis, …) instead.
 
 A single process can still carry its ids across its own restart:
 `exportSnapshot()` returns a detached, JSON-serializable
-`{ v: 1, entries: [eventId, seenAtMs][] }` of the entries still live
-against the store's clock, and `SettlementEventDedupe.restore(snapshot, opts)`
+`SettlementEventDedupeSnapshot` of the entries still live against the
+store's clock, and `SettlementEventDedupe.restore(snapshot, opts)`
 (alias `fromSnapshot`) rebuilds a store from it:
 
 ```ts
@@ -3269,16 +3269,66 @@ persist(JSON.stringify(dedupe.exportSnapshot()));
 const dedupe2 = SettlementEventDedupe.restore(JSON.parse(saved), { ttlMs: 24 * 60 * 60_000 });
 ```
 
-Restore validates strictly — a wrong version, a non-array `entries`,
-a malformed entry, or an unknown top-level field throws instead of
-silently disabling deduplication. Entries already expired are dropped
-at load, an over-`maxEntries` snapshot evicts the oldest `seenAtMs`
-first, and TTLs keep counting from each id's original first-seen time
-— restoring never grants a fresh window. The `hits`/`misses`/
-`evictions` counters are not part of the snapshot: a restored store
-starts them at zero. The snapshot bridges one process across its own
+`SettlementEventDedupeSnapshot` has exactly two fields, in this
+order:
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Snapshot format version, the literal `1`. Restore rejects any other value — including a missing `v` — as an unsupported version instead of guessing. |
+| `entries` | The recorded ids as `[eventId, seenAtMs]` pairs in LRU order, least recently seen first. Only entries still live at export time are included. |
+| `entries[i][0]` (`eventId`) | The deduplication key, verbatim. Restore requires a non-empty string of at most `MAX_EVENT_ID_LENGTH` (256) characters; anything else is rejected by entry index. |
+| `entries[i][1]` (`seenAtMs`) | The id's original first-seen time in milliseconds since the epoch — the same unit as the `now` clock — not the export time. Restore requires a finite, non-negative number. |
+
+Four reading rules pin the snapshot down. **Export is live-only and
+detached.** `exportSnapshot()` keeps an entry only while
+`now - seenAtMs < ttlMs` against the exporting store's clock, so an
+id exactly one TTL old is already gone from the export; the returned
+object and every pair in it are fresh copies, and a non-finite clock
+reading throws instead of exporting an empty snapshot that would
+silently discard live ids. The pair order is recency order, not
+timestamp order: a duplicate hit refreshes an id's LRU position
+while keeping its original `seenAtMs`, so a recently re-seen old id
+can sit behind a younger one. **Restore validates shape strictly,
+then applies the new store's configuration.** A non-object snapshot,
+an unknown top-level field, a `v` other than `1`, a non-array
+`entries`, or a malformed pair (not a two-element pair, an
+empty/non-string/overlong `eventId`, a non-finite or negative
+`seenAtMs`) throws `SettlementEventDedupe: invalid snapshot: …`
+instead of silently disabling deduplication. The snapshot carries
+no configuration of its own — `ttlMs`, `maxEntries`, and `now` all
+come from the restore options, validated exactly like the
+constructor's — so the same snapshot restored under a shorter TTL
+keeps fewer ids. **TTLs keep counting from `seenAtMs`; restore never
+grants a fresh window.** An entry whose TTL already ran out against
+the restoring clock (`now - seenAtMs >= ttlMs`) is dropped at load,
+duplicate ids collapse to their last occurrence (position and
+timestamp), and if the survivors exceed `maxEntries` the oldest by
+`seenAtMs` are evicted first, ties breaking by snapshot order. The
+`hits`/`misses`/`evictions` counters are not part of the snapshot: a
+restored store starts them at zero, and the load-time drops above
+are not counted as `evictions`. Restore also seeds the monotonic
+clock floor from the kept timestamps, so a restart onto a rewound
+clock cannot backdate new records before the latest time the
+snapshot already recorded. **The plain form is structural validation
+only.** A hand-built snapshot with well-formed pairs restores
+silently, invented ids included — an invented id then blocks the
+genuine delivery as an apparent duplicate, and a deleted id reopens
+its window — because the snapshot itself carries no integrity
+protection: it has no `mac` and no `expiresAt` field (restore
+rejects both as unknown fields), and the signed envelope below is
+the authenticated form of exactly this snapshot, wrapping it
+unchanged and verifying its MAC before any snapshot parsing. The
+two forms reject each other, so a signed restore cannot silently
+downgrade to this trusted-configuration path. Worked example, with
+`ttlMs: 1000` on a fixed clock: record `A` at t=0 and `B` at t=100,
+then re-deliver `A` at t=200 — the hit moves `A` behind `B` but
+keeps its t=0 stamp — so exporting at t=500 yields
+`{ v: 1, entries: [["B", 100], ["A", 0]] }`; restoring that at
+t=1000 drops `A` (exactly one TTL old) and keeps `B` with 100 ms of
+its window left. The snapshot bridges one process across its own
 restart only; two processes restoring the same snapshot afterwards
-diverge, so it is not a substitute for shared storage.
+diverge, and ids recorded by one are invisible to the other, so it
+is not a substitute for shared storage.
 
 The unsigned snapshot above is trusted configuration: anyone who can
 rewrite the persisted file can delete a consumed `eventId` (a retried
