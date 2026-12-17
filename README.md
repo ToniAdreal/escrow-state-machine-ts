@@ -844,7 +844,8 @@ gate passes, and the escrow is left completely untouched when it
 does not. Its two exported types are the integration surface — the
 outcome discriminant and the dispatch options — documented here so a
 caller wiring a multi-sig arbitration does not have to read the
-source to learn their shapes.
+source to learn their shapes. The quorum's persisted form,
+`QuorumSnapshot`, is documented at the end of this section.
 
 `ArbitrationOutcome` is the string union
 `"release" | "refund" | "split"` — the three directions a `DISPUTED`
@@ -957,6 +958,151 @@ dispatchArbitration(escrow, quorum, "split", "panel ruling 2026-03-09", {
 //    "panel ruling 2026-03-09 [quorum 2/2 [dao-1, dao-2]]".
 //    Repeating the same call returns "RELEASED" and appends
 //    nothing (consumed idempotencyKey).
+```
+
+#### Quorum snapshot types
+
+`QuorumSnapshot` (`src/quorum.ts`, re-exported from the package
+entry) is the plain persisted form of a quorum: what
+`quorum.snapshot()` produces, what `restoreQuorum(config, snapshot)`
+consumes after a restart, what `diffQuorumSnapshots(a, b)` compares,
+and what the signed envelope wraps verbatim. It carries the
+configuration the approvals were collected under plus the complete
+approval audit trail — expired and superseded entries included, with
+their original timestamps:
+
+| Field | Type | Semantics |
+| --- | --- | --- |
+| `v` | `1` | Snapshot format version, the literal `1` — the only version that exists. Restore rejects anything else instead of guessing: a missing `v` reports `unsupported snapshot version undefined (expected 1)`, and the string `"1"` is rejected the same way (`String(v)` in the message, so it reads `version 1`). |
+| `threshold` | `number` | Approvals required, as configured. Must be an integer ≥ 1 and no larger than the signer count (`threshold 3 exceeds signer count 2`); a fractional, zero, or string value throws `threshold must be an integer ≥ 1, got …`. On restore it must also equal the restoring config's threshold exactly. |
+| `signers` | `string[]` | Signer ids as configured, in config order — export preserves that order. Must be a non-empty array of unique non-empty strings (`signer id duplicated: "…"`). The restore config match compares signer *sets*, so a snapshot whose `signers` are reordered still restores, and the restored quorum re-exports in the config's order. |
+| `maxApprovalAgeMs` | `number` (optional) | Approval-expiry window in milliseconds, present only when configured — export omits the key entirely when no window is set, and an explicit `undefined` on restore reads as absent. When present it must be a positive finite number (fractional values are accepted); absent means approvals never expire. On restore it must equal the config's window exactly: absent-vs-set, set-vs-absent, and a different value all throw. |
+| `approvals` | `ApprovalLogEntry[]` | The approval audit trail in record order (an empty array is valid). Timestamps must be non-decreasing — equal timestamps are fine, out-of-order entries throw — and an exact duplicate (same signer, same timestamp) is rejected even if its evidence differs, while the same signer at different timestamps is legitimate (re-approval after expiry appends a fresh entry). Counting reads each signer's *latest* entry only; superseded entries stay in the trail without counting, and revoking a signer removes all of its entries, so the snapshot carries no revocation tombstone. |
+
+Each `approvals` entry is an `ApprovalLogEntry` — exactly
+`{ signerId, at }` plus two optional fields, exported in that key
+order:
+
+| Field | Type | Semantics |
+| --- | --- | --- |
+| `signerId` | `string` | Who approved. Must be a non-empty string naming a signer from the snapshot's own `signers` list (`approvals[i]: unknown signer "…"`). |
+| `at` | `string` | When, a canonical ISO-8601 timestamp: exactly the `new Date(ms).toISOString()` spelling `Date.parse` round-trips, so date-only (`2030-01-01`), no-milliseconds (`…T00:00:00Z`), and offset spellings throw `approvals[i]: at must be canonical ISO-8601, got …`. The original approval time, never the export time — exporting and restoring never refresh an approval's age. |
+| `evidence` | `string` (optional) | Caller-supplied reference to the off-chain evidence behind the vote, recorded verbatim and never verified. Present only when `approve()` / `approveSigned()` was called with one. Must be a non-empty string of at most `MAX_EVIDENCE_LENGTH` (32,768) characters; oversized evidence is rejected outright, never truncated. |
+| `verified` | `boolean` (optional) | Present — and always `true` — only when the approval was recorded via `approveSigned()` after its Ed25519 signature verified. A present-but-not-`true` value throws `approvals[i]: verified must be true when present`. The flag does **not** survive a plain restore (see the trust rule below); only the signed-envelope restore keeps it. |
+
+Reading rules:
+
+- **Export is detached and complete; configuration is not data.**
+  `snapshot()` returns a fresh object on every call — member order
+  `v`, `threshold`, `signers`, `maxApprovalAgeMs` (when set),
+  `approvals` — and mutating it cannot alter the quorum; restore
+  likewise copies, so mutating the input snapshot afterwards cannot
+  alter the restored quorum, and a failed restore leaves the input
+  untouched and produces no quorum. Member order in the input is
+  irrelevant (fields are read by name) and re-export normalizes
+  entry key order. The `now` clock, `signerPublicKeys`,
+  `statementContext`, and `statementScope` are never written into a
+  snapshot: a restored quorum counts on the restoring config's
+  clock and verifies new signatures under the restoring config's
+  keys, context, and scope. Instance-only replay state is not
+  persisted either: revoked-signature tombstones and consumed
+  single-use nonces live only in the instance, so a restore forgets
+  them — a signature revoked before the snapshot was taken can be
+  presented again to the restored quorum and verifies as a fresh
+  vote.
+- **Restore validation order is fixed.** `restoreQuorum` validates
+  the config first — a bad config throws its `quorum: …` error
+  before the snapshot is even read — then the snapshot shape, then
+  the config match. The shape bar runs: plain-object check (`null`
+  and arrays throw `expected a JSON object`), unknown top-level
+  field scan (an unknown field is reported as itself, ahead of a
+  bad `v`), the `v` gate, the threshold integer check, the signer
+  list (array shape, per-entry non-empty string, duplicates, then
+  non-empty, then threshold-vs-count), the expiry window, and
+  finally the approvals array entry by entry (`approvals[i]` tags:
+  object shape, unknown field, signer id, known signer, canonical
+  `at`, evidence, `verified`, duplicate pair, record order). Only
+  then does the config match run — threshold, signer set, expiry
+  window, in that order. Every snapshot problem throws
+  `invalid quorum snapshot: …`. One honest seam: the shape bar
+  itself checks signer ids only for non-empty and unique; the
+  256-character cap reaches a restore through the config validation
+  plus the set match (an overlong id in the config fails as the
+  config's own error, an overlong id only in the snapshot fails
+  the set match), while `diffQuorumSnapshots`, which applies the
+  shape bar without a config, accepts such ids structurally.
+- **Expiry counts from the original timestamp, inclusively.** With
+  `maxApprovalAgeMs` set, a signer's latest entry counts while
+  `now - at <= maxApprovalAgeMs`: an approval exactly one window old
+  still counts, a strictly older one stops counting (it stays in
+  the trail), and a future-dated approval counts (negative age).
+  Restoring never refreshes an age, so an approval that had expired
+  when the snapshot was taken is still expired after the restore,
+  and re-approving appends a fresh entry instead of reviving the
+  old one.
+- **The plain form is structural validation only, and `verified`
+  flags do not survive it.** A hand-built snapshot with internally
+  consistent fields — known signers, canonical non-decreasing
+  timestamps — restores silently, invented approvals included, and
+  an invented approval still counts. But a `verified: true` flag in
+  it — recorded by `snapshot()` or forged by hand — is dropped by
+  the unsigned restore: the snapshot carries no signature to
+  re-verify, so every restored approval enters as an unverified
+  claim until a fresh `approveSigned()` re-earns the flag (an
+  in-place upgrade that keeps the entry's original timestamp).
+  The count is unchanged — verified and unverified approvals count
+  identically, so it is the flag, not the vote, that is dropped —
+  and a snapshot taken before the restore and one taken after it
+  diff as one modified entry per verified approval, so the
+  downgrade is visible, not silent. The signed envelope is the
+  authenticated form of exactly this snapshot: it wraps the
+  snapshot verbatim, checks its own field shape, then verifies the
+  MAC in constant time before any snapshot shape parsing (a
+  flipped `verified` flag fails as a MAC mismatch, never as a
+  snapshot error; a tampered `expiresAt` fails the same way,
+  because the MAC covers `{ expiresAt, snapshot }`), checks expiry
+  after the MAC (`now <= expiresAt` still restores), and only then
+  runs the same shape bar and config match — with the flags kept,
+  because the MAC authenticates them. The two forms reject each
+  other: a plain restore of an envelope throws
+  `unknown field "snapshot"`, a signed restore of a plain snapshot
+  throws the envelope's `unknown field "threshold"`.
+  `diffQuorumSnapshots` is the comparison form: it applies the same
+  shape bar to both sides *minus* the config match (the two
+  snapshots may legitimately come from different configurations —
+  that is the point of diffing them), compares the signer set so a
+  pure reordering is not a change, treats an absent-vs-set expiry
+  window as a change, identifies approvals by signer plus timestamp
+  (an in-place `verified` upgrade — or the unsigned restore's
+  downgrade — is one modification, never an add-plus-remove pair),
+  and does not report `v` at all; the full `QuorumSnapshotDiff`
+  table is in the "Snapshot diff types" section above.
+
+Worked example: a 2-of-3 quorum under a fixed clock —
+
+```ts
+const config = {
+  threshold: 2,
+  signers: ["dao-2", "dao-1", "dao-3"], // config order is kept
+  now: () => Date.parse("2030-01-01T00:00:00.000Z"),
+};
+const quorum = createQuorum(config);
+quorum.approve("dao-1", "review-notes#1");
+quorum.approve("dao-2");
+quorum.snapshot();
+// { v: 1, threshold: 2, signers: ["dao-2", "dao-1", "dao-3"],
+//   approvals: [
+//     { signerId: "dao-1", at: "2030-01-01T00:00:00.000Z",
+//       evidence: "review-notes#1" },
+//     { signerId: "dao-2", at: "2030-01-01T00:00:00.000Z" } ] }
+// No maxApprovalAgeMs key: no window was configured.
+
+const restored = restoreQuorum(config, JSON.parse(text));
+restored.hasQuorum(); // true; re-export deep-equals the snapshot
+// Restoring the same text under threshold: 3 throws
+// `invalid quorum snapshot: threshold 2 does not match config
+// threshold 3` — the approvals were collected under a different
+// counting rule.
 ```
 
 - `transition(state, event)` is a pure function; invalid transitions throw.
