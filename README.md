@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3680 tests, all local
+npm test   # 3689 tests, all local
 ```
 
 ## Quickstart
@@ -1599,6 +1599,64 @@ restored.hasQuorum(); // true; re-export deep-equals the snapshot
   limit: a DISPUTE always moves an escrow out of FUNDED, so "FUNDED
   and ever disputed" is empty by construction — the transition table
   has no edge back.)
+
+### Querying escrows by combined filters
+
+`escrowsByFilters(escrows, filters, now?)` is the query surface an
+operations patrol runs against a batch of escrows: give any subset
+of the five axes and it returns the escrows matching **every**
+condition given — one AND intersection in a single pass, in input
+order, holding the same live escrow objects so the caller can act
+on a result directly. Sequential narrowing through the single-axis
+selectors lands on the same set; the combined call exists so the
+intersection, its validation, and its boundary rules have one
+shared definition instead of being re-derived per patrol.
+
+| Axis | Type | Matches when | Same rule as |
+| --- | --- | --- | --- |
+| `state` | `EscrowState` | the escrow is currently in that state (terminal states included) | `escrowsByState` |
+| `actor` | `string` | at least one audit entry carries that actor (actor-less entries never match) | `escrowsByActor` |
+| `event` | `EscrowEvent` | at least one audit entry carries that event (a terminal escrow still answers "was it ever disputed") | `escrowsByEvent` |
+| `settlementRef` | `string` | a `RELEASE` entry carries that exact ref — the same string on a refund (`refundRef`) or an `ARBITRATE_SPLIT` entry does not match | `escrowsBySettlementRef` |
+| `overdue` | `boolean` | `true`: past deadline and non-terminal, boundary inclusive (`now >= deadline`); `false`: the complement (no deadline, terminal, or deadline still ahead); omitted: deadline not consulted | `isOverdue` / `expiredEscrows` |
+
+Reading rules:
+
+- Every axis is optional; `{}` returns the whole batch (a fresh
+  array holding the same objects — mutating the result never
+  reaches the caller's batch).
+- Each axis keeps its single-axis selector's validation: an unknown
+  state or event, an empty or non-string `actor`/`settlementRef`, a
+  non-boolean `overdue`, an unknown filter key (`states`), or a
+  non-object `filters` argument all throw a named
+  `invalid escrowsByFilters: ...` error instead of silently
+  returning an empty or unfiltered list. The batch is validated
+  first, so a non-`Escrow` entry fails fast even under `{}`.
+- The `overdue` axis is judged against the optional third argument
+  `now` (default: the real clock); an invalid `now` throws
+  fail-fast when the axis is present and is inert without it.
+- Two combinations are empty by construction and reported as such:
+  "FUNDED and ever disputed" (no edge returns to FUNDED), and
+  `settlementRef` with `overdue: true` (a ref needs a RELEASE,
+  RELEASE is terminal, terminal escrows are never overdue).
+- The call is pure: it reads states and histories, never dispatches
+  or mutates.
+
+Worked example — the morning patrol: every escrow alice touched
+that is past its deadline and still unsettled, then expire them
+through the returned live objects:
+
+```ts
+const patrol = escrowsByFilters(allEscrows, { actor: "alice", overdue: true }, now);
+// alice's current escrows and her settled (terminal) ones stay out;
+// bob's overdue escrow stays out. Each result is the batch's own
+// escrow object, so the patrol acts on it in place:
+for (const escrow of patrol) escrow.dispatch("EXPIRE");
+```
+
+The same batch answers the reconciliation question in one call —
+escrows released under one wire, still exactly as settled:
+`escrowsByFilters(allEscrows, { state: "RELEASED", event: "RELEASE", settlementRef: "wire-1", overdue: false })`.
   The deadline rides along in `toJSON()`/`fromJSON()` snapshots (a
   tampered or non-canonical deadline is rejected by snapshot validation).
   A distinct screening is `staleEscrows(escrows, maxAgeByState, now?)`:
@@ -5104,7 +5162,7 @@ const parsed = parseSettlementReportCsv(text, csvOpts);
 
 ## Reproducibility
 
-`npm test` runs 3680 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3689 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
