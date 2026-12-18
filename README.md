@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3665 tests, all local
+npm test   # 3680 tests, all local
 ```
 
 ## Quickstart
@@ -1814,7 +1814,38 @@ restored.hasQuorum(); // true; re-export deep-equals the snapshot
   amount to cents. The fee rate the report needs is the 5% golden
   rate and the verdict does not depend on it, and when the report
   cannot be built from the history at all, exact fails closed to
-  false instead of throwing. The structured
+  false instead of throwing. The options contract
+  (`IsSettlementCompleteOptions`, pinned by
+  `test/isSettlementCompleteOptions.test.ts`) is one optional field:
+  `exact` defaults to `false`, and an omitted `opts`, an explicit
+  `undefined` `opts`, `{}`, `{ exact: undefined }`, and
+  `{ exact: false }` all read identically at runtime (typed code
+  cannot write the explicit-`undefined` form: under
+  `exactOptionalPropertyTypes` it is a compile error, so that
+  fallback is what untyped callers observe). Validation runs in a
+  fixed order — the escrow must be an `Escrow` first, then `opts`
+  must be a non-null, non-array object, then `exact` must be a
+  boolean — and all three checks run before the state check, so a
+  bad `exact` throws even on a FUNDED or never-funded escrow that
+  would otherwise return `false`, and before the locked-balance
+  read, so it also wins over the `settlement requires a FUND
+  amount` throw (which a valid `{ exact: true }` does not swallow:
+  exact's fail-closed-to-false covers only reports that cannot be
+  built). Rejections are named and verbatim:
+  `invalid isSettlementComplete: opts must be an object` and
+  `invalid isSettlementComplete: exact must be a boolean, got …`
+  (the value `String()`-rendered). Unknown runtime keys are
+  ignored rather than rejected (the type still rejects them at
+  compile time), any object without `exact` reads as the defaults,
+  and the options object is read live on every call and never
+  mutated. The conservation boundary is exactly one cent: a
+  REFUNDED escrow whose restored tranche is 10.004 still passes
+  exact (the report absorbs the sub-half-cent dust, inflow and
+  outflow both 100.00), while a 10.005 tranche settles at 10.01 in
+  the report's inflow accounting — `totalInflow` 100.01 against a
+  100.00 deposit, outflow still 100.00 — so `balanced` fails by
+  that one cent and exact returns `false` where the default
+  predicate returns `true`. The structured
   single-instance read is `settlementPosition(escrow)`:
   `{ funded, released, locked }` — the total funded (every FUND
   entry's amount, initial deposit plus top-ups), the total released
@@ -5073,7 +5104,7 @@ const parsed = parseSettlementReportCsv(text, csvOpts);
 
 ## Reproducibility
 
-`npm test` runs 3665 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3680 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
