@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3700 tests, all local
+npm test   # 3722 tests, all local
 ```
 
 ## Quickstart
@@ -4527,6 +4527,108 @@ fail closed, and the two forms never accept each other, so a signed
 import cannot silently downgrade to the unkeyed form. The MAC
 authenticates the document only: it still does not re-verify the
 audit histories, and the key itself is never written into the text.
+#### Tamper-evident settlement report summaries
+
+A settlement summary is a money document: whoever can edit the
+stored file can move a total — or move money between parties while
+every sum still balances. The keyed JSON form exists for that hop —
+`renderSettlementReportsSummaryJson(summary, { auditKey })` wraps
+the summary in an HMAC-SHA256 envelope so a silent edit to any
+figure, at any nesting level, is detected at import, and
+`parseSettlementReportsSummaryJson(text, { auditKey })` fails
+closed on every forgery shape: a tampered field, an
+arithmetic-consistent edit that moves money between party ledgers
+with the sums intact, a MAC re-computed under a guessed key, a
+wrong key, or a downgrade attempt that drops the envelope and
+parses as plain JSON. The envelope type is
+`KeyedSettlementReportsSummaryJson` (`src/settlementReport.ts`,
+re-exported from the package entry):
+
+| Field | Form | Meaning |
+| --- | --- | --- |
+| `v` | The number `1` (any numeric spelling, `1e0` included) | Envelope version. It sits outside the MAC coverage — the MAC authenticates the summary, not the tag — and any other value is rejected (`unsupported keyed summary version …`) before the MAC is compared, so a future format can never be read as this one. |
+| `summary` | The eleven-field `SettlementReportsSummary` | The batch position being authenticated, written in canonical field order. On parse it must still pass the full shape and self-consistency check after the MAC verifies. |
+| `mac` | 64 lowercase hex characters | HMAC-SHA256 over the canonical JSON of `summary`: object keys sorted recursively (outcomes, party ledgers, and currency buckets included), array order preserved, no whitespace. A JSON round-trip that reorders keys — or a pretty-printer that reflows the document — therefore still verifies, while any figure change, or a party-array reorder, does not. |
+
+Reading rules, each pinned by
+`test/keyedSettlementReportsSummary.test.ts` against
+`src/settlementReport.ts`:
+
+- Check order is deliberate and differs by direction. Render: key
+  first (an empty or mistyped `auditKey` is a configuration error,
+  never a verification result), then the shape and
+  self-consistency check, then the MAC — a malformed summary is
+  refused before any document exists. Parse: envelope shape first
+  (exactly `v`/`summary`/`mac`, `v` exactly `1`, `mac` exactly 64
+  lowercase hex characters), then the MAC in constant time, then
+  the summary shape — so a correctly-signed but malformed summary
+  reports a shape error, and a tampered one reports
+  `mac mismatch` even when the edit kept the arithmetic
+  consistent.
+- The MAC comparison guards the decoded length before
+  `timingSafeEqual`: a forged or truncated-then-padded digest is a
+  `mac mismatch` verdict, never a length exception. A digest that
+  is not 64 lowercase hex characters at all (truncated, overlong,
+  uppercase, non-hex, or not a string) fails earlier, at the
+  format gate.
+- Canonicalization fails closed instead of normalizing: a
+  non-finite figure (JSON text `1e999` parses as `Infinity`)
+  reports as a MAC mismatch rather than being MACed as the `null`
+  `JSON.stringify` would have substituted, and the render-side
+  shape check refuses non-finite and `undefined` figures before
+  canonicalization is reached.
+- The key is a non-empty string or `Buffer` (the same `auditKey`
+  shape the keyed audit hash chain takes, `EscrowOptions.auditKey`);
+  the two shapes holding the same bytes produce the same MAC and
+  verify each other's documents. The renderer writes only the
+  three envelope fields and never serializes the key in any
+  encoding. An explicit `undefined` key is an omission at runtime
+  (the plain form); the type layer rejects it under
+  `exactOptionalPropertyTypes`.
+- The two forms never accept each other, in either direction, so
+  a signed import cannot silently downgrade to the unkeyed form.
+  Both calls are pure: rendering snapshots the summary (mutating
+  the input afterwards changes nothing), and each parse returns a
+  fresh object graph.
+- This MAC is a different layer from the batch audit chain
+  (`settlementReportsBatchAuditKey`): the chain MACs the
+  individual reports in sequence, this envelope MACs the summary
+  document itself, and the two keyed forms never accept each
+  other's documents — a summary envelope fed to
+  `parseSettlementReportJson` fails its envelope check even under
+  the same key.
+- Honest limit: a MAC is not a signature. Anyone holding the key
+  can mint a valid envelope, so key storage and distribution
+  remain the caller's responsibility, and the MAC authenticates
+  the document only — it does not re-verify the audit histories
+  the summary claims to summarize (that still belongs to
+  `verifyHistoryChain` over the escrows' own histories).
+
+```ts
+import {
+  parseSettlementReportsSummaryJson,
+  renderSettlementReportsSummaryJson,
+} from "@toniadreal/escrow-state-machine-ts";
+
+// The golden batch summary from the example above.
+const text = renderSettlementReportsSummaryJson(summary, { auditKey: "settlement-audit-key" });
+// => '{"v":1,"summary":{"total":4,"reports":3,"errors":1,"outcomes":{"released":1,"refunded":1,"expired":0,"split":0,"partially-released":1},"totalDeposit":31890,"totalInflow":31890,"totalOutflow":31890,"totalRemaining":6378,"parties":[...],"byCurrency":{...},"balanced":true},"mac":"05194995bb49ef1e977266cac04e8d138b66f016b0793f2b53a1657c1b087830"}'
+parseSettlementReportsSummaryJson(text, { auditKey: "settlement-audit-key" });
+// => the same summary
+
+// An arithmetic-consistent forgery: 100 moved from the platform
+// fee to the creator, nets adjusted, so every party sum still
+// equals the totals and the shape check still passes.
+const forged = JSON.parse(text);
+forged.summary.parties = forged.summary.parties.map((p) =>
+  p.party === "creator" ? { ...p, inflow: p.inflow + 100, net: p.net + 100 }
+  : p.party === "platform" ? { ...p, inflow: p.inflow - 100, net: p.net - 100 }
+  : p);
+parseSettlementReportsSummaryJson(JSON.stringify(forged), { auditKey: "settlement-audit-key" });
+// => throws "cannot parse settlement reports summary JSON: mac mismatch"
+```
+
+
 The CSV form has the same keyed mode as a trailer line: pass
 `{ auditKey }` to `renderSettlementReportsSummaryCsv` /
 `parseSettlementReportsSummaryCsv` and a `#mac:v1:<hex>` line is
@@ -5234,7 +5336,7 @@ const parsed = parseSettlementReportCsv(text, csvOpts);
 
 ## Reproducibility
 
-`npm test` runs 3700 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3722 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
