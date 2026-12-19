@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3689 tests, all local
+npm test   # 3700 tests, all local
 ```
 
 ## Quickstart
@@ -3631,6 +3631,78 @@ limit: the runner is in-process only and persists nothing — a dead
 process loses the ledger unless it exported a snapshot first (see
 Limitations).
 
+#### Reliable settlement webhook delivery
+
+`retrySettlementWebhookOutbox` is the delivery-reliability engine
+over the failure ledger: it turns "some settlement webhooks
+failed" into bounded, observable re-delivery without hand-writing
+the loop. The guarantees it makes, each pinned by tests:
+
+- **Rounds work on a fresh snapshot.** Every round re-reads
+  `outbox.pending()`. A pair acknowledged in an earlier round is
+  never revisited, a pair that dead-letters mid-run is not
+  re-delivered, already dead-lettered pairs are never attempted,
+  and a pair recorded as pending while the run is in flight is
+  picked up by the next round.
+- **Outcomes are recorded, never lost.** `true` acknowledges and
+  clears the pair; `false`, a throw, and a non-boolean resolution
+  each record exactly one failed attempt (stamped with the
+  round's clock) and the run continues with the remaining pairs —
+  one bad transport cannot starve the round or crash the runner.
+- **Abort stops at round boundaries.** An abort raised during a
+  round does not cancel it: every pair in the round's snapshot is
+  still attempted, an in-flight delivery that resolves `true`
+  after the abort still acknowledges, and only the next round is
+  stopped (`aborted: true`). The runner does not cancel an
+  in-flight `deliverOne` itself — pass the same signal into
+  `deliverSettlementWebhook` inside the callback for prompt
+  cancellation.
+- **One clock reading per round, fail-closed.** `now` is resolved
+  once per non-empty round, before any pair in that round is
+  delivered, and that single reading stamps every attempt the
+  round records. A non-finite reading throws a configuration
+  error at the boundary with earlier rounds' attempts kept; a dry
+  run never reads the clock.
+- **Concurrency changes speed, not results.** `maxConcurrency`
+  bounds the in-flight re-deliveries (default 1, serial), and the
+  summary plus every pair's ledger outcome are identical at any
+  concurrency.
+- **Dry runs rehearse safely.** `dryRun: true` reports the
+  pending selection as `wouldRetry` entries with zero deliveries,
+  zero ledger writes, zero sleeps, and zero clock reads — but
+  every option is still validated first, and an already-aborted
+  signal reports `aborted: true` with an empty `wouldRetry` list.
+
+The summary's accounting is exact: `attempted` is the number of
+`deliverOne` calls made, `acknowledged` the pairs cleared by a
+success during this run, and `stillPending` / `deadLettered` the
+ledger's end-state populations when the run ended —
+`deadLettered` therefore includes pairs that were already
+dead-lettered before the run started.
+
+`SettlementWebhookOutboxRetryOptions` is the runner's eight-field
+options contract (all fields optional; validation runs in the
+order outbox instance, `deliverOne`, then the fields below, before
+any delivery, dry runs included):
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `maxRounds` | `number` | `1` | Rounds over the pending list; must be a positive integer. Each round re-reads `pending()`, so acknowledged and dead-lettered pairs drop out and mid-run arrivals join the next round. With the default there is no between-rounds sleep at all. |
+| `backoffMs` | `number` | `1000` | Exponential base between rounds; must be finite and non-negative. The wait before the second round is `backoffMs`, before the third `backoffMs * 2`, before the fourth `backoffMs * 4`. |
+| `jitterMs` | `number` | `0` | Opt-in de-synchronization spread added on top of each backoff (`Math.random() * jitterMs`, so waits land in `[backoff, backoff + jitterMs)`); must be finite and non-negative. It only spreads retry schedules — it never generates secret material. |
+| `maxConcurrency` | `number` | `1` | Maximum re-deliveries in flight within a round; must be a positive integer. A bounded pool: a new pair starts only when one settles. Summary and per-pair outcomes do not depend on it. |
+| `signal` | `AbortSignal` | — | External abort, checked at round boundaries and during the between-rounds sleep. Must be an `AbortSignal` instance. A mid-round abort finishes the current snapshot and stops the next round. |
+| `sleepImpl` | `(ms, signal?) => Promise<void>` | abortable `setTimeout` sleep | Between-rounds sleep. It receives the runner's own `signal` (`undefined` when none was passed) and must honor it: rejecting while aborted ends the run as `aborted: true`; rejecting while live propagates as a sleep-implementation bug. The requested wait is passed verbatim, above the Node timer ceiling included — only the default sleep clamps the *armed* wait to `2^31 - 1` ms (~24.8 days) so a long backoff waits the ceiling instead of misfiring after 1 ms. |
+| `now` | `() => number` | `Date.now` | The runner's clock for the `at` stamped on recorded attempts. Read exactly once per non-empty round; a non-finite reading throws `retrySettlementWebhookOutbox: now must return a finite number …` at the round boundary. This is the runner's clock only — the outbox keeps its own for attempts recorded without an explicit `at`. |
+| `dryRun` | `boolean` | `false` | Rehearsal mode: one pass over `pending()` reported as `wouldRetry` entries, with no delivery, recording, sleep, or clock read. `maxRounds` / `backoffMs` are still validated but unused. Must be a boolean when present. |
+
+Worked example: one pending pair whose receiver answers 500,
+500, then 200, retried with `{ maxRounds: 3, backoffMs: 1000 }` —
+round 1 fails, the runner waits 1000 ms, round 2 fails, it waits
+2000 ms, round 3 succeeds and acknowledges the pair. The summary
+is `{ attempted: 3, acknowledged: 1, stillPending: 0,
+deadLettered: 0, aborted: false }` and the ledger is empty.
+
 Secret rotation: while you roll from an old secret to a new one, pass both
 as candidates — any candidate that matches verifies, all-mismatch still
 fails closed:
@@ -5162,7 +5234,7 @@ const parsed = parseSettlementReportCsv(text, csvOpts);
 
 ## Reproducibility
 
-`npm test` runs 3689 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3700 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
