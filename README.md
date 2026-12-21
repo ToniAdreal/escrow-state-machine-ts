@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3722 tests, all local
+npm test   # 3737 tests, all local
 ```
 
 ## Quickstart
@@ -5334,9 +5334,122 @@ const parsed = parseSettlementReportCsv(text, csvOpts);
 // renderReportCsv(parsed, csvOpts) === text, byte for byte.
 ```
 
+## Dispute evidence bundles
+
+When a settlement is disputed, the evidence lives in three places: the
+hash-chained audit history, the settlement report, and the webhook
+delivery receipts. `exportDisputeEvidence(escrow, options)` folds all
+three into one self-contained JSON package, and
+`verifyDisputeEvidence(bundle, { auditKey })` — or the standalone
+`scripts/verify-evidence.mjs` CLI — lets a third party re-check the
+package without trusting the exporter:
+
+```ts
+import {
+  Escrow,
+  calculateDeposit,
+  exportDisputeEvidence,
+  renderDisputeEvidence,
+  verifyDisputeEvidence,
+} from "./dist/src/index.js";
+
+const escrow = new Escrow("CMP-2026-042", { auditKey: "demo-evidence-key" });
+escrow.dispatch("FUND", "wire received", 10630, { at: "2026-12-20T09:00:00.000Z" });
+escrow.dispatch("SUBMIT_MILESTONE", "deliverable URLs + IPFS metadata hash", undefined, { at: "2026-12-20T10:00:00.000Z" });
+escrow.dispatch("VERIFY_PASS", "KPIs validated by oracle", undefined, { at: "2026-12-20T11:00:00.000Z" });
+escrow.dispatch("RELEASE", undefined, undefined, { at: "2026-12-20T12:00:00.000Z", settlementRef: "wire-8841" });
+
+const bundle = exportDisputeEvidence(escrow, {
+  deposit: calculateDeposit({ creatorPool: 10000, baseFee: 600, complexityMultiplier: 1.0, loyaltyDiscount: 30, oracleFee: 60 }),
+  settlement: { proFeeBps: 500 },
+  auditKey: "demo-evidence-key", // same key the escrow's chain uses
+  exportedBy: "platform-ops",
+  exportedAt: "2026-12-21T00:00:00.000Z",
+  webhookReceipts: [
+    { endpoint: "https://receiver.example/settlements", status: "delivered", attempts: 2, httpStatus: 200 },
+  ],
+});
+
+bundle.integrity.digest;
+// "38c5a5785e3c54faf9909f09491aa693c3998ea73d2dbf62a9d9592a2d6643bc"
+bundle.webhookReceipts[0].eventId;
+// "settlement-CMP-2026-042-4-f782723349eb" (derived from the report anchor)
+
+verifyDisputeEvidence(bundle, { auditKey: "demo-evidence-key" }).verdict;
+// "PASS" — all 11 checks green
+```
+
+The bundle (`{ v: 1, kind: "escrow-dispute-evidence", … }`) carries the
+exporter header (who exported, when, and an exporter statement), the
+full hash-chained history, the settlement face (the rebuild inputs —
+deposit, settlement parameters, currency — plus the report document,
+sealed in its keyed MAC envelope when an `auditKey` is given), and the
+webhook receipts with the report's terminal anchor (`terminalSeq` +
+`terminalHash`) stamped onto each. Four section digests (header,
+history, settlement, receipts) and one overall digest bind the
+package: HMAC-SHA256 under the audit key in keyed mode, plain SHA-256
+otherwise.
+
+Verification is a per-check verdict, not a bare boolean — every
+rejection names the face that was rewritten:
+
+| Check | What it recomputes |
+| --- | --- |
+| `bundle.shape` | Exact v1 field set, versions, digest formats |
+| `header.digest` | Exporter identity, timestamps, statement |
+| `history.chain` | Structural parse + per-entry hash recomputation; names the first broken entry (`history[1]`, seq 2) |
+| `history.digest` | The history section against its digest |
+| `history.state` | Replay ends at `finalState`; tip and length match the integrity anchor |
+| `settlement.mac` | Keyed report envelope MAC (keyed and unkeyed forms never accept each other) |
+| `settlement.recompute` | The report rebuilt from the bundled history + inputs, compared field by field — an arithmetic forgery fails here even with recomputed digests |
+| `settlement.digest` | The settlement section against its digest |
+| `receipts.correspondence` | Every receipt anchors to the report's terminal entry; statuses and HTTP codes agree; no duplicate delivery pair |
+| `receipts.digest` | The receipts section against its digest |
+| `bundle.integrity` | The overall digest over the four section digests |
+
+Tampering with the worked example's second history entry shows the
+naming at work:
+
+```ts
+const tampered = JSON.parse(renderDisputeEvidence(bundle));
+tampered.history[1].note = "rewritten";
+const result = verifyDisputeEvidence(tampered, { auditKey: "demo-evidence-key" });
+result.verdict; // "FAIL"
+// FAIL history.chain — invalid snapshot: history[1]: history hash chain
+//   is broken (an entry was tampered with, deleted, or reordered) at entry seq 2
+// FAIL history.digest — history digest mismatch: the audit history
+//   section was rewritten after export
+```
+
+The same verification runs standalone, for an arbitrator who never
+touches the escrow object:
+
+```bash
+npm run build
+ESCROW_EVIDENCE_KEY="demo-evidence-key" \
+  node scripts/verify-evidence.mjs bundle.json
+# PASS bundle.shape …
+# PASS history.chain hash chain recomputes over all 4 entries
+# PASS settlement.recompute report rebuilt from the bundled history …
+# VERDICT PASS        (exit 0; FAIL exits 1, usage/IO errors exit 2)
+```
+
+The key is read from the environment (`ESCROW_EVIDENCE_KEY`, or
+`--key-env VAR`), never from argv. Honest limits: a bundle proves
+record integrity — the history, figures, and receipts are mutually
+consistent and unrewritten since export (in keyed mode, unrewritten
+by anyone without the audit key). It does not prove off-chain facts:
+that the `wire-8841` transfer really settled, or that a receiver
+acted on a delivered webhook, stays outside the package. Unkeyed
+bundles use plain SHA-256 digests a forger can recompute; the history
+chain and the settlement recomputation still bind the figures to the
+trail, but keyed mode is the dispute-grade form. Receipts are the
+exporter's recorded delivery outcomes — the bundle proves they were
+not rewritten after export, not that the receiver's own logs agree.
+
 ## Reproducibility
 
-`npm test` runs 3722 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3737 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

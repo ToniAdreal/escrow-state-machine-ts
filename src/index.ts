@@ -95,6 +95,19 @@ export type {
   QuorumExportSignedSnapshotOptions,
   QuorumRestoreSignedSnapshotOptions,
 } from "./quorum.js";
+export { exportDisputeEvidence, parseDisputeEvidence, renderDisputeEvidence, verifyDisputeEvidence } from "./disputeEvidence.js";
+export type {
+  DisputeEvidenceBundle,
+  DisputeEvidenceCheck,
+  DisputeEvidenceIntegrity,
+  DisputeEvidenceSettlement,
+  DisputeEvidenceSettlementInputs,
+  DisputeEvidenceVerification,
+  DisputeWebhookReceipt,
+  DisputeWebhookReceiptInput,
+  DisputeWebhookReceiptStatus,
+  ExportDisputeEvidenceOptions,
+} from "./disputeEvidence.js";
 export { dispatchArbitration } from "./arbitration.js";
 export type { ArbitrationDispatchOptions, ArbitrationOutcome } from "./arbitration.js";
 export type {

@@ -22,7 +22,11 @@
       "default": "./dist/src/index.js"
     }
   },
+  "bin": {
+    "escrow-verify-evidence": "scripts/verify-evidence.mjs"
+  },
   "scripts": {
+    "verify-evidence": "npm run build && node scripts/verify-evidence.mjs",
     "bench": "npm run build && node dist/bench/bench.js",
     "demo": "npm run build && node dist/src/demo.js",
     "build": "tsc",
@@ -46,6 +50,7 @@
     "url": "git+https://github.com/ToniAdreal/escrow-state-machine-ts.git"
   },
   "files": [
-    "dist"
+    "dist",
+    "scripts/verify-evidence.mjs"
   ]
 }
