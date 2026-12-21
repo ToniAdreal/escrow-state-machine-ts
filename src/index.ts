@@ -133,3 +133,14 @@ export type {
   SettlementReportsSummaryPartyDiff,
   SettlementCurrencySummary,
 } from "./settlementReport.js";
+export { DisputeSla, openDisputeSla } from "./disputeSla.js";
+export type {
+  DisputeParty,
+  DisputePartyEvidence,
+  DisputeSlaAuditEntry,
+  DisputeSlaAuditKind,
+  DisputeSlaConfig,
+  DisputeSlaPhase,
+  DisputeSlaStatus,
+  DisputeSlaTimeoutPolicy,
+} from "./disputeSla.js";

@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3737 tests, all local
+npm test   # 3752 tests, all local
 ```
 
 ## Quickstart
@@ -5447,9 +5447,117 @@ trail, but keyed mode is the dispute-grade form. Receipts are the
 exporter's recorded delivery outcomes — the bundle proves they were
 not rewritten after export, not that the receiver's own logs agree.
 
+## Dispute SLAs
+
+`dispatchArbitration` wires a reached quorum to a ruling, but the
+dispute lifecycle itself had no time dimension: evidence submission
+carried no deadline, a silent party faced no consequence, and an
+arbitrator who never ruled left the escrow frozen with nothing
+recording the stall. `openDisputeSla(escrow, config)` puts a clock on
+an escrow already in `DISPUTED` (backlog #1846):
+
+- Opening the SLA starts a per-party evidence window
+  (`evidenceWindowMs`). Each party (`"creator"` / `"sponsor"`) may
+  submit one evidence reference with `submitEvidence(party, ref)`.
+  A submission is timely only strictly before the evidence deadline —
+  at the deadline the window is already closed, the same inclusive
+  boundary `isOverdue` uses (`now >= deadline` is overdue).
+- When both parties have submitted, the evidence phase closes
+  immediately and the decision window (`decisionWindowMs`) starts at
+  the second submission. When `tick(now)` reaches the evidence
+  deadline first, every non-submitting party is recorded `defaulted`
+  and the decision window starts at the deadline — a late tick cannot
+  stretch it. The arbitrator then rules on the evidence that exists:
+  one party's evidence alone, or no evidence when both defaulted.
+- `decide(quorum, outcome)` delivers the ruling through the existing
+  arbitration dispatch surface (`dispatchArbitration`, quorum-gated),
+  with the SLA basis — who submitted, who defaulted, which deadlines
+  applied — recorded in the escrow's audit note ahead of the quorum
+  record. Split rulings flow through the same call (`opts.split`).
+- If the decision window also expires, `tick(now)` escalates by
+  policy. `"manual-queue"` (the default) records the escalation by
+  name and leaves the escrow `DISPUTED` with funds frozen — nothing
+  is auto-released, and `decide()` still works afterwards as the
+  human queue's ruling. `"refund"` delivers the policy's default
+  ruling: an `ARBITRATE_REFUND` dispatch through the escrow dispatch
+  surface. A timeout refund is a system default rule, not a voted
+  ruling, so it does not wait for a quorum; that is stated here
+  rather than hidden, and a role policy on `ARBITRATE_REFUND` still
+  applies (the dispatch actor defaults to `"dispute-sla"`,
+  configurable via `timeoutActor`).
+- Every SLA transition appends to the SLA's own append-only audit log
+  (`auditLog()`): the deadline that applied, the logical time that
+  triggered the transition, and the basis in recorded words. The
+  escrow's hash-chained history still records the terminal
+  arbitration dispatch itself; the SLA log records the clock that led
+  there. Ticking is idempotent, the logical clock never moves
+  backwards, and if the escrow leaves `DISPUTED` outside the SLA (a
+  direct arbitration dispatch) the next tick records that external
+  decision instead of escalating a settled dispute.
+
+```ts
+import { Escrow, createQuorum, openDisputeSla } from "./dist/src/index.js";
+
+const T0 = Date.parse("2026-12-21T09:00:00.000Z");
+const iso = (ms: number) => new Date(ms).toISOString();
+
+const escrow = new Escrow("CMP-2026-043");
+escrow.dispatch("FUND", "wire received", 10630, { at: iso(T0 - 7200_000) });
+escrow.dispatch("SUBMIT_MILESTONE", "deliverable bundle", undefined, { at: iso(T0 - 3600_000) });
+escrow.dispatch("VERIFY_FAIL", "KPIs below threshold", undefined, { at: iso(T0 - 60_000) });
+
+// Dispute opens: 48h evidence window, 24h decision window.
+const sla = openDisputeSla(escrow, {
+  evidenceWindowMs: 48 * 3600_000,
+  decisionWindowMs: 24 * 3600_000,
+  now: () => T0,
+});
+sla.submitEvidence("creator", "ipfs://evidence/delivery-proof", T0 + 3600_000);
+// Sponsor stays silent. At the evidence deadline the sponsor defaults.
+sla.tick(T0 + 48 * 3600_000);
+sla.phase; // "decision"
+sla.status().sponsor; // { defaulted: true }
+sla.status().decisionDeadline; // "2026-12-24T09:00:00.000Z"
+
+const quorum = createQuorum({ threshold: 2, signers: ["dao-1", "dao-2", "dao-3"] });
+quorum.approve("dao-1");
+quorum.approve("dao-2");
+sla.decide(quorum, "release", undefined, { atMs: T0 + 50 * 3600_000 });
+// "RELEASED"
+sla.auditLog().map((e) => e.kind);
+// ["opened", "evidence-submitted", "party-defaulted", "evidence-closed", "decided"]
+escrow.history.at(-1).note;
+// dispute SLA ruling: evidence position: creator evidence
+// "ipfs://evidence/delivery-proof" at 2026-12-21T10:00:00.000Z; sponsor
+// defaulted (no evidence by the deadline); evidence deadline
+// 2026-12-23T09:00:00.000Z, decision deadline 2026-12-24T09:00:00.000Z
+// [quorum 2/2 [dao-1, dao-2]]
+```
+
+| `DisputeSlaConfig` field | Meaning |
+| --- | --- |
+| `evidenceWindowMs` | Per-party evidence window from SLA open; positive finite milliseconds. Timely only strictly before the deadline. |
+| `decisionWindowMs` | Decision window from evidence close (second submission, or the evidence deadline on timeout); positive finite milliseconds. |
+| `onDecisionTimeout` | `"manual-queue"` (default: escalate by name, funds stay frozen) or `"refund"` (dispatch the default `ARBITRATE_REFUND` ruling). |
+| `now` | Clock override (epoch ms) read when a call omits its timestamp; defaults to `Date.now()`. |
+| `timeoutActor` | Actor on the timeout-refund dispatch; default `"dispute-sla"`. |
+
+Honest limits: the clock is a logical clock the caller advances
+(`tick(now)` / the injectable `now()`), not a real timer — nothing
+runs in the background, and a caller that never ticks never
+escalates. Evidence references are caller claims recorded verbatim;
+the SLA does not fetch, verify, or judge evidence content, and a
+`defaulted` record means only that no reference arrived by the
+deadline. The SLA object is in-memory orchestration state and is not
+part of the escrow snapshot: a caller persisting escrows across
+restarts must persist the SLA audit log (or rebuild the clock from
+it) itself. A ruling delivered after the decision deadline but
+before any tick records the escalation is still accepted — the
+deadline binds the tick-driven escalation, not a late arbitrator.
+
 ## Reproducibility
 
-`npm test` runs 3737 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3752 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

@@ -176,6 +176,12 @@ test("timeout throws a clear error after exhausting retries", async () => {
           }),
         /failed after 2 attempts: webhook delivery timed out after 80ms/,
       );
+      // The client proved 2 attempts in its error; the server's
+      // request log can lag the second attempt's abort under load,
+      // so wait briefly for the log to catch up instead of racing it.
+      for (let i = 0; i < 50 && received.length < 2; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
       assert.equal(received.length, 2);
       assert.ok(
         Date.now() - started < 10_000,
