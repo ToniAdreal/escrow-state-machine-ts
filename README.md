@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3752 tests, all local
+npm test   # 3767 tests, all local
 ```
 
 ## Quickstart
@@ -5555,9 +5555,98 @@ it) itself. A ruling delivered after the decision deadline but
 before any tick records the escalation is still accepted — the
 deadline binds the tick-driven escalation, not a late arbitrator.
 
+## Payout destination cooldown
+
+A RELEASE pays "the creator", but nothing named the destination the
+money lands at — so a destination could be changed and immediately
+withdrawn to, the account-takeover payout-redirection pattern.
+`openPayoutDestinationGuard(escrow, config)` is the cooling-off
+control (backlog #1881):
+
+- `registerDestination(destination)` records the payout destination
+  (an opaque caller string: wallet address, bank reference, payout
+  account id). The first registration is exempt from the cooldown by
+  default — initial setup is not a change — and
+  `firstRegistrationExempt: false` makes even it cool down.
+- Registering a *different* destination is a change: it arms a
+  `cooldownMs` window, and every release-class dispatch through
+  `guard.dispatch(...)` (`RELEASE`, `PARTIAL_RELEASE`,
+  `ARBITRATE_RELEASE`, `ARBITRATE_SPLIT` — the events that pay the
+  creator leg) is rejected by name while the cooldown is active,
+  with the remaining milliseconds in the error. The boundary is
+  exact: a release at `changedAt + cooldownMs` is allowed, one
+  millisecond earlier is not. A change inside an active cooldown
+  re-arms the window from the newest change. Refunds are never
+  blocked — refunded money returns to the sponsor, not to the
+  (possibly attacker-chosen) destination.
+- Re-registering the *same* destination is a recorded no-op that
+  neither starts nor extends a cooldown, so a duplicate
+  registration cannot grief a legitimate payout into a fresh
+  freeze. A release with no destination registered at all is
+  blocked by name unless `requireDestination: false` (advisory
+  mode, destination lives elsewhere).
+- Every registration, change, and blocked release attempt appends
+  to the guard's own SHA-256 hash-chained audit log (`auditLog()`,
+  checked by `verifyPayoutDestinationAuditLog`); blocked attempts
+  are recorded too, because repeated attempts inside a cooldown
+  are themselves a fraud signal. `status()` exposes the cooldown
+  state, and `settlementReport(deposit, opts)` returns the standard
+  settlement report with the status attached as
+  `payoutDestination`.
+
+```ts
+import { Escrow, openPayoutDestinationGuard } from "./dist/src/index.js";
+
+const T0 = Date.parse("2026-12-24T09:00:00.000Z");
+const iso = (ms) => new Date(ms).toISOString();
+const escrow = new Escrow("CMP-2026-044");
+escrow.dispatch("FUND", "wire received", 10630, { at: iso(T0 - 7200_000) });
+escrow.dispatch("SUBMIT_MILESTONE", "deliverable", undefined, { at: iso(T0 - 3600_000) });
+escrow.dispatch("VERIFY_PASS", "KPIs green", undefined, { at: iso(T0 - 60_000) });
+
+const guard = openPayoutDestinationGuard(escrow, {
+  cooldownMs: 72 * 3600_000, // 72h cooling-off after any change
+  now: () => T0,
+});
+guard.registerDestination("0x1111…1111", { actor: "creator", atMs: T0 });
+
+// Stolen session swaps the destination and tries to withdraw at once:
+guard.registerDestination("0x2222…2222", { actor: "creator", atMs: T0 + 3600_000 });
+guard.dispatch("RELEASE", undefined, undefined, { at: iso(T0 + 3660_000) });
+// throws: payout destination cooldown: RELEASE blocked until
+// 2026-12-27T10:00:00.000Z (259140000ms remaining) — …
+
+guard.status(T0 + 3660_000).cooldownActive; // true
+// After the window lapses the release proceeds to the destination
+// on record; the freeze bought the owner 72h to react.
+guard.dispatch("RELEASE", undefined, undefined, { at: iso(T0 + 3600_000 + 72 * 3600_000) });
+// "RELEASED"
+guard.auditLog().map((e) => e.kind);
+// ["registered", "changed", "release-blocked"]
+```
+
+| `PayoutDestinationConfig` field | Meaning |
+| --- | --- |
+| `cooldownMs` | Cooling-off window after a change; positive finite milliseconds. Release exactly at `changedAt + cooldownMs` is allowed. |
+| `firstRegistrationExempt` | Default `true`: first registration does not cool down. `false` arms a cooldown even for it. |
+| `requireDestination` | Default `true`: release with no destination registered is blocked by name. `false` is advisory mode. |
+| `now` | Clock override (epoch ms) read when a call omits its timestamp; defaults to `Date.now()`. |
+
+Honest limits: this is a single-process state-machine control, not
+an on-chain timelock and not identity verification — the recorded
+actor is a caller assertion, and the guard only binds dispatches
+routed through it, so a caller holding the raw `Escrow` can still
+dispatch RELEASE directly; production use must route releases
+through the guard. The destination string is stored verbatim in
+status, audit, and report output — pass a destination identifier,
+never a secret. The guard is in-memory orchestration state, not
+part of the escrow snapshot: a caller persisting escrows across
+restarts must persist the audit log (or rebuild the guard from it)
+itself, or a restart silently drops an active cooldown.
+
 ## Reproducibility
 
-`npm test` runs 3752 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3767 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

@@ -144,3 +144,19 @@ export type {
   DisputeSlaStatus,
   DisputeSlaTimeoutPolicy,
 } from "./disputeSla.js";
+export {
+  PayoutDestinationGuard,
+  openPayoutDestinationGuard,
+  verifyPayoutDestinationAuditLog,
+  PAYOUT_RELEASE_EVENTS,
+  MAX_PAYOUT_DESTINATION_LENGTH,
+} from "./payoutDestination.js";
+export type {
+  PayoutDestinationAuditEntry,
+  PayoutDestinationAuditKind,
+  PayoutDestinationConfig,
+  PayoutDestinationStatus,
+  PayoutSettlementReport,
+  PayoutSettlementReportOptions,
+  RegisterDestinationOptions,
+} from "./payoutDestination.js";
