@@ -160,3 +160,29 @@ export type {
   PayoutSettlementReportOptions,
   RegisterDestinationOptions,
 } from "./payoutDestination.js";
+
+export {
+  ChargebackLedger,
+  openChargebackLedger,
+  verifyChargebackAuditLog,
+  CHARGEBACK_RELEASE_EVENTS,
+  MAX_CHARGEBACK_ID_LENGTH,
+  DEFAULT_CHARGEBACK_FEE_CENTS,
+  DEFAULT_REPRESENTMENT_WINDOW_MS,
+} from "./chargeback.js";
+export type {
+  ChargebackAuditEntry,
+  ChargebackAuditKind,
+  ChargebackCase,
+  ChargebackConfig,
+  ChargebackReasonCode,
+  ChargebackReport,
+  ChargebackSettlementReport,
+  ChargebackSettlementReportOptions,
+  ChargebackStatus,
+  ClawbackSource,
+  RecordChargebackInput,
+  RecordClawbackInput,
+  ResolveRepresentmentInput,
+  WriteOffInput,
+} from "./chargeback.js";

@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3767 tests, all local
+npm test   # 3786 tests, all local
 ```
 
 ## Quickstart
@@ -5644,9 +5644,109 @@ part of the escrow snapshot: a caller persisting escrows across
 restarts must persist the audit log (or rebuild the guard from it)
 itself, or a restart silently drops an active cooldown.
 
+## Chargeback / clawback reversal
+
+A RELEASE is terminal in the state machine, but the funding leg is
+not: a card chargeback, ACH return, or wire recall can reverse the
+sponsor's funding weeks after the creator was paid, and the platform
+is debited whether or not the escrow still holds the money.
+`openChargebackLedger(escrow, config)` is the accounting overlay
+(backlog #1893):
+
+- `recordChargeback({ chargebackId, amountCents, reasonCode })`
+  files one reversal in integer cents. Cumulative filed principal
+  can never exceed the funded total read from the escrow history,
+  and filing is idempotent by `chargebackId` (processor webhooks
+  redeliver): the same id with the same amount and reason returns
+  the existing case, the same id with different facts is a named
+  conflict.
+- Still-locked funds cover the reversal first
+  (`coveredByLockedCents`); only the already-released remainder
+  plus the per-chargeback processor fee becomes clawback debt.
+  While unresolved cases earmark locked funds, release-class
+  dispatches routed through `ledger.dispatch(...)` (`RELEASE`,
+  `PARTIAL_RELEASE`, `ARBITRATE_RELEASE`, `ARBITRATE_SPLIT`) are
+  rejected by name, because releasing earmarked funds would pay
+  the same money out twice. Refunds and expiry are never blocked.
+- `recordClawback(id, { amountCents, source })` records partial
+  recovery from the creator (balance debit, future-payout offset,
+  manual repayment), applied to principal first, then the fee, and
+  never above the outstanding balance — an over-clawback is
+  rejected whole. `writeOff(id, { amountCents, actor, reason })`
+  is the accounting exit for unrecoverable debt and requires a
+  named actor and reason.
+- `resolveRepresentment(id, { outcome })` records the issuer's
+  decision. A win credits the remaining principal debt, turns
+  clawed principal into a reimbursement owed to the creator
+  (`creatorReimbursementDueCents`), and turns the locked cover
+  into a restoration obligation (`lockedRestorationDueCents`);
+  the processor fee is not refunded and stays outstanding. A loss
+  leaves the debt standing for continued clawback. Each case
+  carries a response deadline (`responseDueAt`); `report(atMs)`
+  totals exposure, recovery, write-offs, and overdue responses,
+  and `settlementReport(deposit, opts)` attaches those totals to
+  the standard settlement report. Every filing, duplicate,
+  clawback, write-off, outcome, and blocked release appends to a
+  SHA-256 hash-chained audit log (`auditLog()`, checked by
+  `verifyChargebackAuditLog`).
+
+```ts
+import { Escrow, openChargebackLedger } from "./dist/src/index.js";
+
+const T0 = Date.parse("2026-12-26T09:00:00.000Z");
+const iso = (ms) => new Date(ms).toISOString();
+const escrow = new Escrow("CMP-2026-045");
+escrow.dispatch("FUND", "card captured", 1000, { at: iso(T0 - 7200_000) });
+escrow.dispatch("PARTIAL_RELEASE", "tranche 1", 400, { at: iso(T0 - 3600_000) });
+
+const ledger = openChargebackLedger(escrow, { now: () => T0 });
+// Issuer reverses $800 of the funding leg:
+const filed = ledger.recordChargeback({
+  chargebackId: "dp_1",
+  amountCents: 80_000,
+  reasonCode: "fraudulent",
+  actor: "processor-webhook",
+  atMs: T0,
+});
+filed.coveredByLockedCents; // 60000 — the still-locked $600 is earmarked
+filed.outstandingCents;      // 21500 — $200 released remainder + $15 fee
+
+ledger.dispatch("PARTIAL_RELEASE", undefined, 100, { at: iso(T0 + 1000) });
+// throws: chargeback earmark: PARTIAL_RELEASE blocked … 60000 cents
+// of locked funds are earmarked for unresolved chargebacks
+
+ledger.recordClawback("dp_1", {
+  amountCents: 21_500,
+  source: "creator-balance",
+  atMs: T0 + 2000,
+}).status; // "recovered"
+```
+
+| `ChargebackConfig` field | Meaning |
+| --- | --- |
+| `chargebackFeeCents` | Processor fee per filed chargeback, integer cents, added to the debt. Default 1500. Not refunded on a representment win. |
+| `representmentWindowMs` | Response window from filing, positive finite milliseconds. Default 21 days; configure it to the processor's actual deadline. |
+| `now` | Clock override (epoch ms) read when a call omits its timestamp; defaults to `Date.now()`. |
+
+Honest limits: this is a single-process accounting overlay, not a
+payment processor integration — it does not debit anyone, submit
+evidence, or move money; `recordClawback` records a recovery the
+caller actually collected, and the recorded actor is a caller
+assertion. The earmark only binds dispatches routed through the
+ledger, so a caller holding the raw `Escrow` can still release
+earmarked funds directly; production use must route releases
+through the ledger. A lost or never-answered representment leaves
+the earmark in place — settling the remainder is an arbitrated
+split or a manual settlement outside this ledger. The ledger is
+in-memory orchestration state, not part of the escrow snapshot: a
+caller persisting escrows across restarts must persist the audit
+log (or rebuild the ledger from it) itself, or a restart silently
+drops open exposure.
+
+
 ## Reproducibility
 
-`npm test` runs 3767 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3786 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
