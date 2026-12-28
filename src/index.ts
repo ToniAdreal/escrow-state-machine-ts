@@ -186,3 +186,29 @@ export type {
   ResolveRepresentmentInput,
   WriteOffInput,
 } from "./chargeback.js";
+export {
+  SplitPayoutWaterfall,
+  openSplitPayout,
+  allocateSplitPayout,
+  validateSplitPayoutRules,
+  verifySplitPayoutAuditLog,
+  SPLIT_RELEASE_EVENTS,
+  MAX_BENEFICIARY_ID_LENGTH,
+  MAX_SPLIT_RULES,
+} from "./splitPayout.js";
+export type {
+  NormalizedSplitPayoutRule,
+  SplitPayoutAllocation,
+  SplitPayoutAuditEntry,
+  SplitPayoutAuditKind,
+  SplitPayoutBeneficiaryTotal,
+  SplitPayoutChangeOptions,
+  SplitPayoutConfig,
+  SplitPayoutLine,
+  SplitPayoutRelease,
+  SplitPayoutReport,
+  SplitPayoutRule,
+  SplitPayoutWebhookPayload,
+  SplitSettlementReport,
+  SplitSettlementReportOptions,
+} from "./splitPayout.js";

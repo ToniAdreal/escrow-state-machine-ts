@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3786 tests, all local
+npm test   # 3808 tests, all local
 ```
 
 ## Quickstart
@@ -5744,9 +5744,93 @@ log (or rebuild the ledger from it) itself, or a restart silently
 drops open exposure.
 
 
+## Split payout waterfall
+
+A release used to pay exactly one party. Marketplace settlement is a
+waterfall — a platform fixed fee, the seller's percentage share, an
+affiliate's cut — and every cent must land somewhere named or
+reconciliation breaks. `openSplitPayout(escrow, config)` is that
+allocation layer (backlog #1905):
+
+- Rules are `fixed` (integer cents, paid first in priority order) and
+  `percent` (basis points of what remains after the fixed tier).
+  Percent shares must sum to exactly 10000 bps; over- or
+  under-subscribed rule sets are rejected fail-closed at configuration
+  time, never silently normalised. A fixed-only rule set must sum to
+  the release amount exactly, per release.
+- Allocation is integer minor units end to end, using the
+  largest-remainder method: percent shares floor, then leftover cents
+  go one each to the largest fractional remainders, ties by priority
+  then declaration order. Lines always sum to exactly the release
+  amount, deterministically. `allocateSplitPayout(amountCents, rules)`
+  is the pure form; `waterfall.preview(amountCents)` previews under
+  the current rules.
+- Release-class dispatches routed through `waterfall.dispatch(...)`
+  (`RELEASE`, `PARTIAL_RELEASE`, `ARBITRATE_RELEASE`,
+  `ARBITRATE_SPLIT` on its creator leg) split independently per
+  release — each milestone tranche on its own — and accumulate into a
+  cumulative per-beneficiary report. The allocation is validated
+  before dispatch, so fixed fees above a tranche block the release by
+  name with the escrow untouched; an idempotent redelivery records no
+  second allocation. Refunds and expiry are never split.
+- With `cooldownMs` set, a beneficiary added by `replaceRules`, or one
+  whose destination changes (or is first set after opening), arms a
+  cooldown during which split releases are rejected by name — a new
+  payout destination cannot receive split funds the moment it appears.
+  Destinations supplied at opening are setup and exempt; the boundary
+  is exact. `settlementReport(deposit, opts)` attaches the cumulative
+  per-beneficiary lines as `splitPayouts`, `webhookPayload()` renders
+  one release's lines as a plain payload object, and every opening,
+  rule replacement, destination change, allocation, and blocked
+  release appends to a SHA-256 hash-chained audit log
+  (`verifySplitPayoutAuditLog`).
+
+```ts
+import { Escrow, openSplitPayout, allocateSplitPayout } from "./dist/src/index.js";
+
+const rules = [
+  { beneficiaryId: "platform", kind: "fixed", fixedCents: 1500, priority: 0 },
+  { beneficiaryId: "seller", kind: "percent", basisPoints: 9000, priority: 1 },
+  { beneficiaryId: "affiliate", kind: "percent", basisPoints: 1000, priority: 2 },
+];
+allocateSplitPayout(100_000, rules).lines.map((l) => [l.beneficiaryId, l.amountCents]);
+// [["platform", 1500], ["seller", 88650], ["affiliate", 9850]] — sums to 100000
+
+const T0 = Date.parse("2026-12-28T09:00:00.000Z");
+const iso = (ms) => new Date(ms).toISOString();
+const escrow = new Escrow("MKT-2026-118");
+escrow.dispatch("FUND", "order captured", 1000, { at: iso(T0 - 3600_000) });
+const waterfall = openSplitPayout(escrow, { rules, cooldownMs: 60_000, now: () => T0 });
+waterfall.dispatch("PARTIAL_RELEASE", "milestone 1", 400, { at: iso(T0 + 1000) });
+waterfall.report(T0 + 2000).beneficiaries.map((b) => [b.beneficiaryId, b.totalCents]);
+// [["platform", 1500], ["seller", 34650], ["affiliate", 3850]] — reconciled: true
+```
+
+| `SplitPayoutConfig` field | Meaning |
+| --- | --- |
+| `rules` | Fixed/percent split rules; percent shares sum to exactly 10000 bps. |
+| `cooldownMs` | New-beneficiary / destination-change cooldown in milliseconds. Default 0 (disabled). |
+| `destinations` | Initial payout destinations by beneficiary id; setup, cooldown-exempt. |
+| `now` | Clock override (epoch ms) read when a call omits its timestamp; defaults to `Date.now()`. |
+
+Honest limits: this is a single-process allocation overlay, not an
+on-chain split contract and not a payment processor — it computes and
+records who each cent belongs to; moving the money, and signing and
+delivering webhooks (`webhookPayload` is an unsigned plain object, not
+the signed `escrow.settled` payload), is the caller's transport. It
+only binds dispatches routed through the waterfall, so a caller holding
+the raw `Escrow` can still release unsplit; production use must route
+releases through it. Beneficiary ids and destinations are
+caller-asserted opaque strings stored verbatim — pass identifiers,
+never secrets. The waterfall is in-memory orchestration state, not
+part of the escrow snapshot: a caller persisting escrows across
+restarts must persist the audit log (or rebuild from it) itself, or a
+restart silently drops cumulative split totals and any active
+beneficiary cooldown.
+
 ## Reproducibility
 
-`npm test` runs 3786 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3808 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
