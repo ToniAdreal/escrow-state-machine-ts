@@ -212,3 +212,27 @@ export type {
   SplitSettlementReport,
   SplitSettlementReportOptions,
 } from "./splitPayout.js";
+export {
+  TaxWithholdingLedger,
+  openTaxWithholding,
+  calculateTaxWithholding,
+  verifyTaxWithholdingAuditLog,
+  TAX_WITHHOLDING_RELEASE_EVENTS,
+  MAX_PAYEE_ID_LENGTH,
+} from "./taxWithholding.js";
+export type {
+  PriorYtdTotals,
+  TaxSettlementReport,
+  TaxSettlementReportOptions,
+  TaxWithholdingAuditEntry,
+  TaxWithholdingAuditKind,
+  TaxWithholdingChangeOptions,
+  TaxWithholdingConfig,
+  TaxWithholdingRecord,
+  TaxWithholdingReport,
+  TaxWithholdingWebhookPayload,
+  TaxYtdTotals,
+  WithholdingCalculation,
+  WithholdingCalculationInput,
+  WithholdingReason,
+} from "./taxWithholding.js";

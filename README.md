@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3808 tests, all local
+npm test   # 3831 tests, all local
 ```
 
 ## Quickstart
@@ -5828,9 +5828,89 @@ restarts must persist the audit log (or rebuild from it) itself, or a
 restart silently drops cumulative split totals and any active
 beneficiary cooldown.
 
+## Payout tax withholding + YTD totals
+
+A release amount is gross. Platforms paying creators/sellers often
+must withhold a percentage for tax and track each payee's
+year-to-date gross and withheld totals for annual reporting.
+`openTaxWithholding(escrow, config)` is that layer (backlog #1914):
+
+- Caller-configured `rateBps` (0..10000) applied to the taxable
+  portion of each release in integer cents, rounded half-up in
+  BigInt arithmetic. Net is always `gross - withholding`.
+- `annualThresholdCents` is a per-tax-year exempt threshold: the
+  first that many gross cents each UTC calendar year are not taxed,
+  and a release crossing the threshold is taxed only on the portion
+  above it — landing exactly on the threshold withholds nothing.
+  YTD totals reset per year; prior years stay in the report, and
+  `priorYtd` seeds one year's totals at opening (migration, or
+  payouts made before the ledger existed).
+- `exempt` payees withhold nothing but still accumulate YTD gross,
+  so totals stay complete if exemption is revoked. Every record
+  names its reason: `withheld`, `below-threshold`, `exempt`,
+  `zero-rate`, or `zero-gross`. `calculateTaxWithholding(input)` is
+  the pure form; `ledger.preview(grossCents, atMs)` previews against
+  the current YTD position without recording.
+- Release-class dispatches routed through `ledger.dispatch(...)`
+  (`RELEASE`, `PARTIAL_RELEASE`, `ARBITRATE_RELEASE`,
+  `ARBITRATE_SPLIT` on its creator leg) are calculated before
+  dispatch and recorded only when the escrow appends history, so an
+  idempotent redelivery never double-counts YTD. Refunds and expiry
+  are never withheld. Rate and exemption changes
+  (`setRate` / `setExempt`) apply to subsequent releases only.
+  `settlementReport(deposit, opts)` attaches the report as
+  `taxWithholding`, `webhookPayload()` renders one release's
+  gross / taxable / withheld / net / YTD-after as a plain payload
+  object, and every opening, release, and change appends to a
+  SHA-256 hash-chained audit log (`verifyTaxWithholdingAuditLog`).
+
+```ts
+import { Escrow, openTaxWithholding, calculateTaxWithholding } from "./dist/src/index.js";
+
+calculateTaxWithholding({ grossCents: 50_000, rateBps: 2400,
+  annualThresholdCents: 60_000, ytdGrossBeforeCents: 40_000 });
+// taxableCents 30000 (only the excess over the threshold),
+// withholdingCents 7200, netCents 42800, reason "withheld"
+
+const T0 = Date.parse("2026-12-28T09:00:00.000Z");
+const iso = (ms) => new Date(ms).toISOString();
+const escrow = new Escrow("MKT-2026-119");
+escrow.dispatch("FUND", "order captured", 1000, { at: iso(T0 - 3600_000) });
+const ledger = openTaxWithholding(escrow, {
+  payeeId: "creator-7", rateBps: 2400,
+  annualThresholdCents: 60_000, now: () => T0,
+});
+ledger.dispatch("PARTIAL_RELEASE", "milestone 1", 900, { at: iso(T0 + 1000) });
+ledger.ytd(2026);
+// grossCents 90000, withholdingCents 7200, netCents 82800,
+// thresholdRemainingCents 0, effectiveRateBps 800
+```
+
+| `TaxWithholdingConfig` field | Meaning |
+| --- | --- |
+| `payeeId` | Caller-asserted payee identifier; never a tax id or secret. |
+| `rateBps` | Withholding rate in basis points, 0..10000 (2400 = 24%). |
+| `annualThresholdCents` | Per-tax-year exempt threshold in cents. Default 0. |
+| `exempt` | Withhold nothing, still track YTD. Default false. |
+| `priorYtd` | Seed one tax year's gross / withheld / release count. |
+| `now` | Clock override (epoch ms); defaults to `Date.now()`. |
+
+Honest limits: this computes arithmetic on a caller-configured rate
+and threshold — it is not tax advice, does not determine which rate
+or threshold any jurisdiction requires, does not validate taxpayer
+identity or exemption eligibility, and does not remit withheld
+amounts or file annual reports; the caller owns compliance,
+remittance, and forms. Refunds/chargebacks after a release do not
+retroactively reduce YTD here. It only binds dispatches routed
+through the ledger, so a caller holding the raw `Escrow` can still
+release gross. The ledger is in-memory orchestration state, not part
+of the escrow snapshot: persist the audit log (or YTD totals) across
+restarts, or a restart silently restarts YTD at zero and the
+threshold would be granted twice.
+
 ## Reproducibility
 
-`npm test` runs 3808 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3831 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
