@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3831 tests, all local
+npm test   # 3842 tests, all local
 ```
 
 ## Quickstart
@@ -5908,9 +5908,61 @@ of the escrow snapshot: persist the audit log (or YTD totals) across
 restarts, or a restart silently restarts YTD at zero and the
 threshold would be granted twice.
 
+## Multi-currency payout FX conversion
+
+An escrow settles in one currency but often pays out in another.
+`createFxQuote` / `convertFxPayout` are that conversion layer
+(backlog #1924):
+
+- A quote is caller-injected and expiring: currency pair, a
+  fixed-point mid rate as an exact rational
+  (`rateNumerator / rateDenominator`, USD->JPY 149.85 is
+  14985/100), a `spreadBps` margin, and `expiresAtMs`.
+  Converting at or after expiry fails closed with
+  `FxQuoteExpiredError` (`code: "FX_QUOTE_EXPIRED"`) — a stale
+  quote never settles at the old price.
+- Conversion works in integer minor units on both sides,
+  scaling by each currency's ISO 4217 exponent (JPY/KRW 0,
+  most currencies 2, KWD/BHD/OMR 3; unlisted currencies need an
+  explicit exponent override) and rounding half-up in BigInt
+  arithmetic. It returns three reconciling target-currency
+  lines: `grossMinorUnits` (mid-rate), `spreadMinorUnits`
+  (margin), `netMinorUnits` (beneficiary receives), with
+  `gross === spread + net` always and net pinned as
+  `roundHalfUp(gross * (10000 - spreadBps) / 10000)`, so the
+  spread recomputes exactly from gross + spreadBps.
+- Composition with split payouts is pinned: split first, then
+  convert each beneficiary leg. `convertSplitPayoutFx` takes a
+  split allocation plus one quote per beneficiary (a missing
+  quote fails closed, named) and totals per target currency —
+  different currencies are never summed together.
+  `buildFxPayoutReport` aggregates conversions per pair for
+  settlement reporting, and `fxWebhookPayload` renders one
+  conversion (quote id, rate, spread, three lines) as a plain
+  payload object.
+
+```ts
+import { createFxQuote, convertFxPayout } from "./dist/src/index.js";
+
+const quote = createFxQuote({
+  quoteId: "fx-usd-jpy-1", fromCurrency: "USD", toCurrency: "JPY",
+  rateNumerator: 14985, rateDenominator: 100, // 149.85 JPY/USD
+  spreadBps: 50, expiresAtMs: Date.now() + 60_000,
+});
+convertFxPayout(quote, 10_000); // $100.00
+// grossMinorUnits 14985, spreadMinorUnits 75, netMinorUnits 14910
+```
+
+Honest limits: the rate is a caller-injected quote, not a market
+data feed — this does not fetch or guarantee any exchange rate,
+execute a currency trade, or move money, and it does not handle
+FX regulation, capital controls, or tax on FX gains. Persisting
+or single-use enforcement of a quote id is the caller's job.
+
 ## Reproducibility
 
-`npm test` runs 3831 tests, including the portfolio's exact fee numbers as a
+
+`npm test` runs 3842 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

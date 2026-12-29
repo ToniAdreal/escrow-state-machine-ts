@@ -236,3 +236,26 @@ export type {
   WithholdingCalculationInput,
   WithholdingReason,
 } from "./taxWithholding.js";
+export {
+  createFxQuote,
+  convertFxPayout,
+  convertSplitPayoutFx,
+  buildFxPayoutReport,
+  fxWebhookPayload,
+  currencyExponent,
+  FxQuoteExpiredError,
+  CURRENCY_EXPONENTS,
+  MAX_FX_QUOTE_ID_LENGTH,
+} from "./fxPayout.js";
+export type {
+  FxConversion,
+  FxConversionOptions,
+  FxCurrencyTotals,
+  FxPairTotals,
+  FxPayoutReport,
+  FxQuote,
+  FxQuoteInput,
+  FxSplitLine,
+  FxSplitPayout,
+  FxWebhookPayload,
+} from "./fxPayout.js";
