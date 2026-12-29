@@ -259,3 +259,28 @@ export type {
   FxSplitPayout,
   FxWebhookPayload,
 } from "./fxPayout.js";
+export {
+  PayoutBatchLedger,
+  openPayoutBatchLedger,
+  payoutFromFxConversion,
+  verifyBatchFile,
+  DuplicatePayoutBatchError,
+  BANK_RETURN_REASONS,
+  MAX_PAYOUT_BATCH_ID_LENGTH,
+  MAX_BENEFICIARY_REF_LENGTH,
+  DEFAULT_MAX_BATCH_ITEMS,
+} from "./payoutBatch.js";
+export type {
+  AssembleBatchInput,
+  BankReturnEntry,
+  BankReturnReconciliation,
+  BatchablePayout,
+  BatchedPayout,
+  BatchedPayoutStatus,
+  BatchControlTotals,
+  PayoutBatch,
+  PayoutBatchConfig,
+  PayoutBatchHistoryEntry,
+  RenderedBatchFile,
+  VerifiedBatchFile,
+} from "./payoutBatch.js";

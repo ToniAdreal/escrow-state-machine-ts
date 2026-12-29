@@ -16,7 +16,7 @@ Node.js ≥ 20.
 ```bash
 npm install
 npm run build
-npm test   # 3842 tests, all local
+npm test   # 3851 tests, all local
 ```
 
 ## Quickstart
@@ -5959,10 +5959,83 @@ execute a currency trade, or move money, and it does not handle
 FX regulation, capital controls, or tax on FX gains. Persisting
 or single-use enforcement of a quote id is the caller's job.
 
+## Bank payout batch files
+
+Released payouts reach a bank in a batch file, and the bank
+answers per item. `openPayoutBatchLedger` is that layer
+(backlog #1934):
+
+- `assembleBatch` groups released payouts into one batch. A
+  payout already batched or already accepted can never be
+  selected again: re-selection fails closed with
+  `DuplicatePayoutBatchError` (`code:
+  "DUPLICATE_PAYOUT_BATCH"`) naming the payout and the batch
+  that holds it, the duplicate-payment guard. Single-currency
+  batches, released-only selection, and batch size/total
+  limits are likewise fail-closed and named, and a refused
+  batch leaves the ledger untouched.
+- `renderBatchFile` renders a deterministic delimited file:
+  a header line, one detail line per payout in payout-id
+  order, and a trailer carrying the control totals (item
+  count, total minor units) plus a SHA-256 checksum over the
+  header and detail lines. `verifyBatchFile` re-parses a file
+  and recomputes every control total and the checksum, so a
+  tampered amount, a dropped line, or a forged trailer is a
+  named refusal.
+- `reconcileBankReturns` writes the bank's per-item answer
+  back: `accepted` is terminal, `returned` carries a return
+  reason code mapped to a named reason (unknown codes fail
+  closed), and payouts the bank has not answered stay listed
+  as pending. A returned payout may re-batch, only into a
+  new batch, with the return and re-batch kept in its
+  history trail.
+- Composition order is pinned: split first, convert each leg
+  (FX above), then batch the converted net.
+  `payoutFromFxConversion` builds a batchable payout from a
+  conversion's `netMinorUnits` in the target currency; gross
+  and spread never enter a batch file. Beneficiary data is
+  minimized by construction: payouts carry only an opaque
+  `beneficiaryRef`, never account numbers or names.
+
+```ts
+import { openPayoutBatchLedger, verifyBatchFile } from "./dist/src/index.js";
+
+const ledger = openPayoutBatchLedger();
+ledger.assembleBatch({
+  batchId: "batch-2026-12-29-a", currency: "USD",
+  payouts: [
+    { payoutId: "pay-1", beneficiaryRef: "ben-pay-1",
+      amountMinorUnits: 10_000, currency: "USD", status: "released" },
+    { payoutId: "pay-2", beneficiaryRef: "ben-pay-2",
+      amountMinorUnits: 7_500, currency: "USD", status: "released" },
+  ],
+});
+const file = ledger.renderBatchFile("batch-2026-12-29-a");
+// HDR|batch-2026-12-29-a|USD|<iso>|2|17500
+// DTL|1|pay-1|ben-pay-1|10000|USD
+// DTL|2|pay-2|ben-pay-2|7500|USD
+// TRL|batch-2026-12-29-a|2|17500|<sha256>
+verifyBatchFile(file.content).controlTotals; // { itemCount: 2, totalMinorUnits: 17500 }
+ledger.reconcileBankReturns("batch-2026-12-29-a", [
+  { payoutId: "pay-1", outcome: "accepted" },
+  { payoutId: "pay-2", outcome: "returned", returnCode: "AC04" }, // account closed
+]);
+```
+
+Honest limits: the file format is a generic delimited sample
+defined here, not NACHA, SEPA pain.001, or any bank's
+proprietary specification, and the return codes are a small
+illustrative subset, not a complete bank code table. This
+does not transmit files to a bank or move money; the caller
+owns delivery, bank enrollment, and confirming the real
+format and codes with their bank. The ledger is in-memory:
+persist batch and payout history across restarts, or a
+restart forgets what was already batched.
+
 ## Reproducibility
 
 
-`npm test` runs 3842 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3851 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
