@@ -229,7 +229,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
         escrow.dispatch("ARBITRATE_SPLIT", undefined, 10630, {
           split: SPLIT_70_30,
         }),
-      /amount is only accepted on FUND and PARTIAL_RELEASE, not on ARBITRATE_SPLIT/,
+      /amount is only accepted on FUND, PARTIAL_RELEASE and PARTIAL_REFUND, not on ARBITRATE_SPLIT/,
     );
 
     assert.equal(escrow.history.length, 2);
@@ -397,7 +397,7 @@ describe("ARBITRATE_SPLIT dispatch (backlog #1449)", () => {
           split: SPLIT_70_30,
           refundRef: "refund-1",
         }),
-      /refundRef is only accepted on ARBITRATE_REFUND, not on ARBITRATE_SPLIT/,
+      /refundRef is only accepted on ARBITRATE_REFUND and PARTIAL_REFUND, not on ARBITRATE_SPLIT/,
     );
 
     assert.equal(escrow.history.length, 2);

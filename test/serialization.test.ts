@@ -169,7 +169,7 @@ test("fromJSON: rejects a catalog of corrupted snapshots with clear errors", () 
         s.history[1].amount = 5;
         Escrow.fromJSON(s);
       },
-      /amount only allowed on FUND and PARTIAL_RELEASE entries/,
+      /amount only allowed on FUND, PARTIAL_RELEASE and PARTIAL_REFUND entries/,
     ],
     [
       "negative amount on FUND",

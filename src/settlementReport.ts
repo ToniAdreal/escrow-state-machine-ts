@@ -562,6 +562,49 @@ export function releasedAmountFromHistory(
 }
 
 /**
+ * Sum of all PARTIAL_REFUND amounts in the audit history — the total
+ * returned to the sponsor in refund tranches so far (backlog #1944).
+ * The refund-side mirror of {@link releasedAmountFromHistory}, same
+ * shape and same strictness: no PARTIAL_REFUND event at all reads 0,
+ * a PARTIAL_REFUND entry recorded without an amount throws
+ * `settlement requires a PARTIAL_REFUND amount` instead of letting an
+ * uncorroborated refund silently understate the returned total.
+ * Dispatch always records an amount on PARTIAL_REFUND, so a live
+ * escrow never hits that throw — it guards hand-built or legacy
+ * histories. The still-locked balance is the deposit minus released
+ * tranches minus refunded tranches (see
+ * {@link lockedBalanceFromHistory}); terminal settlement branches net
+ * this total the same way they net prior partial releases, so money
+ * already returned in tranches is never refunded or released twice.
+ *
+ * `escrowId` label and fail-fast history check mirror
+ * {@link releasedAmountFromHistory} exactly.
+ */
+export function refundedAmountFromHistory(
+  history: readonly EscrowHistoryEntry[],
+  escrowId?: string,
+): number {
+  assertBatchArray("refundedAmountFromHistory", "history", history);
+  const label = escrowId ?? "escrow";
+  if (escrowId !== undefined) {
+    assertSettlementEscrowId(escrowId, "cannot read settlement amount");
+  }
+  let total = 0;
+  let hasRefund = false;
+  for (const entry of history) {
+    if (entry.event !== "PARTIAL_REFUND") continue;
+    hasRefund = true;
+    if (entry.amount === undefined) {
+      throw new Error(
+        `settlement requires a PARTIAL_REFUND amount for ${label}: a PARTIAL_REFUND event was recorded without an amount`,
+      );
+    }
+    total += entry.amount;
+  }
+  return hasRefund ? total : 0;
+}
+
+/**
  * Audit events after which no funds remain locked: a terminal
  * settlement (full release, arbitrated release / refund / split) or
  * an expiry moves every still-locked dollar out of the escrow, so a
@@ -639,7 +682,8 @@ export function lockedBalanceFromHistory(
     return 0;
   }
   const released = releasedAmountFromHistory(history, escrowId);
-  return round2(deposit - released);
+  const refunded = refundedAmountFromHistory(history, escrowId);
+  return round2(deposit - released - refunded);
 }
 
 /**
@@ -661,9 +705,15 @@ export interface SettlementPosition {
    */
   released: number;
   /**
-   * Still-locked remainder: the deposit minus every released
-   * tranche, or 0 once a terminal settlement event has landed
-   * (see {@link lockedBalanceFromHistory}).
+   * Total returned to the sponsor in PARTIAL_REFUND tranches so far
+   * (backlog #1944). Before any terminal event the identity is
+   * funded = released + refunded + locked.
+   */
+  refunded: number;
+  /**
+   * Still-locked remainder: the deposit minus every released and
+   * refunded tranche, or 0 once a terminal settlement event has
+   * landed (see {@link lockedBalanceFromHistory}).
    */
   locked: number;
 }
@@ -719,6 +769,7 @@ export function settlementPosition(escrow: Escrow): SettlementPosition {
   return {
     funded: depositAmountFromHistory(history, escrow.id),
     released: releasedAmountFromHistory(history, escrow.id),
+    refunded: refundedAmountFromHistory(history, escrow.id),
     locked: lockedBalanceFromHistory(history, escrow.id),
   };
 }
@@ -815,7 +866,8 @@ function releasedForEscrow(escrow: Escrow): number {
     last?.event === "ARBITRATE_SPLIT"
   ) {
     const deposit = depositAmountFromHistory(history, escrow.id);
-    const remaining = round2(deposit - tranches);
+    const refunded = refundedAmountFromHistory(history, escrow.id);
+    const remaining = round2(deposit - tranches - refunded);
     if (!Number.isFinite(remaining) || remaining < 0) {
       throw new Error(
         `cannot compute released total for ${escrow.id}: partial releases total ${tranches} but the deposit is ${deposit} (the released total must not exceed the deposit)`,
@@ -859,9 +911,10 @@ function releasedForEscrow(escrow: Escrow): number {
       return round2(tranches + split.creatorCents / 100);
     }
     // Terminal release moves the whole still-locked remainder out, so
-    // the released total is the full deposit — tranches plus
+    // the released total is the deposit net of any partial-refund
+    // tranches already returned to the sponsor — tranches plus
     // remainder — not the tranches alone.
-    return deposit;
+    return round2(deposit - refunded);
   }
   // ARBITRATE_REFUND / EXPIRE return the remainder to the sponsor, so
   // only the tranches already paid out count as released. A
@@ -1523,6 +1576,11 @@ export function buildSettlementReport(
     // supplied it is split into the tranches' net + pro-fee +
     // credits (backlog #1421), exactly like the REFUNDED branch.
     const releasedTotal = releasedAmountFromHistory(history, escrowId);
+    // Partial-refund tranches (backlog #1944) net the same way:
+    // money already returned to the sponsor is not still locked,
+    // so every remainder below subtracts it and the sponsor row
+    // carries it as inflow already received.
+    const refundedTotal = refundedAmountFromHistory(history, escrowId);
     const priorAmounts: number[] = [];
     for (const entry of history) {
       if (entry.event !== "PARTIAL_RELEASE") continue;
@@ -1545,7 +1603,7 @@ export function buildSettlementReport(
             escrowId,
           )
         : undefined;
-    const remaining = round2(depositAmount - releasedTotal);
+    const remaining = round2(depositAmount - releasedTotal - refundedTotal);
     if (!Number.isFinite(remaining) || remaining < 0) {
       throw new Error(
         `cannot build settlement report for ${escrowId}: partial releases total ${releasedTotal} but the deposit is ${depositAmount} (the released total must not exceed the deposit)`,
@@ -1618,7 +1676,11 @@ export function buildSettlementReport(
     // prior tranches' conservation (net + fee + credits = released
     // per tranche).
     const parties = [
-      ledger("sponsor", split.sponsorCents / 100, depositAmount),
+      ledger(
+        "sponsor",
+        round2(split.sponsorCents / 100 + refundedTotal),
+        depositAmount,
+      ),
       ledger(
         "creator",
         round2(
@@ -1707,6 +1769,11 @@ export function buildSettlementReport(
     // every tranche at the locked balance) fails closed instead of
     // settling a negative remainder.
     const releasedTotal = releasedAmountFromHistory(history, escrowId);
+    // Partial-refund tranches (backlog #1944) net the same way:
+    // money already returned to the sponsor is not still locked,
+    // so every remainder below subtracts it and the sponsor row
+    // carries it as inflow already received.
+    const refundedTotal = refundedAmountFromHistory(history, escrowId);
     const priorAmounts: number[] = [];
     for (const entry of history) {
       if (entry.event !== "PARTIAL_RELEASE") continue;
@@ -1720,7 +1787,7 @@ export function buildSettlementReport(
       }
       priorAmounts.push(entry.amount);
     }
-    const remaining = round2(depositAmount - releasedTotal);
+    const remaining = round2(depositAmount - releasedTotal - refundedTotal);
     if (!Number.isFinite(remaining) || remaining < 0) {
       throw new Error(
         `cannot build settlement report for ${escrowId}: partial releases total ${releasedTotal} but the deposit is ${depositAmount} (the released total must not exceed the deposit)`,
@@ -1745,7 +1812,7 @@ export function buildSettlementReport(
     const settlement =
       priorAmounts.length === 0
         ? settleRelease({
-            gross: depositAmount,
+            gross: round2(depositAmount - refundedTotal),
             proFeeBps: inputs.settlement.proFeeBps,
             referralCredits: inputs.settlement.referralCredits,
           })
@@ -1758,13 +1825,13 @@ export function buildSettlementReport(
               // below does) — the lifetime totals are the same either
               // way, since the report only carries totals.
               const remainderSlice = settlePartialRelease({
-                gross: depositAmount,
+                gross: round2(depositAmount - refundedTotal),
                 released: remaining,
                 proFeeBps: inputs.settlement.proFeeBps,
                 referralCredits: inputs.settlement.referralCredits,
               });
               return {
-                gross: depositAmount,
+                gross: round2(depositAmount - refundedTotal),
                 proFee: round2(prior.totalProFee + remainderSlice.proFee),
                 referralCredits: round2(
                   prior.totalReferralCredits + remainderSlice.referralCredits,
@@ -1774,13 +1841,13 @@ export function buildSettlementReport(
             })()
           : (() => {
               const batch = settlePartialReleases({
-                gross: depositAmount,
+                gross: round2(depositAmount - refundedTotal),
                 releases: [...priorAmounts, remaining],
                 proFeeBps: inputs.settlement.proFeeBps,
                 referralCredits: inputs.settlement.referralCredits,
               });
               return {
-                gross: depositAmount,
+                gross: round2(depositAmount - refundedTotal),
                 proFee: batch.totalProFee,
                 referralCredits: batch.totalReferralCredits,
                 net: batch.totalNet,
@@ -1817,7 +1884,9 @@ export function buildSettlementReport(
       );
     }
     const parties = [
-      ledger("sponsor", 0, depositAmount),
+      // Sponsor inflow is the partial-refund total already returned
+      // (0 when no refund tranche exists, the previous figure).
+      ledger("sponsor", refundedTotal, depositAmount),
       ledger("creator", settlement.net, 0),
       ledger("platform", settlement.proFee, 0),
       ledger("referrer", settlement.referralCredits, 0),
@@ -1910,6 +1979,11 @@ export function buildSettlementReport(
     // refunding a negative remainder. With no prior tranche the figures
     // below are the previous ones exactly.
     const releasedTotal = releasedAmountFromHistory(history, escrowId);
+    // Partial-refund tranches (backlog #1944) net the same way:
+    // money already returned to the sponsor is not still locked,
+    // so every remainder below subtracts it and the sponsor row
+    // carries it as inflow already received.
+    const refundedTotal = refundedAmountFromHistory(history, escrowId);
     // Per-tranche actuals (backlog #1421): read the tranche list and,
     // when the caller supplied the prior splits, settle them at their
     // recorded rates — checked here, before the no-tranche early return
@@ -1940,6 +2014,13 @@ export function buildSettlementReport(
             escrowId,
           )
         : undefined;
+    if (round2(depositAmount - releasedTotal - refundedTotal) < 0) {
+      throw new Error(
+        refundedTotal === 0
+          ? `cannot build settlement report for ${escrowId}: partial releases total ${releasedTotal} but the deposit is ${depositAmount} (the released total must not exceed the deposit)`
+          : `cannot build settlement report for ${escrowId}: partial releases and refunds total ${round2(releasedTotal + refundedTotal)} but the deposit is ${depositAmount} (the released and refunded totals must not exceed the deposit)`,
+      );
+    }
     if (releasedTotal === 0) {
       const parties = [
         ledger("sponsor", depositAmount, depositAmount),
@@ -1959,7 +2040,7 @@ export function buildSettlementReport(
         balanced: true,
       };
     }
-    const remaining = round2(depositAmount - releasedTotal);
+    const remaining = round2(depositAmount - releasedTotal - refundedTotal);
     if (!Number.isFinite(remaining) || remaining < 0) {
       throw new Error(
         `cannot build settlement report for ${escrowId}: partial releases total ${releasedTotal} but the deposit is ${depositAmount} (the released total must not exceed the deposit)`,
@@ -1971,7 +2052,9 @@ export function buildSettlementReport(
     // with the fee folded in. Without them the folded figures below
     // are the previous ones exactly (see the comment above).
     const parties = [
-      ledger("sponsor", remaining, depositAmount),
+      // Sponsor inflow: terminal remainder plus partial-refund
+      // tranches already returned.
+      ledger("sponsor", round2(remaining + refundedTotal), depositAmount),
       ledger("creator", prior ? prior.totalNet : releasedTotal, 0),
       ledger("platform", prior ? prior.totalProFee : 0, 0),
       ledger("referrer", prior ? prior.totalReferralCredits : 0, 0),
@@ -2022,8 +2105,9 @@ export function buildSettlementReport(
     // terminal branches rely on) and fail closed on a cumulative
     // over-release with the terminal branches' wording.
     const priorReleased = releasedAmountFromHistory(history, escrowId);
+    const priorRefunded = refundedAmountFromHistory(history, escrowId);
     const cumulativeReleased = round2(
-      priorReleased + inputs.partialRelease.released,
+      priorReleased + priorRefunded + inputs.partialRelease.released,
     );
     if (
       !Number.isFinite(cumulativeReleased) ||
@@ -2050,7 +2134,10 @@ export function buildSettlementReport(
     // the report's top-level `remaining`, the sponsor's inflow) take
     // this one figure, so they cannot drift apart.
     const remaining = round2(
-      depositAmount - priorReleased - inputs.partialRelease.released,
+      depositAmount -
+        priorReleased -
+        priorRefunded -
+        inputs.partialRelease.released,
     );
     if (!Number.isFinite(remaining)) {
       throw new Error(

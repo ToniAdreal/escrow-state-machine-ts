@@ -227,6 +227,7 @@ test("transition table and allowedEvents list PARTIAL_RELEASE on both legal stat
   assert.deepEqual(allowedEvents("FUNDED"), [
     "FUND",
     "PARTIAL_RELEASE",
+    "PARTIAL_REFUND",
     "SUBMIT_MILESTONE",
     "DISPUTE",
     "EXPIRE",
@@ -247,12 +248,12 @@ test("an amount on any other event is still rejected with the updated message", 
   const e = new Escrow("pr-15");
   assert.throws(
     () => e.dispatch("RELEASE", undefined, 100),
-    /amount is only accepted on FUND and PARTIAL_RELEASE, not on RELEASE/,
+    /amount is only accepted on FUND, PARTIAL_RELEASE and PARTIAL_REFUND, not on RELEASE/,
   );
   e.dispatch("FUND");
   assert.throws(
     () => e.dispatch("SUBMIT_MILESTONE", undefined, 100),
-    /amount is only accepted on FUND and PARTIAL_RELEASE/,
+    /amount is only accepted on FUND, PARTIAL_RELEASE and PARTIAL_REFUND/,
   );
   assert.equal(e.history.length, 1);
 });

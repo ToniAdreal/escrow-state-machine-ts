@@ -72,12 +72,12 @@ test("amount is rejected on any event other than FUND and PARTIAL_RELEASE", () =
   const e = new Escrow("cmp-input-005");
   assert.throws(
     () => e.dispatch("RELEASE", undefined, 100),
-    /amount is only accepted on FUND and PARTIAL_RELEASE, not on RELEASE/,
+    /amount is only accepted on FUND, PARTIAL_RELEASE and PARTIAL_REFUND, not on RELEASE/,
   );
   e.dispatch("FUND");
   assert.throws(
     () => e.dispatch("SUBMIT_MILESTONE", undefined, 100),
-    /amount is only accepted on FUND and PARTIAL_RELEASE/,
+    /amount is only accepted on FUND, PARTIAL_RELEASE and PARTIAL_REFUND/,
   );
   assert.equal(e.state, "FUNDED");
   assert.equal(e.history.length, 1);
@@ -91,6 +91,6 @@ test("amount check fires before transition check for non-FUND events", () => {
   // first, not the invalid-transition rule.
   assert.throws(
     () => e.dispatch("RELEASE", undefined, 500),
-    /amount is only accepted on FUND and PARTIAL_RELEASE, not on RELEASE/,
+    /amount is only accepted on FUND, PARTIAL_RELEASE and PARTIAL_REFUND, not on RELEASE/,
   );
 });

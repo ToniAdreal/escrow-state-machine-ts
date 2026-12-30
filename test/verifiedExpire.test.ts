@@ -195,7 +195,7 @@ describe("VERIFIED overdue escrows expire (backlog #1422)", () => {
 
   it("the transition table and diagram carry the new edge", () => {
     const edges = transitionTable();
-    assert.equal(edges.length, 18);
+    assert.equal(edges.length, 19);
     assert.deepEqual(
       edges.find((e) => e.from === "VERIFIED" && e.event === "EXPIRE"),
       { from: "VERIFIED", event: "EXPIRE", to: "EXPIRED" },

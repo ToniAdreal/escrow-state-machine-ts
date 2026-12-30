@@ -4800,7 +4800,7 @@ test("demo shows the allowed-events listing: every state's events match the hand
     { state: "CREATED", events: ["FUND", "EXPIRE"] },
     {
       state: "FUNDED",
-      events: ["FUND", "PARTIAL_RELEASE", "SUBMIT_MILESTONE", "DISPUTE", "EXPIRE"],
+      events: ["FUND", "PARTIAL_RELEASE", "PARTIAL_REFUND", "SUBMIT_MILESTONE", "DISPUTE", "EXPIRE"],
     },
     {
       state: "MILESTONE_SUBMITTED",
@@ -6081,7 +6081,7 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
   );
   assert.ok(
     out.includes(
-      "  stateDiagram(): 25 lines, 18 edges (generated from transitionTable() — the Mermaid block the README embeds verbatim)",
+      "  stateDiagram(): 26 lines, 19 edges (generated from transitionTable() — the Mermaid block the README embeds verbatim)",
     ),
   );
   assert.ok(out.includes("  initial transition (line 3): [*] --> CREATED"));
@@ -6090,7 +6090,7 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
   );
   assert.ok(
     out.includes(
-      "  last edge (line 21): DISPUTED --> RELEASED : ARBITRATE_SPLIT",
+      "  last edge (line 22): DISPUTED --> RELEASED : ARBITRATE_SPLIT",
     ),
   );
   assert.ok(out.includes("  last line: ```"));
@@ -6196,12 +6196,12 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
   );
   assert.ok(
     out.includes(
-      "  transitionTableJson(): 1499 bytes, 18 edges (canonical JSON — the machine-readable form of the same table stateDiagram() renders for humans, byte-identical to the committed transition-table snapshot)",
+      "  transitionTableJson(): 1580 bytes, 19 edges (canonical JSON — the machine-readable form of the same table stateDiagram() renders for humans, byte-identical to the committed transition-table snapshot)",
     ),
   );
   assert.ok(
     out.includes(
-      "  parsed back: 18 edges, every (from, event, to) triple matches transitionTable() edge for edge",
+      "  parsed back: 19 edges, every (from, event, to) triple matches transitionTable() edge for edge",
     ),
   );
   assert.ok(out.includes("  first edge: CREATED --FUND--> FUNDED"));
@@ -6771,21 +6771,21 @@ test("compiled demo script exits 0 and prints the chain, history, report, and we
   // terminal non-additivity.
   assert.match(
     out,
-    /Settlement position \(settlementPosition: the funded \/ released \/ locked triple for one escrow\):/,
+    /Settlement position \(settlementPosition: the funded \/ released \/ refunded \/ locked figures for one escrow\):/,
   );
   assert.ok(
     out.includes(
-      `  funded (${DEMO_SETTLEMENT_POSITION_FUNDED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} at ${DEMO_SETTLEMENT_POSITION_FUND_AT} -> FUNDED, settlementPosition -> { funded: 10630, released: 0, locked: 10630 } (nothing released yet, so funded = released + locked)`,
+      `  funded (${DEMO_SETTLEMENT_POSITION_FUNDED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} at ${DEMO_SETTLEMENT_POSITION_FUND_AT} -> FUNDED, settlementPosition -> { funded: 10630, released: 0, refunded: 0, locked: 10630 } (nothing released yet, so funded = released + refunded + locked)`,
     ),
   );
   assert.ok(
     out.includes(
-      `  partially released (${DEMO_SETTLEMENT_POSITION_PARTIAL_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT}, then PARTIAL_RELEASE ${DEMO_SETTLEMENT_POSITION_PARTIAL_AMOUNT} at ${DEMO_SETTLEMENT_POSITION_PARTIAL_AT} -> still FUNDED, settlementPosition -> { funded: 10630, released: 4000, locked: 6630 } (before any terminal event the triple adds up)`,
+      `  partially released (${DEMO_SETTLEMENT_POSITION_PARTIAL_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT}, then PARTIAL_RELEASE ${DEMO_SETTLEMENT_POSITION_PARTIAL_AMOUNT} at ${DEMO_SETTLEMENT_POSITION_PARTIAL_AT} -> still FUNDED, settlementPosition -> { funded: 10630, released: 4000, refunded: 0, locked: 6630 } (before any terminal event the figures add up)`,
     ),
   );
   assert.ok(
     out.includes(
-      `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: 10630, released: 0, locked: 0 } (the terminal leg is not a tranche, so after settlement the triple does not add up — read locked, not funded - released)`,
+      `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND ${DEMO_SETTLEMENT_POSITION_FUND_AMOUNT} -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: 10630, released: 0, refunded: 0, locked: 0 } (the terminal leg is not a tranche, so after settlement the figures do not add up — read locked, not funded - released)`,
     ),
   );
   // NDJSON transport tail: the closing segment ships the
@@ -6889,6 +6889,7 @@ test("demo shows the state diagram generation segment in-process: the generated 
     "    CREATED --> EXPIRED : EXPIRE",
     "    FUNDED --> FUNDED : FUND",
     "    FUNDED --> FUNDED : PARTIAL_RELEASE",
+    "    FUNDED --> FUNDED : PARTIAL_REFUND",
     "    FUNDED --> MILESTONE_SUBMITTED : SUBMIT_MILESTONE",
     "    FUNDED --> DISPUTED : DISPUTE",
     "    FUNDED --> EXPIRED : EXPIRE",
@@ -6914,7 +6915,7 @@ test("demo shows the state diagram generation segment in-process: the generated 
   // count equals the transition table's edge count.
   assert.equal(stateDiagramText.split("\n")[0], "```mermaid");
   assert.ok(stateDiagramText.includes("stateDiagram-v2"));
-  assert.equal(stateDiagramEdgeCount, 18);
+  assert.equal(stateDiagramEdgeCount, 19);
   assert.equal(stateDiagramEdgeCount, transitionTable().length);
   // Cross-check against the library generator itself — the demo
   // segment is not self-certifying.
@@ -6935,13 +6936,13 @@ test("demo shows the state diagram generation segment in-process: the generated 
     "state-diagram segment must follow the overdue-judgement segment",
   );
   for (const line of [
-    "  stateDiagram(): 25 lines, 18 edges (generated from transitionTable() — the Mermaid block the README embeds verbatim)",
+    "  stateDiagram(): 26 lines, 19 edges (generated from transitionTable() — the Mermaid block the README embeds verbatim)",
     "  first line: ```mermaid",
     "  second line: stateDiagram-v2",
     "  initial transition (line 3): [*] --> CREATED",
     "  first edge (line 4): CREATED --> FUNDED : FUND",
-    "  last edge (line 21): DISPUTED --> RELEASED : ARBITRATE_SPLIT",
-    "  terminal lines (lines 22-24): RELEASED --> [*], REFUNDED --> [*], EXPIRED --> [*]",
+    "  last edge (line 22): DISPUTED --> RELEASED : ARBITRATE_SPLIT",
+    "  terminal lines (lines 23-25): RELEASED --> [*], REFUNDED --> [*], EXPIRED --> [*]",
   ]) {
     assert.ok(text.includes(line), `missing diagram line: ${line}`);
   }
@@ -7425,11 +7426,11 @@ test("demo shows the machine-readable transition table: transitionTableJson pars
   // snapshot test/__snapshots__/transitionTable.snapshot.json,
   // never derived by calling transitionTableJson to produce
   // them. test/transitionSnapshot.test.ts and the diagram
-  // tests pin the same table independently: 18 edges, the
+  // tests pin the same table independently: 19 edges, the
   // first CREATED --FUND--> FUNDED, the last
   // DISPUTED --ARBITRATE_SPLIT--> RELEASED.
-  assert.equal(DEMO_TRANSITION_TABLE_EDGE_COUNT, 18);
-  assert.equal(DEMO_TRANSITION_TABLE_JSON_BYTES, 1499);
+  assert.equal(DEMO_TRANSITION_TABLE_EDGE_COUNT, 19);
+  assert.equal(DEMO_TRANSITION_TABLE_JSON_BYTES, 1580);
   assert.equal(transitionTableEdgeCount, DEMO_TRANSITION_TABLE_EDGE_COUNT);
   assert.equal(transitionTableJsonBytes, DEMO_TRANSITION_TABLE_JSON_BYTES);
   assert.equal(
@@ -7485,8 +7486,8 @@ test("demo shows the machine-readable transition table: transitionTableJson pars
     "money-guard segment must follow the machine-readable transition-table segment",
   );
   for (const line of [
-    "  transitionTableJson(): 1499 bytes, 18 edges (canonical JSON — the machine-readable form of the same table stateDiagram() renders for humans, byte-identical to the committed transition-table snapshot)",
-    "  parsed back: 18 edges, every (from, event, to) triple matches transitionTable() edge for edge",
+    "  transitionTableJson(): 1580 bytes, 19 edges (canonical JSON — the machine-readable form of the same table stateDiagram() renders for humans, byte-identical to the committed transition-table snapshot)",
+    "  parsed back: 19 edges, every (from, event, to) triple matches transitionTable() edge for edge",
     "  first edge: CREATED --FUND--> FUNDED",
     "  last edge: DISPUTED --ARBITRATE_SPLIT--> RELEASED",
   ]) {
@@ -14405,7 +14406,7 @@ test("demo event-level RBAC segment is deterministic: two runs print byte-identi
   const header =
     "Event-level RBAC (rolePolicy gates covered events to the listed actors):";
   const positionHeader =
-    "Settlement position (settlementPosition: the funded / released / locked triple for one escrow):";
+    "Settlement position (settlementPosition: the funded / released / refunded / locked figures for one escrow):";
   // The RBAC section is followed by the settlement-position
   // section, so it runs from the blank line before its header
   // to the blank line before that header.
@@ -14473,6 +14474,7 @@ test("demo shows the settlement-position segment in-process: funded, partially-r
   assert.deepEqual(settlementPositionFunded, {
     funded: 10630,
     released: 0,
+    refunded: 0,
     locked: 10630,
   });
   assert.equal(settlementPositionPartialEscrow.id, DEMO_SETTLEMENT_POSITION_PARTIAL_ID);
@@ -14481,6 +14483,7 @@ test("demo shows the settlement-position segment in-process: funded, partially-r
   assert.deepEqual(settlementPositionPartial, {
     funded: 10630,
     released: 4000,
+    refunded: 0,
     locked: 6630,
   });
   assert.equal(
@@ -14495,11 +14498,12 @@ test("demo shows the settlement-position segment in-process: funded, partially-r
   assert.deepEqual(settlementPositionReleased, {
     funded: 10630,
     released: 0,
+    refunded: 0,
     locked: 0,
   });
 
   const header =
-    "Settlement position (settlementPosition: the funded / released / locked triple for one escrow):";
+    "Settlement position (settlementPosition: the funded / released / refunded / locked figures for one escrow):";
   assert.ok(
     text.indexOf(header) >
       text.indexOf(
@@ -14509,24 +14513,24 @@ test("demo shows the settlement-position segment in-process: funded, partially-r
   );
   assert.ok(
     text.includes(
-      `  funded (${DEMO_SETTLEMENT_POSITION_FUNDED_ID}): FUND 10630 at ${DEMO_SETTLEMENT_POSITION_FUND_AT} -> FUNDED, settlementPosition -> { funded: 10630, released: 0, locked: 10630 } (nothing released yet, so funded = released + locked)`,
+      `  funded (${DEMO_SETTLEMENT_POSITION_FUNDED_ID}): FUND 10630 at ${DEMO_SETTLEMENT_POSITION_FUND_AT} -> FUNDED, settlementPosition -> { funded: 10630, released: 0, refunded: 0, locked: 10630 } (nothing released yet, so funded = released + refunded + locked)`,
     ),
   );
   assert.ok(
     text.includes(
-      `  partially released (${DEMO_SETTLEMENT_POSITION_PARTIAL_ID}): FUND 10630, then PARTIAL_RELEASE 4000 at ${DEMO_SETTLEMENT_POSITION_PARTIAL_AT} -> still FUNDED, settlementPosition -> { funded: 10630, released: 4000, locked: 6630 } (before any terminal event the triple adds up)`,
+      `  partially released (${DEMO_SETTLEMENT_POSITION_PARTIAL_ID}): FUND 10630, then PARTIAL_RELEASE 4000 at ${DEMO_SETTLEMENT_POSITION_PARTIAL_AT} -> still FUNDED, settlementPosition -> { funded: 10630, released: 4000, refunded: 0, locked: 6630 } (before any terminal event the figures add up)`,
     ),
   );
   assert.ok(
     text.includes(
-      `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND 10630 -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: 10630, released: 0, locked: 0 } (the terminal leg is not a tranche, so after settlement the triple does not add up — read locked, not funded - released)`,
+      `  released (${DEMO_SETTLEMENT_POSITION_RELEASED_ID}): FUND 10630 -> SUBMIT_MILESTONE -> VERIFY_PASS -> RELEASE at ${DEMO_SETTLEMENT_POSITION_RELEASE_AT} -> RELEASED, settlementPosition -> { funded: 10630, released: 0, refunded: 0, locked: 0 } (the terminal leg is not a tranche, so after settlement the figures do not add up — read locked, not funded - released)`,
     ),
   );
 });
 
 test("demo settlement-position segment is deterministic: two runs print byte-identical lines", async () => {
   const header =
-    "Settlement position (settlementPosition: the funded / released / locked triple for one escrow):";
+    "Settlement position (settlementPosition: the funded / released / refunded / locked figures for one escrow):";
   const ndjsonHeader =
     "Settlement reports NDJSON transport (settlementReportsToNdjson / settlementReportsFromNdjson: ship the day-end batch, plain and keyed):";
   const segment = (ls: string[]) =>
@@ -14609,7 +14613,7 @@ test("demo shows the settlement-reports NDJSON transport segment in-process: pla
   assert.ok(
     text.indexOf(header) >
       text.indexOf(
-        "Settlement position (settlementPosition: the funded / released / locked triple for one escrow):",
+        "Settlement position (settlementPosition: the funded / released / refunded / locked figures for one escrow):",
       ),
     "NDJSON transport segment must follow the settlement-position segment",
   );

@@ -21,6 +21,11 @@
   },
   {
     "from": "FUNDED",
+    "event": "PARTIAL_REFUND",
+    "to": "FUNDED"
+  },
+  {
+    "from": "FUNDED",
     "event": "SUBMIT_MILESTONE",
     "to": "MILESTONE_SUBMITTED"
   },

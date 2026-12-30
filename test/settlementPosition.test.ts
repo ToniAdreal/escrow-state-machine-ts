@@ -66,6 +66,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(escrow), {
       funded: 10630,
       released: 0,
+      refunded: 0,
       locked: 10630,
     });
     assert.equal(
@@ -88,6 +89,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(escrow), {
       funded: 15630,
       released: 0,
+      refunded: 0,
       locked: 15630,
     });
     assert.equal(
@@ -103,6 +105,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(position, {
       funded: 10630,
       released: 4000,
+      refunded: 0,
       locked: 6630,
     });
     assert.equal(
@@ -118,6 +121,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(escrow), {
       funded: 10630,
       released: 1000,
+      refunded: 0,
       locked: 9630,
     });
     escrow.dispatch("PARTIAL_RELEASE", undefined, 2500);
@@ -125,6 +129,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(position, {
       funded: 10630,
       released: 3500,
+      refunded: 0,
       locked: 7130,
     });
     assert.equal(position.funded, position.released + position.locked);
@@ -139,6 +144,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(escrow), {
       funded: 10630,
       released: 0,
+      refunded: 0,
       locked: 0,
     });
     // The triple deliberately does NOT add up after settlement: the
@@ -157,6 +163,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(escrow), {
       funded: 10630,
       released: 4000,
+      refunded: 0,
       locked: 0,
     });
   });
@@ -168,6 +175,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(escrow), {
       funded: 10630,
       released: 0,
+      refunded: 0,
       locked: 0,
     });
   });
@@ -184,6 +192,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(escrow), {
       funded: 10630,
       released: 1000,
+      refunded: 0,
       locked: 0,
     });
   });
@@ -195,6 +204,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(escrow), {
       funded: 10630,
       released: 0,
+      refunded: 0,
       locked: 0,
     });
   });
@@ -207,6 +217,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(escrow), {
       funded: 10630,
       released: 2500,
+      refunded: 0,
       locked: 0,
     });
   });
@@ -242,6 +253,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(disputed), {
       funded: 10630,
       released: 0,
+      refunded: 0,
       locked: 10630,
     });
     const verified = fundedEscrow();
@@ -251,6 +263,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(verified), {
       funded: 10630,
       released: 0,
+      refunded: 0,
       locked: 10630,
     });
   });
@@ -272,6 +285,7 @@ describe("settlementPosition (backlog #1630)", () => {
     assert.deepEqual(settlementPosition(escrow), {
       funded: 10630,
       released: 1000,
+      refunded: 0,
       locked: 9630,
     });
 

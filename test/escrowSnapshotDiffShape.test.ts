@@ -279,7 +279,7 @@ test("amount on a non-FUND entry throws the placement shape error", () => {
     (err: unknown) =>
       err instanceof Error &&
       err.message ===
-        `${PREFIX}: entry[1]: amount only allowed on FUND and PARTIAL_RELEASE entries`,
+        `${PREFIX}: entry[1]: amount only allowed on FUND, PARTIAL_RELEASE and PARTIAL_REFUND entries`,
   );
 });
 

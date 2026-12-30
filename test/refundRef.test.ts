@@ -71,7 +71,7 @@ test("refundRef on any other event throws and leaves no trace", () => {
       (err: unknown) =>
         err instanceof Error &&
         err.message ===
-          `refundRef is only accepted on ARBITRATE_REFUND, not on ${event}`,
+          `refundRef is only accepted on ARBITRATE_REFUND and PARTIAL_REFUND, not on ${event}`,
     );
     assert.equal(e.history.length, historyBefore);
     assert.equal(e.state, stateBefore);
@@ -201,7 +201,7 @@ test("parser rejects refundRef on a RELEASE entry", () => {
     () => parseEscrowHistory(history),
     (err: unknown) =>
       err instanceof Error &&
-      /refundRef only allowed on ARBITRATE_REFUND entries/.test(err.message),
+      /refundRef only allowed on ARBITRATE_REFUND and PARTIAL_REFUND entries/.test(err.message),
   );
 });
 

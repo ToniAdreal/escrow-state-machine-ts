@@ -81,6 +81,7 @@ test("all eight states return their pre-guard event lists", () => {
   assert.deepEqual(allowedEvents("FUNDED"), [
     "FUND",
     "PARTIAL_RELEASE",
+    "PARTIAL_REFUND",
     "SUBMIT_MILESTONE",
     "DISPUTE",
     "EXPIRE",
@@ -130,6 +131,7 @@ test("returned arrays are fresh per call", () => {
   assert.deepEqual(allowedEvents("FUNDED"), [
     "FUND",
     "PARTIAL_RELEASE",
+    "PARTIAL_REFUND",
     "SUBMIT_MILESTONE",
     "DISPUTE",
     "EXPIRE",

@@ -342,7 +342,7 @@ DEMO-FILTER-02 and DEMO-FILTER-04 (DEMO-FILTER-04 matching once
 despite two sponsor entries), and the SUBMIT_MILESTONE slice is
 DEMO-FILTER-02 and DEMO-FILTER-04, while the anonymous DEMO-FILTER-03
 appears in no actor's slice — the state lens, the actor lens, and the
-event lens are orthogonal, and all three calls are pure. The demo then shows a combined-filter segment: `escrowsByFilters` takes the one escrow that is DISPUTED, sponsor-touched, and ever disputed out of a four-escrow batch — "FUNDED and ever disputed" would be empty by construction, since DISPUTE moves an escrow out of FUNDED — and `settlementAging` buckets the same batch at the fixed 2026-03-09T09:00:00.000Z now (DEMO-AGING-03 at 4 days under 7 days, DEMO-AGING-02 at 12 days in 7–30 days, DEMO-AGING-01 at 36 days over 30 days, DEMO-AGING-04 unknown as never funded), printing the oldest unsettled funds, DEMO-AGING-01 at 36 days, so finance ops chase the over-30-day bucket first. The demo then shows a settlement-reference-filter segment: `escrowsBySettlementRef` takes the two escrows settled under `wire-2026-03-09-001` (DEMO-ESC-037 and DEMO-SETTLEMENT-REF-02) out of a seven-escrow day-end batch, the one escrow under `wire-2026-03-10-002` (DEMO-SETTLEMENT-REF-03), and nothing for an unknown ref — and `escrowsByFilters` with the `settlementRef` axis agrees with the single-axis selector; the escrow released without a ref and the arbitration-released escrow never match, and all calls are pure. The demo then shows a snapshot-comparison segment: `diffEscrowSnapshots` diffs one escrow's before/after snapshots across a single SUBMIT_MILESTONE step — stateChanged FUNDED -> MILESTONE_SUBMITTED with history appended seq 2..2 — alongside an identical pair reporting {} and a cross-escrow diff rejected with the pinned error. The demo then shows a quorum-snapshot-comparison segment: `diffQuorumSnapshots` diffs two snapshots of the same committee taken under different charters — threshold 3 vs 4, one signer added (arb-6, so 5 signers become 6), and the approval window doubled from 3600000 to 7200000 ms — reporting exactly the three charter keys with `approvalsChanged: false`, since the same two votes sit at the same fixed timestamps in both; an identical pair reports `{ approvalsChanged: false }`, the always-present master switch. The demo then shows a webhook-outbox segment: the main escrow's signed webhook is delivered to the billing endpoint through a scripted fetch that answers 500 three times — each failure recorded in a `SettlementWebhookOutbox` on a fixed clock — so after two failures the pair is still pending (attempts 2) and after the third it dead-letters at the maxAttempts cap of 3, the one that needs a human; a second event fails once and then delivers 200, so its success clears its own pair and the ledger ends pending 0, dead letter 1. The demo then shows the outbox's error cap: a fixed 1500-char failure is truncated to exactly 1024 chars ending with the `…[truncated]` marker, a short error is kept verbatim, and the same long error recorded in a fresh outbox lands in the ledger already truncated. The demo then shows the dead letter coming back: `redrive()` at a fixed later clock moves the pair back to pending with attempts reset to 0, a second redrive while pending is rejected with the pinned error, and one scripted 200 after the fix clears the pair, so the ledger ends pending 0, dead letter 0. The demo then shows the retry loop over a fresh ledger: `retrySettlementWebhookOutbox` re-delivers the one pending pair — first attempt 500, second 200 — with `maxRounds: 2, backoffMs: 0, jitterMs: 0`, so the summary reports attempted 2, acknowledged 1, still pending 0, dead letter 0; a `dryRun: true` rehearsal over a second pending pair reports wouldRetry 1 with attempted 0 and acknowledged 0 and leaves the ledger unchanged. The demo then shows a state-visit-budget segment: a branch escrow with `maxVisitsByState: { FUNDED: 2 }` spends one FUNDED visit on the first FUND and the second on the first milestone round's PARTIAL_RELEASE back to FUNDED, so the second round's PARTIAL_RELEASE is refused with the pinned `state visit budget exhausted: FUNDED already visited 2 of 2 times` error and leaves state, history, and the locked total untouched, while a control escrow with no budget runs the same three milestone rounds and every one passes. The demo then shows the read side of that budget: a branch escrow with the same `maxVisitsByState: { FUNDED: 2 }` reads `remainingVisits("FUNDED")` as 2 → 1 → 0 across the first FUND and the first milestone round, with used + remaining = budget cross-checked at each step, while the unbudgeted states read Infinity and the second round's PARTIAL_RELEASE is refused at exactly 0 with the same pinned error. The demo then shows a caller-string-length-limits segment: the seven caller-supplied string caps (dispatch `actor`, webhook `eventId`, escrow id, quorum approval `evidence`, dispatch `idempotencyKey`, dispatch `note` at 32,768, dispatch `settlementRef` at 256) each refuse a one-over-the-cap value with the pinned error and zero residue, then accept the exact at-cap value — the at-cap FUND replay is a no-op, the at-cap `eventId` webhook still verifies, the at-cap note rides the FUND entry, and the at-cap `settlementRef` is recorded on the RELEASE entry after the overlong ref left its escrow VERIFIED. The demo then shows an event-level RBAC segment: a dedicated escrow constructed with a pinned `rolePolicy` (FUND only by sponsor, DISPUTE only by moderator, arbitration only by arbiter) refuses a covered event from a wrong actor — or with no actor at all — with the pinned `actor not authorized for …` error and no state or history residue, while an allowlisted actor advances it and events the policy does not cover run with no actor at all; a second escrow built without a policy drives the same route with no actor at all. The demo then shows a settlement-position segment: `settlementPosition` prints the funded / released / locked triple for a funded-only escrow ({ funded: 10630, released: 0, locked: 10630 }), one after a 4,000 PARTIAL_RELEASE tranche ({ funded: 10630, released: 4000, locked: 6630 }), and a fully released one ({ funded: 10630, released: 0, locked: 0 }) — the terminal leg is not a tranche, so after settlement the triple does not add up and `locked` is the figure to read. The demo then shows a settlement-reports NDJSON transport segment: a three-entry batch (released, partially-released on the 4,252 tranche with remaining 6378, and the still-FUNDED escrow's per-entry error) is exported with `settlementReportsToNdjson` as 3 plain canonical lines and again in the keyed form (each line `{ v: 1, escrowId, report|error, mac }` under a fixed demo-only audit key that never appears in the text), both imports via `settlementReportsFromNdjson` deep-equal the batch and re-export byte-identically, and one flipped MAC character on line 1 is refused with `invalid ndjson: line 1: mac mismatch`. The demo finally closes with a minor-unit conversion + settlement-completeness segment: `toMinorUnits` / `fromMinorUnits` round-trip fixed vectors cent-exactly (whole 10630 -> 1063000 -> 10630, cents 19.99 -> 1999 -> 19.99, negative -19.99 -> -1999 -> -19.99, and the float sum 0.1 + 0.2 = 0.30000000000000004 -> 30 -> 0.3, the binary-float dust never becoming a 31st cent), and `isSettlementComplete` prints its truth table over escrows the demo already drove (RELEASED true, REFUNDED true, still-FUNDED false, with `{ exact: true }` agreeing on all three). The demo then closes with the split-settlement segment: `settleArbitrationSplit` divides the golden 10630 gross between creator (7441) and sponsor (3189) in float dollars — fee 372.05 on the creator share only, creator net 7068.95, total outflow 10630 balanced, agreeing with the cents split at exactly x100 — and `settlePartialReleasesCents` settles three staged tranches [425200, 318900, 318900] against 1063000 cents in one batch, printing cumulative released and remaining per tranche until the final tranche clears the locked balance (total fee 53150, total net 1009850, remaining 0). The demo finally closes with a batch-totals segment: four escrows on a fixed clock (still FUNDED 1000, RELEASED 2500, REFUNDED after a 200 tranche on 700, FUNDED after a 150 tranche on 400) are read through `totalDeposited` / `totalLocked` / `totalReleased` as deposited 4600, locked 1250, released 2850, with the returned 500 (the refunded escrow's deposit minus its tranche) closing the conservation identity 4600 = 1250 + 2850 + 500 — terminal escrows hold 0 locked, and a refunded escrow counts only its pre-refund tranche as released. The demo finally closes with an unspecified-currency segment: two escrows released on the golden deposit, one report built with no `currency` input (no `currency` key on the report) and one with explicit `"USD"`, are summarized side by side — the currency-less report lands in the `UNSPECIFIED_SETTLEMENT_CURRENCY` (`"UNSPECIFIED"`) bucket and the explicit one in `"USD"`, one report and 10630 of deposit per bucket, so a missing label is visibly never folded into a real currency.
+event lens are orthogonal, and all three calls are pure. The demo then shows a combined-filter segment: `escrowsByFilters` takes the one escrow that is DISPUTED, sponsor-touched, and ever disputed out of a four-escrow batch — "FUNDED and ever disputed" would be empty by construction, since DISPUTE moves an escrow out of FUNDED — and `settlementAging` buckets the same batch at the fixed 2026-03-09T09:00:00.000Z now (DEMO-AGING-03 at 4 days under 7 days, DEMO-AGING-02 at 12 days in 7–30 days, DEMO-AGING-01 at 36 days over 30 days, DEMO-AGING-04 unknown as never funded), printing the oldest unsettled funds, DEMO-AGING-01 at 36 days, so finance ops chase the over-30-day bucket first. The demo then shows a settlement-reference-filter segment: `escrowsBySettlementRef` takes the two escrows settled under `wire-2026-03-09-001` (DEMO-ESC-037 and DEMO-SETTLEMENT-REF-02) out of a seven-escrow day-end batch, the one escrow under `wire-2026-03-10-002` (DEMO-SETTLEMENT-REF-03), and nothing for an unknown ref — and `escrowsByFilters` with the `settlementRef` axis agrees with the single-axis selector; the escrow released without a ref and the arbitration-released escrow never match, and all calls are pure. The demo then shows a snapshot-comparison segment: `diffEscrowSnapshots` diffs one escrow's before/after snapshots across a single SUBMIT_MILESTONE step — stateChanged FUNDED -> MILESTONE_SUBMITTED with history appended seq 2..2 — alongside an identical pair reporting {} and a cross-escrow diff rejected with the pinned error. The demo then shows a quorum-snapshot-comparison segment: `diffQuorumSnapshots` diffs two snapshots of the same committee taken under different charters — threshold 3 vs 4, one signer added (arb-6, so 5 signers become 6), and the approval window doubled from 3600000 to 7200000 ms — reporting exactly the three charter keys with `approvalsChanged: false`, since the same two votes sit at the same fixed timestamps in both; an identical pair reports `{ approvalsChanged: false }`, the always-present master switch. The demo then shows a webhook-outbox segment: the main escrow's signed webhook is delivered to the billing endpoint through a scripted fetch that answers 500 three times — each failure recorded in a `SettlementWebhookOutbox` on a fixed clock — so after two failures the pair is still pending (attempts 2) and after the third it dead-letters at the maxAttempts cap of 3, the one that needs a human; a second event fails once and then delivers 200, so its success clears its own pair and the ledger ends pending 0, dead letter 1. The demo then shows the outbox's error cap: a fixed 1500-char failure is truncated to exactly 1024 chars ending with the `…[truncated]` marker, a short error is kept verbatim, and the same long error recorded in a fresh outbox lands in the ledger already truncated. The demo then shows the dead letter coming back: `redrive()` at a fixed later clock moves the pair back to pending with attempts reset to 0, a second redrive while pending is rejected with the pinned error, and one scripted 200 after the fix clears the pair, so the ledger ends pending 0, dead letter 0. The demo then shows the retry loop over a fresh ledger: `retrySettlementWebhookOutbox` re-delivers the one pending pair — first attempt 500, second 200 — with `maxRounds: 2, backoffMs: 0, jitterMs: 0`, so the summary reports attempted 2, acknowledged 1, still pending 0, dead letter 0; a `dryRun: true` rehearsal over a second pending pair reports wouldRetry 1 with attempted 0 and acknowledged 0 and leaves the ledger unchanged. The demo then shows a state-visit-budget segment: a branch escrow with `maxVisitsByState: { FUNDED: 2 }` spends one FUNDED visit on the first FUND and the second on the first milestone round's PARTIAL_RELEASE back to FUNDED, so the second round's PARTIAL_RELEASE is refused with the pinned `state visit budget exhausted: FUNDED already visited 2 of 2 times` error and leaves state, history, and the locked total untouched, while a control escrow with no budget runs the same three milestone rounds and every one passes. The demo then shows the read side of that budget: a branch escrow with the same `maxVisitsByState: { FUNDED: 2 }` reads `remainingVisits("FUNDED")` as 2 → 1 → 0 across the first FUND and the first milestone round, with used + remaining = budget cross-checked at each step, while the unbudgeted states read Infinity and the second round's PARTIAL_RELEASE is refused at exactly 0 with the same pinned error. The demo then shows a caller-string-length-limits segment: the seven caller-supplied string caps (dispatch `actor`, webhook `eventId`, escrow id, quorum approval `evidence`, dispatch `idempotencyKey`, dispatch `note` at 32,768, dispatch `settlementRef` at 256) each refuse a one-over-the-cap value with the pinned error and zero residue, then accept the exact at-cap value — the at-cap FUND replay is a no-op, the at-cap `eventId` webhook still verifies, the at-cap note rides the FUND entry, and the at-cap `settlementRef` is recorded on the RELEASE entry after the overlong ref left its escrow VERIFIED. The demo then shows an event-level RBAC segment: a dedicated escrow constructed with a pinned `rolePolicy` (FUND only by sponsor, DISPUTE only by moderator, arbitration only by arbiter) refuses a covered event from a wrong actor — or with no actor at all — with the pinned `actor not authorized for …` error and no state or history residue, while an allowlisted actor advances it and events the policy does not cover run with no actor at all; a second escrow built without a policy drives the same route with no actor at all. The demo then shows a settlement-position segment: `settlementPosition` prints the funded / released / refunded / locked figures for a funded-only escrow ({ funded: 10630, released: 0, refunded: 0, locked: 10630 }), one after a 4,000 PARTIAL_RELEASE tranche ({ funded: 10630, released: 4000, refunded: 0, locked: 6630 }), and a fully released one ({ funded: 10630, released: 0, refunded: 0, locked: 0 }) — the terminal leg is not a tranche, so after settlement the figures do not add up and `locked` is the figure to read. The demo then shows a settlement-reports NDJSON transport segment: a three-entry batch (released, partially-released on the 4,252 tranche with remaining 6378, and the still-FUNDED escrow's per-entry error) is exported with `settlementReportsToNdjson` as 3 plain canonical lines and again in the keyed form (each line `{ v: 1, escrowId, report|error, mac }` under a fixed demo-only audit key that never appears in the text), both imports via `settlementReportsFromNdjson` deep-equal the batch and re-export byte-identically, and one flipped MAC character on line 1 is refused with `invalid ndjson: line 1: mac mismatch`. The demo finally closes with a minor-unit conversion + settlement-completeness segment: `toMinorUnits` / `fromMinorUnits` round-trip fixed vectors cent-exactly (whole 10630 -> 1063000 -> 10630, cents 19.99 -> 1999 -> 19.99, negative -19.99 -> -1999 -> -19.99, and the float sum 0.1 + 0.2 = 0.30000000000000004 -> 30 -> 0.3, the binary-float dust never becoming a 31st cent), and `isSettlementComplete` prints its truth table over escrows the demo already drove (RELEASED true, REFUNDED true, still-FUNDED false, with `{ exact: true }` agreeing on all three). The demo then closes with the split-settlement segment: `settleArbitrationSplit` divides the golden 10630 gross between creator (7441) and sponsor (3189) in float dollars — fee 372.05 on the creator share only, creator net 7068.95, total outflow 10630 balanced, agreeing with the cents split at exactly x100 — and `settlePartialReleasesCents` settles three staged tranches [425200, 318900, 318900] against 1063000 cents in one batch, printing cumulative released and remaining per tranche until the final tranche clears the locked balance (total fee 53150, total net 1009850, remaining 0). The demo finally closes with a batch-totals segment: four escrows on a fixed clock (still FUNDED 1000, RELEASED 2500, REFUNDED after a 200 tranche on 700, FUNDED after a 150 tranche on 400) are read through `totalDeposited` / `totalLocked` / `totalReleased` as deposited 4600, locked 1250, released 2850, with the returned 500 (the refunded escrow's deposit minus its tranche) closing the conservation identity 4600 = 1250 + 2850 + 500 — terminal escrows hold 0 locked, and a refunded escrow counts only its pre-refund tranche as released. The demo finally closes with an unspecified-currency segment: two escrows released on the golden deposit, one report built with no `currency` input (no `currency` key on the report) and one with explicit `"USD"`, are summarized side by side — the currency-less report lands in the `UNSPECIFIED_SETTLEMENT_CURRENCY` (`"UNSPECIFIED"`) bucket and the explicit one in `"USD"`, one report and 10630 of deposit per bucket, so a missing label is visibly never folded into a real currency.
 
 ```bash
 npm run demo
@@ -357,6 +357,7 @@ stateDiagram-v2
     CREATED --> EXPIRED : EXPIRE
     FUNDED --> FUNDED : FUND
     FUNDED --> FUNDED : PARTIAL_RELEASE
+    FUNDED --> FUNDED : PARTIAL_REFUND
     FUNDED --> MILESTONE_SUBMITTED : SUBMIT_MILESTONE
     FUNDED --> DISPUTED : DISPUTE
     FUNDED --> EXPIRED : EXPIRE
@@ -444,7 +445,7 @@ import { transitionTable } from "escrow-state-machine-ts";
 const fundedEvents = transitionTable()
   .filter((edge) => edge.from === "FUNDED")
   .map((edge) => edge.event);
-// ["FUND", "PARTIAL_RELEASE", "SUBMIT_MILESTONE", "DISPUTE", "EXPIRE"]
+// ["FUND", "PARTIAL_RELEASE", "PARTIAL_REFUND", "SUBMIT_MILESTONE", "DISPUTE", "EXPIRE"]
 ```
 
 ### Core types
@@ -456,7 +457,7 @@ callers should not need to read the source to learn their shapes:
 | Type | Shape | Notes |
 | --- | --- | --- |
 | `EscrowState` | String union: `"CREATED" \| "FUNDED" \| "MILESTONE_SUBMITTED" \| "VERIFIED" \| "DISPUTED" \| "RELEASED" \| "REFUNDED" \| "EXPIRED"` | The escrow's lifecycle position. `RELEASED`, `REFUNDED`, and `EXPIRED` are terminal (no outgoing edges; see `isTerminal(state)`). A new escrow starts at `CREATED`. |
-| `EscrowEvent` | String union: `"FUND" \| "SUBMIT_MILESTONE" \| "VERIFY_PASS" \| "VERIFY_FAIL" \| "PARTIAL_RELEASE" \| "RELEASE" \| "DISPUTE" \| "ARBITRATE_RELEASE" \| "ARBITRATE_REFUND" \| "ARBITRATE_SPLIT" \| "EXPIRE"` | The dispatch verb. Legality is state-dependent: `transition(state, event)` throws `invalid transition: <event> from <state>` for an event with no edge from the current state, and `allowedEvents(state)` lists the events that do have one. Two self-loops exist: `FUND` from `FUNDED` (top-up) and `PARTIAL_RELEASE` from `FUNDED` (one tranche out, escrow stays open). |
+| `EscrowEvent` | String union: `"FUND" \| "SUBMIT_MILESTONE" \| "VERIFY_PASS" \| "VERIFY_FAIL" \| "PARTIAL_RELEASE" \| "RELEASE" \| "DISPUTE" \| "ARBITRATE_RELEASE" \| "ARBITRATE_REFUND" \| "ARBITRATE_SPLIT" \| "EXPIRE"` | The dispatch verb. Legality is state-dependent: `transition(state, event)` throws `invalid transition: <event> from <state>` for an event with no edge from the current state, and `allowedEvents(state)` lists the events that do have one. Three self-loops exist: `FUND` from `FUNDED` (top-up), `PARTIAL_RELEASE` from `FUNDED` (one tranche out, escrow stays open), and `PARTIAL_REFUND` from `FUNDED` (one tranche back to the sponsor, escrow stays open). |
 | `EscrowHistoryEntry` | Object interface (field table below) | One append-only audit-log record per successful dispatch. `Escrow.history` is a `readonly EscrowHistoryEntry[]`; snapshots serialize the same entries verbatim. |
 
 `EscrowHistoryEntry` fields, in declaration order:
@@ -470,7 +471,7 @@ callers should not need to read the source to learn their shapes:
 | `at` | `string` | Always | Canonical ISO-8601 timestamp of the dispatch. Timestamps are non-decreasing along the log; parsers reject a decreasing pair. |
 | `actor` | `string` | Optional | Caller-supplied actor name for this dispatch, at most `MAX_ACTOR_LENGTH` (256) characters. Absent means anonymous; legacy pre-RBAC entries carry none. Covered by the hash chain. |
 | `note` | `string \| undefined` | Optional | Caller-supplied human-readable annotation, at most `MAX_NOTE_LENGTH` (32,768) characters. |
-| `amount` | `number \| undefined` | Only on `FUND` and `PARTIAL_RELEASE` | Deposit or tranche amount in base currency units: a finite non-negative number on `FUND`; on `PARTIAL_RELEASE` additionally greater than zero and no larger than the still-locked balance. |
+| `amount` | `number \| undefined` | Only on `FUND`, `PARTIAL_RELEASE` and `PARTIAL_REFUND` | Deposit or tranche amount in base currency units: a finite non-negative number on `FUND`; on `PARTIAL_RELEASE` / `PARTIAL_REFUND` additionally greater than zero and no larger than the still-locked balance. |
 | `evidence` | `string` | Only on `VERIFY_PASS` | Reference to the oracle/attestation evidence behind the pass (request ID, proof commitment, quote hash), non-empty and at most `MAX_EVIDENCE_LENGTH` (32,768) characters. The library records the reference; it does not verify the evidence is real. |
 | `settlementRef` | `string` | Only on `RELEASE` and `ARBITRATE_SPLIT` | Reference to the external settlement (transaction hash, transfer reference, payout batch id), non-empty and at most `MAX_SETTLEMENT_REF_LENGTH` (256) characters. On a split it names the one batch carrying both legs. Recorded as the caller's claim, not verified; covered by the hash chain. |
 | `refundRef` | `string` | Only on `ARBITRATE_REFUND` | The refund-side mirror of `settlementRef`: reference to the external refund, non-empty and at most `MAX_SETTLEMENT_REF_LENGTH` (256) characters. Recorded as the caller's claim, not verified; covered by the hash chain. |
@@ -1182,19 +1183,21 @@ restored.hasQuorum(); // true; re-export deep-equals the snapshot
   `FUND` accepts an optional `amount`
   argument — it is validated as a finite non-negative number at the dispatch
   boundary (anything else throws) and recorded on the audit entry; passing an
-  amount with any other event throws, except `PARTIAL_RELEASE` (below).
+  amount with any other event throws, except `PARTIAL_RELEASE` and
+  `PARTIAL_REFUND` (below).
   `FUND` from `CREATED` is the initial deposit; `FUND` from `FUNDED` is a
   self-loop that adds a top-up to the locked total — real escrows often need
   extra collateral, and the locked total is always the sum of every `FUND`
-  entry's amount minus every `PARTIAL_RELEASE` entry's amount (see
-  `depositAmountFromHistory` / `releasedAmountFromHistory` /
+  entry's amount minus every `PARTIAL_RELEASE` and `PARTIAL_REFUND`
+  entry's amount (see `depositAmountFromHistory` /
+  `releasedAmountFromHistory` / `refundedAmountFromHistory` /
   `lockedBalanceFromHistory`).
 - `PARTIAL_RELEASE` pays out one tranche while the escrow stays `FUNDED` —
   milestone-based staged payouts, one tranche per completed milestone. It is
   legal from `FUNDED` (self-loop) and from `MILESTONE_SUBMITTED` (back to
   `FUNDED`, re-opening the milestone for the remaining tranches). The amount
   is mandatory: it must be greater than zero, no larger than the still-locked
-  balance (FUND total minus released total), and is rounded to cents like
+  balance (FUND total minus released and refunded totals), and is rounded to cents like
   every other amount; zero, negative, non-finite, missing, or over-balance
   amounts throw with no history residue and consume no idempotency key.
   Releasing exactly the remaining balance is legal and still records
@@ -1204,12 +1207,34 @@ restored.hasQuorum(); // true; re-export deep-equals the snapshot
   nothing was released; it throws when a `PARTIAL_RELEASE` entry carries no
   amount), so reports and webhook payloads can read the still-locked
   balance straight from `lockedBalanceFromHistory` — deposit minus
-  released while the escrow is open, 0 once a terminal settlement
+  released and refunded while the escrow is open, 0 once a terminal settlement
   event (RELEASE, arbitrated release/refund/split, or EXPIRE) has
   landed. A plain subtraction would overstate the balance after a
   full release, because the terminal leg is never counted in the
   released total; the `maxDeposit` cap is judged on that net locked
   balance.
+- `PARTIAL_REFUND` returns one tranche to the sponsor while the escrow
+  stays `FUNDED` — the refund-side mirror of `PARTIAL_RELEASE` for
+  partial delivery (part of the scope is cancelled, the rest stays
+  locked). It is legal only from `FUNDED` (self-loop). The amount is
+  mandatory, greater than zero, and no larger than the still-locked
+  balance (FUND total minus released total minus refunded total);
+  refunding exactly the remaining balance is legal and still records
+  `PARTIAL_REFUND`, not a terminal refund. An optional `refundRef` in
+  `opts` names the external refund transfer, and the
+  `requireRefundRef` gate covers this event too.
+  `refundedAmountFromHistory` reads the returned tranche total back
+  out of the audit history. Terminal settlement reports net prior
+  refund tranches on every branch (release, refund/expiry, arbitrated
+  split, partially-released slice), so money already returned is
+  never released or refunded twice, and the chargeback ledger caps
+  cumulative principal at the net funded total (funded minus
+  refunded). `settlePartialRefund` / `settlePartialRefundCents`
+  settle one tranche's fee treatment: `feePolicy: "refund-fee"`
+  (default) waives the platform fee slice back to the sponsor,
+  `"retain-fee"` keeps it; either way `sponsorNet + feeRetained`
+  reconciles to the tranche exactly. This is single-process
+  accounting: dispatch records the refund, it does not move money.
 - `RELEASE` accepts an optional `settlementRef` in `opts` — a chain
   transaction hash, bank transfer reference, or payout batch id —
   recorded verbatim on the RELEASE audit entry so finance ops can
@@ -1905,20 +1930,21 @@ escrows released under one wire, still exactly as settled:
   that one cent and exact returns `false` where the default
   predicate returns `true`. The structured
   single-instance read is `settlementPosition(escrow)`:
-  `{ funded, released, locked }` — the total funded (every FUND
+  `{ funded, released, refunded, locked }` — the total funded (every FUND
   entry's amount, initial deposit plus top-ups), the total released
-  in PARTIAL_RELEASE tranches, and the still-locked remainder — so a
-  caller holding one escrow no longer imports the three
+  in PARTIAL_RELEASE tranches, the total returned in PARTIAL_REFUND
+  tranches, and the still-locked remainder — so a
+  caller holding one escrow no longer imports the four
   history-level readers and passes `escrow.history` to each by hand
   (the dataquest lifecycle's `remainingOwed(task)` is the same shape
   of read on that side). It is pure delegation, no new summation
   logic, and it inherits the terminal locked-is-0 model: before any
-  terminal event the triple adds up at cent precision (the
+  terminal event the figures add up at cent precision (the
   field-by-field contract is the Settlement position types table
   below), but after one it does not — `locked` drops to 0 while
   `released` stays at the tranche total, because the terminal leg is
   not a tranche, so a RELEASED escrow with no prior tranches reports
-  `{ funded: 10630, released: 0, locked: 0 }` and the amount that
+  `{ funded: 10630, released: 0, refunded: 0, locked: 0 }` and the amount that
   left on the terminal leg is visible only in the settlement report.
   A never-funded escrow throws the readers' named
   `settlement requires a FUND amount` error instead of reporting a
@@ -1962,24 +1988,25 @@ escrows released under one wire, still exactly as settled:
 ### Settlement position types
 
 `settlementPosition(escrow)` returns a `SettlementPosition` — the
-three money figures for one escrow, read from its audit history so a
-reconciliation screen can show funded, paid-out, and still-held
+four money figures for one escrow, read from its audit history so a
+reconciliation screen can show funded, paid-out, returned, and still-held
 amounts without re-deriving them from the entries. It is pure
 delegation with no summation logic of its own: each field is one of
 the history-level readers applied to the escrow's own history and
-labelled with its id. All three fields are always present, in
+labelled with its id. All four fields are always present, in
 declaration order, as major-unit `number`s:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `funded` | `number` | Total funded, via `depositAmountFromHistory`: the sum of the `amount` on every `FUND` entry — the initial deposit plus every top-up, never just the first `FUND`. The sum is returned raw, not re-rounded. When the total cannot be corroborated the read throws instead of guessing: no `FUND` entry throws `settlement requires a FUND amount for <id>: no FUND event in the audit history`, and a `FUND` recorded without an amount throws the same prefix with `a FUND event was recorded without an amount` — an unknown slice of the total is never silently treated as zero. |
 | `released` | `number` | Total released in `PARTIAL_RELEASE` tranches so far, via `releasedAmountFromHistory`: the sum of every tranche amount, also returned raw. No tranche at all reads `0`, not an error — a fresh escrow's released total is zero by definition. The one strict case is a `PARTIAL_RELEASE` entry recorded without an amount, which throws `settlement requires a PARTIAL_RELEASE amount for <id>: …` rather than understating the paid-out total; dispatch always records a tranche amount, so only hand-built or legacy histories reach that throw. The terminal leg is deliberately not counted: a full `RELEASE`, an arbitrated release / split / refund, or an expiry moves the still-locked remainder out without recording a tranche. |
-| `locked` | `number` | Still-locked remainder, via `lockedBalanceFromHistory`: `round2(funded - released)` while the escrow is open, and `0` once a terminal settlement event has landed — `RELEASE`, `ARBITRATE_RELEASE`, `ARBITRATE_REFUND`, `ARBITRATE_SPLIT`, or `EXPIRE`. The `FUND` requirement is inherited, so a never-funded escrow throws the `funded` error above instead of reporting a zero position. |
+| `refunded` | `number` | Total returned to the sponsor in `PARTIAL_REFUND` tranches so far, via `refundedAmountFromHistory`: the sum of every refund tranche amount. No tranche at all reads `0`; a `PARTIAL_REFUND` entry recorded without an amount throws `settlement requires a PARTIAL_REFUND amount for <id>: …`. |
+| `locked` | `number` | Still-locked remainder, via `lockedBalanceFromHistory`: `round2(funded - released - refunded)` while the escrow is open, and `0` once a terminal settlement event has landed — `RELEASE`, `ARBITRATE_RELEASE`, `ARBITRATE_REFUND`, `ARBITRATE_SPLIT`, or `EXPIRE`. The `FUND` requirement is inherited, so a never-funded escrow throws the `funded` error above instead of reporting a zero position. |
 
 Reading rules for `SettlementPosition`:
 
-- Before any terminal settlement event the triple conserves at cent
-  precision: `funded` equals `released + locked` to the cent. Compare
+- Before any terminal settlement event the figures conserve at cent
+  precision: `funded` equals `released + refunded + locked` to the cent. Compare
   in cents, not with `===` — `funded` and `released` are raw sums and
   can carry binary-float dust (top-ups of `0.1` and `0.2` read
   `funded: 0.30000000000000004` against `locked: 0.3`), while `locked`
@@ -1987,11 +2014,11 @@ Reading rules for `SettlementPosition`:
 - After a terminal event the identity breaks by design: `locked`
   drops to `0` while `released` stays at the tranche total, because
   the terminal leg is not a tranche — a `RELEASED` escrow with no
-  prior tranches reports `{ funded: 10630, released: 0, locked: 0 }`,
+  prior tranches reports `{ funded: 10630, released: 0, refunded: 0, locked: 0 }`,
   and an escrow expired after a 150 tranche on a 400 deposit reports
-  `{ funded: 400, released: 150, locked: 0 }`. The amount that left on
+  `{ funded: 400, released: 150, refunded: 0, locked: 0 }`. The amount that left on
   the terminal leg is visible in the settlement report, not in this
-  triple. Do not read `funded - released` as "still locked" after
+  read. Do not read `funded - released - refunded` as "still locked" after
   settlement; read `locked`. This is also where the batch reader
   differs: `totalReleased` counts a terminal escrow's leg under its
   own per-escrow rule, while `SettlementPosition.released` never

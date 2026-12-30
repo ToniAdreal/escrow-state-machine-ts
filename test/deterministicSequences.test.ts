@@ -38,6 +38,7 @@ interface WalkResult {
   finalState: string;
   totalFunded: number;
   totalReleased: number;
+  totalRefunded: number;
   /** The split amounts, when the walk ended in ARBITRATE_SPLIT. */
   splitCents?: { creatorCents: number; sponsorCents: number } | undefined;
 }
@@ -55,7 +56,11 @@ function lockedBalance(escrow: Escrow): number {
     if (entry.event === "FUND" && typeof entry.amount === "number") {
       locked += entry.amount;
     }
-    if (entry.event === "PARTIAL_RELEASE" && typeof entry.amount === "number") {
+    if (
+      (entry.event === "PARTIAL_RELEASE" ||
+        entry.event === "PARTIAL_REFUND") &&
+      typeof entry.amount === "number"
+    ) {
       locked -= entry.amount;
     }
   }
@@ -86,7 +91,7 @@ function dispatchRandomLegalEvent(
   const start = Math.floor(rand() * allowed.length);
   for (let i = 0; i < allowed.length; i++) {
     const event = allowed[(start + i) % allowed.length]!;
-    if (event === "PARTIAL_RELEASE") {
+    if (event === "PARTIAL_RELEASE" || event === "PARTIAL_REFUND") {
       const locked = lockedBalance(escrow);
       if (locked <= 0) continue;
       // Random tranche: 0.01 + rand() * (locked - 0.01), cent-rounded.
@@ -121,6 +126,7 @@ function runWalk(id: string, rand: () => number): WalkResult {
   const events: EscrowEvent[] = [];
   let totalFunded = 0;
   let totalReleased = 0;
+  let totalRefunded = 0;
   let splitCents: WalkResult["splitCents"];
   let steps = 0;
   while (!escrow.isTerminal && steps < 25) {
@@ -132,13 +138,16 @@ function runWalk(id: string, rand: () => number): WalkResult {
     if (step.event === "PARTIAL_RELEASE" && step.amount !== undefined) {
       totalReleased += step.amount;
     }
+    if (step.event === "PARTIAL_REFUND" && step.amount !== undefined) {
+      totalRefunded += step.amount;
+    }
     if (step.event === "ARBITRATE_SPLIT" && step.splitCents !== undefined) {
       splitCents = step.splitCents;
     }
     events.push(step.event);
     steps++;
   }
-  return { id, events, finalState: escrow.state, totalFunded, totalReleased, splitCents };
+  return { id, events, finalState: escrow.state, totalFunded, totalReleased, totalRefunded, splitCents };
 }
 
 /** Structural invariants of the append-only audit history. */
@@ -187,7 +196,8 @@ test("deterministic walks: accounting invariants hold on every walk", () => {
     // settlement: only the remainder is settled at the end, so the
     // conservation check is released + final payout == funded.
     const released = result.totalReleased;
-    const remaining = Math.round((gross - released) * 100) / 100;
+    const remaining =
+      Math.round((gross - released - result.totalRefunded) * 100) / 100;
     if (result.events[result.events.length - 1] === "ARBITRATE_SPLIT") {
       // A split divides the whole still-locked balance: tranches
       // plus both shares == funded, checked in exact cents (a split
@@ -199,10 +209,11 @@ test("deterministic walks: accounting invariants hold on every walk", () => {
       );
       assert.equal(
         Math.round(released * 100) +
+          Math.round(result.totalRefunded * 100) +
           result.splitCents.creatorCents +
           result.splitCents.sponsorCents,
         Math.round(gross * 100),
-        `money conserved: released tranches + split shares == funded [${result.id}: ${result.events.join("→")}]`,
+        `money conserved: released + refunded tranches + split shares == funded [${result.id}: ${result.events.join("→")}]`,
       );
       assert.ok(
         result.splitCents.creatorCents >= 0 &&
@@ -215,11 +226,11 @@ test("deterministic walks: accounting invariants hold on every walk", () => {
         proFeeBps: 500,
         referralCredits: Math.round(remaining) / 100,
       });
-      const paid = released + s.net + s.proFee + s.referralCredits;
+      const paid = released + result.totalRefunded + s.net + s.proFee + s.referralCredits;
       assert.ok(paid <= gross + 0.01, `payout ≤ funded [${result.id}: ${result.events.join("→")}]`);
       assert.ok(
         Math.abs(paid - gross) <= 0.01,
-        `money conserved: released tranches + final payout == funded [${result.id}: ${result.events.join("→")}]`,
+        `money conserved: released + refunded tranches + final payout == funded [${result.id}: ${result.events.join("→")}]`,
       );
       assert.ok(s.proFee >= 0 && s.net >= 0 && s.referralCredits >= 0, `no negative payout [${result.id}]`);
     } else {

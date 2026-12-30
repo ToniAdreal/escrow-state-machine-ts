@@ -94,6 +94,7 @@ import {
   buildSettlementReport,
   depositAmountFromHistory,
   lockedBalanceFromHistory,
+  refundedAmountFromHistory,
   type PriorTrancheSettlement,
   type SettlementReport,
 } from "./settlementReport.js";
@@ -650,8 +651,14 @@ export class ChargebackLedger {
     let fundedCents: number;
     let lockedCents: number;
     try {
+      // Net funded (backlog #1944): partial-refund tranches already
+      // returned money to the sponsor, so the issuer cannot reverse
+      // that slice again — cumulative chargeback principal is capped
+      // at funded minus refunded, not the gross funded total.
       fundedCents = Math.round(
-        depositAmountFromHistory(history, this._escrow.id) * 100
+        (depositAmountFromHistory(history, this._escrow.id) -
+          refundedAmountFromHistory(history, this._escrow.id)) *
+          100
       );
       lockedCents = Math.round(
         lockedBalanceFromHistory(history, this._escrow.id) * 100

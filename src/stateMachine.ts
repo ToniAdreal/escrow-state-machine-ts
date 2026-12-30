@@ -31,6 +31,7 @@ export type EscrowEvent =
   | "VERIFY_PASS"
   | "VERIFY_FAIL"
   | "PARTIAL_RELEASE"
+  | "PARTIAL_REFUND"
   | "RELEASE"
   | "DISPUTE"
   | "ARBITRATE_RELEASE"
@@ -58,6 +59,17 @@ const TRANSITIONS: Record<
     // releasedAmountFromHistory): the locked balance is FUND total
     // minus released total, and a release may never exceed it.
     PARTIAL_RELEASE: "FUNDED",
+    // Self-loop (backlog #1944): a partial refund returns one tranche
+    // to the sponsor while the escrow stays FUNDED — the refund-side
+    // mirror of PARTIAL_RELEASE for partial delivery (part of the
+    // scope is cancelled, the rest stays locked). The refunded amount
+    // is tracked separately (see refundedAmountFromHistory): the
+    // locked balance is FUND total minus released total minus
+    // refunded total, and a refund may never exceed it. Refunding
+    // exactly the remaining balance is legal and stays FUNDED, the
+    // same convention as an exact partial release — it is not
+    // silently rewritten as a terminal refund.
+    PARTIAL_REFUND: "FUNDED",
     SUBMIT_MILESTONE: "MILESTONE_SUBMITTED",
     DISPUTE: "DISPUTED",
     EXPIRE: "EXPIRED",
@@ -1793,9 +1805,9 @@ function assertEscrowSnapshotShape(snapshot: unknown, tag: string): void {
       }
     }
     if (raw.amount !== undefined) {
-      if (event !== "FUND" && event !== "PARTIAL_RELEASE") {
+      if (event !== "FUND" && event !== "PARTIAL_RELEASE" && event !== "PARTIAL_REFUND") {
         throw new Error(
-          `${entryTag}: amount only allowed on FUND and PARTIAL_RELEASE entries`,
+          `${entryTag}: amount only allowed on FUND, PARTIAL_RELEASE and PARTIAL_REFUND entries`,
         );
       }
       if (
@@ -1846,9 +1858,9 @@ function assertEscrowSnapshotShape(snapshot: unknown, tag: string): void {
       }
     }
     if (raw.refundRef !== undefined) {
-      if (event !== "ARBITRATE_REFUND") {
+      if (event !== "ARBITRATE_REFUND" && event !== "PARTIAL_REFUND") {
         throw new Error(
-          `${entryTag}: refundRef only allowed on ARBITRATE_REFUND entries`,
+          `${entryTag}: refundRef only allowed on ARBITRATE_REFUND and PARTIAL_REFUND entries`,
         );
       }
       if (
@@ -2068,9 +2080,9 @@ function parseEscrowSnapshot(
       entry.note = raw.note;
     }
     if (raw.amount !== undefined) {
-      if (event !== "FUND" && event !== "PARTIAL_RELEASE") {
+      if (event !== "FUND" && event !== "PARTIAL_RELEASE" && event !== "PARTIAL_REFUND") {
         throw new Error(
-          `${tag}: amount only allowed on FUND and PARTIAL_RELEASE entries`
+          `${tag}: amount only allowed on FUND, PARTIAL_RELEASE and PARTIAL_REFUND entries`
         );
       }
       if (
@@ -2125,9 +2137,9 @@ function parseEscrowSnapshot(
       entry.settlementRef = raw.settlementRef;
     }
     if (raw.refundRef !== undefined) {
-      if (event !== "ARBITRATE_REFUND") {
+      if (event !== "ARBITRATE_REFUND" && event !== "PARTIAL_REFUND") {
         throw new Error(
-          `${tag}: refundRef only allowed on ARBITRATE_REFUND entries`
+          `${tag}: refundRef only allowed on ARBITRATE_REFUND and PARTIAL_REFUND entries`
         );
       }
       if (
@@ -2735,6 +2747,28 @@ function totalReleasedAmount(
   let total = 0;
   for (const entry of history) {
     if (entry.event === "PARTIAL_RELEASE" && typeof entry.amount === "number") {
+      total += entry.amount;
+    }
+  }
+  return total;
+}
+
+/**
+ * Sum of all PARTIAL_REFUND amounts in the audit history (backlog
+ * #1944). Mirrors `totalReleasedAmount` (and the exported
+ * `refundedAmountFromHistory` in settlementReport.ts, which applies
+ * the strict reading — a PARTIAL_REFUND entry without an amount
+ * throws there). Kept local here for the same circular-import reason
+ * as `totalFundedAmount`. The dispatch path always records an amount
+ * on PARTIAL_REFUND, so this sum is exact for live escrows; the
+ * locked balance is funded minus released minus refunded.
+ */
+function totalRefundedAmount(
+  history: readonly EscrowHistoryEntry[]
+): number {
+  let total = 0;
+  for (const entry of history) {
+    if (entry.event === "PARTIAL_REFUND" && typeof entry.amount === "number") {
       total += entry.amount;
     }
   }
@@ -4552,9 +4586,13 @@ export class Escrow {
     // recorded verbatim on the audit entry; the library does not
     // verify the referenced refund (see DispatchOptions).
     const refundRef = opts?.refundRef;
-    if (event !== "ARBITRATE_REFUND" && refundRef !== undefined) {
+    if (
+      event !== "ARBITRATE_REFUND" &&
+      event !== "PARTIAL_REFUND" &&
+      refundRef !== undefined
+    ) {
       throw new Error(
-        `refundRef is only accepted on ARBITRATE_REFUND, not on ${event}`
+        `refundRef is only accepted on ARBITRATE_REFUND and PARTIAL_REFUND, not on ${event}`
       );
     }
     if (refundRef !== undefined) {
@@ -4595,9 +4633,14 @@ export class Escrow {
     if (split !== undefined) {
       splitCents = assertSplitCents(split, "invalid dispatch options");
     }
-    if (amount !== undefined && event !== "FUND" && event !== "PARTIAL_RELEASE") {
+    if (
+      amount !== undefined &&
+      event !== "FUND" &&
+      event !== "PARTIAL_RELEASE" &&
+      event !== "PARTIAL_REFUND"
+    ) {
       throw new Error(
-        `amount is only accepted on FUND and PARTIAL_RELEASE, not on ${event}`
+        `amount is only accepted on FUND, PARTIAL_RELEASE and PARTIAL_REFUND, not on ${event}`
       );
     }
     const from = this._state;
@@ -4664,11 +4707,47 @@ export class Escrow {
         );
       }
       const locked = round2(
-        totalFundedAmount(this._history) - totalReleasedAmount(this._history)
+        totalFundedAmount(this._history) -
+          totalReleasedAmount(this._history) -
+          totalRefundedAmount(this._history)
       );
       if (amount > locked) {
         throw new Error(
           `partial release exceeds locked balance: release ${amount} exceeds locked ${locked}`
+        );
+      }
+    }
+    // Partial refund (backlog #1944): the refund-side mirror of the
+    // partial release above — amount mandatory and greater than zero
+    // (sub-cent rounds to 0.00 and is rejected), never larger than
+    // the still-locked balance (FUND total minus released total minus
+    // refunded total, at cent precision), checked after the transition
+    // and RBAC checks and before anything is appended, so a rejected
+    // refund leaves no history residue and consumes no idempotency
+    // key. Refunding exactly the remaining balance is legal and stays
+    // PARTIAL_REFUND in FUNDED; only arbitration / expiry settles the
+    // escrow terminally.
+    if (event === "PARTIAL_REFUND") {
+      if (amount === undefined) {
+        throw new Error(
+          "amount is required on PARTIAL_REFUND: the refund amount is the event"
+        );
+      }
+      assertNonNegativeMoney("amount", amount);
+      amount = round2(amount);
+      if (amount <= 0) {
+        throw new Error(
+          `invalid dispatch: PARTIAL_REFUND amount must be greater than 0, got ${amount}`
+        );
+      }
+      const locked = round2(
+        totalFundedAmount(this._history) -
+          totalReleasedAmount(this._history) -
+          totalRefundedAmount(this._history)
+      );
+      if (amount > locked) {
+        throw new Error(
+          `partial refund exceeds locked balance: refund ${amount} exceeds locked ${locked}`
         );
       }
     }
@@ -4692,7 +4771,9 @@ export class Escrow {
         );
       }
       const locked = round2(
-        totalFundedAmount(this._history) - totalReleasedAmount(this._history)
+        totalFundedAmount(this._history) -
+          totalReleasedAmount(this._history) -
+          totalRefundedAmount(this._history)
       );
       const lockedCents = Math.round(locked * 100);
       const splitTotal =
@@ -4718,7 +4799,9 @@ export class Escrow {
       amount !== undefined
     ) {
       const locked = round2(
-        totalFundedAmount(this._history) - totalReleasedAmount(this._history)
+        totalFundedAmount(this._history) -
+          totalReleasedAmount(this._history) -
+          totalRefundedAmount(this._history)
       );
       // Cent-precision comparison, not raw floats: this library's money
       // model is "all amounts are rounded to cents", and raw float addition
@@ -4813,11 +4896,11 @@ export class Escrow {
     // only guarantees the audit trail says which transfer it was.
     if (
       this._requireRefundRef &&
-      event === "ARBITRATE_REFUND" &&
+      (event === "ARBITRATE_REFUND" || event === "PARTIAL_REFUND") &&
       refundRef === undefined
     ) {
       throw new Error(
-        "refund reference required: ARBITRATE_REFUND must carry a non-empty refundRef when requireRefundRef is enabled"
+        `refund reference required: ${event} must carry a non-empty refundRef when requireRefundRef is enabled`
       );
     }
     this._state = to;
@@ -4845,7 +4928,9 @@ export class Escrow {
       // presence is not part of the hash input (see
       // `canonicalHistoryEntry`), so omitting it changes no hash.
       ...(note !== undefined ? { note } : {}),
-      ...((event === "FUND" || event === "PARTIAL_RELEASE") &&
+      ...((event === "FUND" ||
+        event === "PARTIAL_RELEASE" ||
+        event === "PARTIAL_REFUND") &&
       amount !== undefined
         ? { amount }
         : {}),
@@ -4858,7 +4943,8 @@ export class Escrow {
       ...(event === "ARBITRATE_SPLIT" && settlementRef !== undefined
         ? { settlementRef }
         : {}),
-      ...(event === "ARBITRATE_REFUND" && refundRef !== undefined
+      ...((event === "ARBITRATE_REFUND" || event === "PARTIAL_REFUND") &&
+      refundRef !== undefined
         ? { refundRef }
         : {}),
       ...(event === "ARBITRATE_SPLIT" && splitCents !== undefined

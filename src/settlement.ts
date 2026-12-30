@@ -78,6 +78,18 @@ const PARTIAL_RELEASES_CENTS_FIELDS = new Set([
   "referralCreditsCents",
 ]);
 const REFUND_FIELDS = new Set(["deposit"]);
+const PARTIAL_REFUND_FIELDS = new Set([
+  "gross",
+  "refunded",
+  "proFeeBps",
+  "feePolicy",
+]);
+const PARTIAL_REFUND_CENTS_FIELDS = new Set([
+  "grossCents",
+  "refundedCents",
+  "proFeeBps",
+  "feePolicy",
+]);
 const REFUND_CENTS_FIELDS = new Set(["depositCents"]);
 const ARBITRATION_SPLIT_SETTLEMENT_CENTS_FIELDS = new Set([
   "grossCents",
@@ -343,6 +355,96 @@ export function settleRefund(inputs: RefundSettlementInputs): RefundSettlement {
     referrer,
     totalOutflow,
     balanced: totalOutflow === deposit,
+  };
+}
+
+/**
+ * How the platform fee slice of a partial-refund tranche is treated
+ * (backlog #1944):
+ *
+ * - `"refund-fee"` (default): the fee slice is waived back to the
+ *   sponsor — the sponsor receives the whole refunded tranche and
+ *   the platform retains nothing on it. This matches the full-refund
+ *   path (`settleRefund` charges no fee).
+ * - `"retain-fee"`: the platform keeps its pro-fee slice of the
+ *   tranche (`refunded * proFeeBps / 10000`, cent-rounded) and the
+ *   sponsor receives the remainder, for products whose terms make
+ *   the fee non-refundable once funds were locked.
+ */
+export type PartialRefundFeePolicy = "refund-fee" | "retain-fee";
+
+export interface PartialRefundSettlementInputs {
+  /** Still-locked gross the tranche is refunded from, in float dollars. */
+  gross: number;
+  /** Amount refunded now; the rest stays locked (remaining = gross - refunded). */
+  refunded: number;
+  /** Platform fee in basis points, e.g. 500 = 5%; the fee slice of the tranche. */
+  proFeeBps: number;
+  /** Fee treatment for this tranche; defaults to "refund-fee". */
+  feePolicy?: PartialRefundFeePolicy | undefined;
+}
+
+export interface PartialRefundSettlement {
+  refunded: number;
+  /** Fee slice of the tranche at `proFeeBps`, cent-rounded. */
+  feeSlice: number;
+  /** What the platform actually keeps: `feeSlice` under retain-fee, else 0. */
+  feeRetained: number;
+  /** What the sponsor receives: `refunded - feeRetained`. */
+  sponsorNet: number;
+  feePolicy: PartialRefundFeePolicy;
+  remaining: number;
+}
+
+/**
+ * Partial-refund settlement (backlog #1944): split one refund
+ * tranche out of a larger locked gross without touching escrow
+ * state — the refund-side mirror of {@link settlePartialRelease}.
+ * The tranche reconciles exactly: `sponsorNet + feeRetained ===
+ * refunded` under either fee policy, and `remaining` is what stays
+ * locked for later tranches. State advancement still goes through
+ * `dispatch` (`PARTIAL_REFUND`); this is pure arithmetic only, and
+ * it moves no money.
+ */
+export function settlePartialRefund(
+  inputs: PartialRefundSettlementInputs,
+): PartialRefundSettlement {
+  assertSettlementInputs("settlePartialRefund", inputs);
+  assertKnownSettlementFields(
+    "settlePartialRefund",
+    inputs,
+    PARTIAL_REFUND_FIELDS,
+  );
+  const { gross, refunded, proFeeBps, feePolicy = "refund-fee" } = inputs;
+  if (!Number.isFinite(gross) || gross < 0)
+    throw new Error("gross must be a finite non-negative number");
+  if (!Number.isFinite(refunded) || refunded < 0)
+    throw new Error("refunded must be a finite non-negative number");
+  if (refunded > gross)
+    throw new Error("refunded must not exceed gross");
+  if (!Number.isInteger(proFeeBps) || proFeeBps < 0 || proFeeBps > 10000)
+    throw new Error("proFeeBps must be an integer in [0, 10000]");
+  if (feePolicy !== "refund-fee" && feePolicy !== "retain-fee")
+    throw new Error(
+      `feePolicy must be "refund-fee" or "retain-fee", got ${JSON.stringify(feePolicy)}`,
+    );
+  const feeSlice = round2((refunded * proFeeBps) / 10000);
+  const feeRetained = feePolicy === "retain-fee" ? feeSlice : 0;
+  const sponsorNet = round2(refunded - feeRetained);
+  const remaining = round2(gross - refunded);
+  if (
+    !Number.isFinite(feeSlice) ||
+    !Number.isFinite(sponsorNet) ||
+    !Number.isFinite(remaining)
+  )
+    throw new Error("settlement computation overflowed: inputs too large");
+  return {
+    refunded,
+    feeSlice,
+    feeRetained,
+    sponsorNet,
+    feePolicy,
+    remaining,
   };
 }
 
@@ -849,5 +951,70 @@ export function settleRefundCents(
     referrerCents,
     totalOutflowCents,
     balanced: totalOutflowCents === depositCents,
+  };
+}
+
+export interface PartialRefundSettlementInputsCents {
+  /** Still-locked gross the tranche is refunded from, in integer cents. */
+  grossCents: number;
+  /** Amount refunded now, in integer cents; the rest stays locked. */
+  refundedCents: number;
+  /** Platform fee in basis points, e.g. 500 = 5%; the fee slice of the tranche. */
+  proFeeBps: number;
+  /** Fee treatment for this tranche; defaults to "refund-fee". */
+  feePolicy?: PartialRefundFeePolicy | undefined;
+}
+
+export interface PartialRefundSettlementCents {
+  refundedCents: number;
+  /** Fee slice of the tranche at `proFeeBps`, half-up exact cents. */
+  feeSliceCents: number;
+  /** What the platform actually keeps: `feeSliceCents` under retain-fee, else 0. */
+  feeRetainedCents: number;
+  /** What the sponsor receives: `refundedCents - feeRetainedCents`. */
+  sponsorNetCents: number;
+  feePolicy: PartialRefundFeePolicy;
+  remainingCents: number;
+}
+
+/**
+ * Integer-cents version of {@link settlePartialRefund}: the same
+ * tranche split with exact half-up fee arithmetic (no float dust),
+ * so `sponsorNetCents + feeRetainedCents === refundedCents` holds
+ * to the cent under either fee policy. Pure arithmetic only.
+ */
+export function settlePartialRefundCents(
+  inputs: PartialRefundSettlementInputsCents,
+): PartialRefundSettlementCents {
+  assertSettlementInputs("settlePartialRefundCents", inputs);
+  assertKnownSettlementFields(
+    "settlePartialRefundCents",
+    inputs,
+    PARTIAL_REFUND_CENTS_FIELDS,
+  );
+  const {
+    grossCents,
+    refundedCents,
+    proFeeBps,
+    feePolicy = "refund-fee",
+  } = inputs;
+  assertMoneyCents("grossCents", grossCents);
+  assertMoneyCents("refundedCents", refundedCents);
+  if (refundedCents > grossCents)
+    throw new Error("refundedCents must not exceed grossCents");
+  assertProFeeBps(proFeeBps);
+  if (feePolicy !== "refund-fee" && feePolicy !== "retain-fee")
+    throw new Error(
+      `feePolicy must be "refund-fee" or "retain-fee", got ${JSON.stringify(feePolicy)}`,
+    );
+  const feeSliceCents = feeCents(refundedCents, proFeeBps);
+  const feeRetainedCents = feePolicy === "retain-fee" ? feeSliceCents : 0;
+  return {
+    refundedCents,
+    feeSliceCents,
+    feeRetainedCents,
+    sponsorNetCents: refundedCents - feeRetainedCents,
+    feePolicy,
+    remainingCents: grossCents - refundedCents,
   };
 }
