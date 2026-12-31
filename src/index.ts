@@ -284,3 +284,21 @@ export type {
   RenderedBatchFile,
   VerifiedBatchFile,
 } from "./payoutBatch.js";
+export {
+  FundingCampaign,
+  createFundingCampaign,
+  FundingContributionConflictError,
+  MAX_FUNDING_ID_LENGTH,
+  MAX_FUNDER_REF_LENGTH,
+} from "./fundingDeadline.js";
+export type {
+  FundingCampaignConfig,
+  FundingCampaignStatus,
+  FundingCampaignSummary,
+  FundingContributionInput,
+  FundingContributionReceipt,
+  FundingHistoryEntry,
+  FundingRefundInstruction,
+  FundingRefundReason,
+  FundingSweepResult,
+} from "./fundingDeadline.js";

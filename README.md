@@ -6059,10 +6059,56 @@ format and codes with their bank. The ledger is in-memory:
 persist batch and payout history across restarts, or a
 restart forgets what was already batched.
 
+## Funding deadline + auto-refund
+
+All-or-nothing funding (backlog #1954): a campaign must reach
+its target by a deadline or every contributor is refunded.
+`createFundingCampaign` takes a target in minor units, a
+deadline, and an optional grace window for late settlements
+already in flight. `recordContribution` is idempotent by
+contribution id (a replay returns the original receipt; reuse
+with different facts throws `FundingContributionConflictError`),
+and the contribution that crosses the target funds the
+campaign and immediately yields an excess-refund instruction
+for the overshoot, so locked funds equal the target exactly.
+`sweepAutoRefunds(nowMs)` after deadline plus grace aggregates
+each funder's contributions into one deterministic refund
+instruction; the sweep is idempotent and never mints a second
+refund for the same money. Cancelling before funding makes
+refunds due immediately; a funded campaign cannot be
+cancelled. Time is always caller-supplied, and every change
+lands in a frozen audit history.
+
+```ts
+const campaign = createFundingCampaign({
+  campaignId: "camp-1",
+  targetMinorUnits: 100_000,
+  currency: "USD",
+  opensAtMs: t0,
+  deadlineMs: t0 + 24 * 3_600_000,
+  graceMs: 2 * 3_600_000,
+});
+campaign.recordContribution({
+  contributionId: "c1",
+  funderRef: "alice",
+  amountMinorUnits: 40_000,
+  atMs: t0 + 3_600_000,
+});
+campaign.sweepAutoRefunds(t0 + 27 * 3_600_000).instructions;
+// [{ refundId: "refund:camp-1:alice", funderRef: "alice",
+//    amountMinorUnits: 40000, reason: "deadline_missed", ... }]
+```
+
+Honest limits: this computes refund instructions, it does not
+move money or talk to a payment provider; the caller executes
+them and confirms settlement. State is in-memory: persist the
+campaign across restarts, or a restart forgets which refunds
+were already issued.
+
 ## Reproducibility
 
 
-`npm test` runs 3851 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3873 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
