@@ -6164,10 +6164,65 @@ a small built-in English list, and transliteration across
 scripts is out of scope. Ledger state is in-memory: persist
 the entries across restarts.
 
+## Reserve fund + shortfall coverage
+
+Chargeback reversal assumes the seller's balance can cover it
+(backlog #1974). When it cannot, a governed reserve fund owes
+the difference: `openReserveFund` withholds a policy share of
+every release (`accrueRelease`, default 2%, floored to whole
+minor units and clamped at an optional cap), and
+`coverShortfall` draws the reserve down for the part of a
+chargeback the seller cannot repay. If the reserve cannot cover
+it all, the receipt is named `RESERVE_SHORTFALL` with the exact
+uncovered amount recorded in the settlement report — the gap is
+reported, never silently absorbed. A reserve exactly equal to
+the shortfall covers it in full.
+
+Replenishment is a state machine on the reserve ratio
+(balance / cumulative released): at or above the floor
+(default 1%, exact equality is healthy) the fund accrues at the
+base rate; below the floor it accrues at the replenishment
+rate (default 5%); below the critical line (default 0.5%) new
+releases pause — `accrueRelease` fails closed and
+`releaseGate()` says why — until a platform `topUp` lifts the
+ratio back. Every movement is idempotent by `eventId`, appended
+to a SHA-256 hash-chained audit log (`verifyReserveAuditLog`),
+and renderable as a webhook payload
+(`buildReserveWebhookEvent`).
+
+```ts
+import { openReserveFund } from "./dist/src/index.js";
+
+const fund = openReserveFund();
+fund.accrueRelease({
+  eventId: "acc-1",
+  escrowId: "esc-1",
+  releaseMinor: 100_000,
+  atMs: Date.now(),
+}).accruedMinor; // 2_000 withheld, 98_000 net to the seller
+
+const coverage = fund.coverShortfall({
+  eventId: "cb-1",
+  escrowId: "esc-1",
+  chargebackMinor: 10_000,
+  sellerRecoverableMinor: 1_000,
+  atMs: Date.now(),
+});
+coverage.coverage; // "partially_covered"
+coverage.uncoveredMinor; // 7_000, named RESERVE_SHORTFALL
+```
+
+Honest limits: the default rates are sample policy, not any
+platform's real guarantee terms, and this moves no money — it
+decides and records amounts the caller settles. The exposure
+denominator is cumulative released volume, a simple proxy that
+ignores open dispute windows and seller concentration. State
+is in-memory: persist the audit entries across restarts.
+
 ## Reproducibility
 
 
-`npm test` runs 3887 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3904 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.

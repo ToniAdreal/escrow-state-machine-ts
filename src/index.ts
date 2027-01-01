@@ -333,3 +333,33 @@ export type {
   PayeePayoutDecisionOptions,
   PayeeRecommendedAction,
 } from "./confirmationOfPayee.js";
+export {
+  ReserveFund,
+  openReserveFund,
+  computeReserveAccrual,
+  verifyReserveAuditLog,
+  buildReserveWebhookEvent,
+  ReserveEventConflictError,
+  ReserveReleasesPausedError,
+  MAX_RESERVE_ID_LENGTH,
+  DEFAULT_RESERVE_ACCRUAL_BPS,
+  DEFAULT_RESERVE_REPLENISHMENT_BPS,
+  DEFAULT_RESERVE_FLOOR_RATIO_BPS,
+  DEFAULT_RESERVE_CRITICAL_RATIO_BPS,
+} from "./reserveFund.js";
+export type {
+  ReserveAccrualInput,
+  ReserveAccrualReceipt,
+  ReserveAuditEntry,
+  ReserveCoverage,
+  ReserveCoverageReceipt,
+  ReserveEntryKind,
+  ReserveFundPolicy,
+  ReserveReleaseGate,
+  ReserveSettlementReport,
+  ReserveShortfallInput,
+  ReserveState,
+  ReserveTopUpInput,
+  ReserveTopUpReceipt,
+  ReserveWebhookEvent,
+} from "./reserveFund.js";
