@@ -6105,10 +6105,69 @@ them and confirms settlement. State is in-memory: persist the
 campaign across restarts, or a restart forgets which refunds
 were already issued.
 
+## Confirmation of Payee beneficiary check
+
+Before a payout is released to a bank account, the name the
+payer typed should be checked against the name on the account
+(backlog #1964) — the Confirmation of Payee control the UK
+runs on Faster Payments and the EU mandates as Verification of
+Payee for instant credit transfers, and the main defence
+against authorised-push-payment fraud and mistyped details.
+`checkConfirmationOfPayee` normalizes both names (diacritics
+folded, punctuation dropped, legal-form suffixes like
+Ltd/Inc/GmbH stripped, middle initials ignored), then scores
+them token by token: exact tokens, initials, common
+diminutives (Bob for Robert), prefixes, and
+Damerau-Levenshtein typo tolerance. Outcomes use the CoP
+vocabulary — `match`, `close_match`, `no_match`,
+`account_not_found`, `account_closed`, `account_switched` —
+and a personal/business account-type mismatch answers
+`no_match` without scoring. The name on file is revealed for
+display only on `close_match`; on `no_match` revealing it
+would hand a fraudster the correct name to retry with.
+
+`decidePayeePayout` turns a check into an amount-tiered
+release decision: a match proceeds, a close match proceeds
+with a warning below the high-value threshold (default
+100,000 minor units) and needs a recorded override at or
+above it, a no-match is blocked unless two different people
+override it under the override cap (default 1,000,000 minor
+units), and account-state outcomes block unconditionally.
+`openPayeeCheckLedger` records checks idempotently by
+`checkId` in a SHA-256 hash-chained audit log
+(`verifyPayeeCheckAuditLog`), so the name check that justified
+a release is tamper-evident evidence, and `checkPayeeBatch`
+screens a whole payout batch up front with per-outcome
+counts.
+
+```ts
+import {
+  checkConfirmationOfPayee,
+  decidePayeePayout,
+} from "./dist/src/index.js";
+
+const check = checkConfirmationOfPayee({
+  providedName: "J Smith",
+  accountName: "John Smith", // from the caller's bank lookup
+});
+check.outcome; // "close_match"
+check.displayAccountName; // "John Smith"
+decidePayeePayout(check, { amountMinor: 250_000 }).decision;
+// "require_override" (at/above the high-value threshold)
+```
+
+Honest limits: this scores names the caller already obtained;
+it does not query a bank or a CoP directory, and a `match`
+means the two name strings agree, not that the account
+belongs to the intended beneficiary. The diminutive table is
+a small built-in English list, and transliteration across
+scripts is out of scope. Ledger state is in-memory: persist
+the entries across restarts.
+
 ## Reproducibility
 
 
-`npm test` runs 3873 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3887 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
