@@ -6219,10 +6219,59 @@ denominator is cumulative released volume, a simple proxy that
 ignores open dispute windows and seller concentration. State
 is in-memory: persist the audit entries across restarts.
 
+## Payout cut-off + business-day value dating
+
+A release event is not money in the seller's account (backlog
+#1984). `computePayoutValueDate` states when it lands: under a
+caller-supplied calendar (fixed UTC offset, local cut-off
+default 16:00, weekend days, holiday list, optional T+n
+settlement lag), a release at or before the cut-off on a
+business day values that day — exact equality makes the cut —
+and one millisecond after rolls to the next business day over
+weekends, holiday stretches, and year ends, with the roll
+reasons named (`AFTER_CUT_OFF`, `WEEKEND`, `HOLIDAY`).
+Malformed or impossible calendars fail closed.
+
+`openPayoutValueDateLedger` records the promised value date at
+release time, idempotently by `eventId`, in a hash-chained
+audit log. A release after its funding deadline promises
+nothing: auto-refund precedes payout, named
+`FUNDING_DEADLINE_PASSED_AUTO_REFUND`. `settlementReport`
+lists every payout with its value-date column and totals by
+value date, and names promises past their value date with no
+`confirmArrival` as `VALUE_DATE_OVERDUE`.
+`buildPayoutValueDateWebhookEvent` renders the promise (roll
+reasons included) for the seller notification.
+
+```ts
+import { openPayoutValueDateLedger } from "./dist/src/index.js";
+
+const ledger = openPayoutValueDateLedger({
+  utcOffsetMinutes: 480, // UTC+08:00 clearing zone
+  holidays: ["2027-01-01"],
+});
+const receipt = ledger.schedulePayout({
+  eventId: "pay-1",
+  escrowId: "esc-1",
+  amountMinor: 50_000,
+  releasedAtMs: Date.parse("2026-12-31T09:30:00.000Z"), // 17:30 local
+});
+receipt.valueDate; // "2027-01-04" (after cut-off, holiday, weekend)
+receipt.reasons; // ["AFTER_CUT_OFF"]
+```
+
+Honest limits: the calendar and cut-off are sample
+caller-supplied policy, not any bank's real clearing calendar;
+the fixed UTC offset does not model daylight-saving changes.
+This moves no money and guarantees no arrival — it computes
+and records the promised value date and flags overdue
+promises. State is in-memory: persist the audit entries across
+restarts.
+
 ## Reproducibility
 
 
-`npm test` runs 3904 tests, including the portfolio's exact fee numbers as a
+`npm test` runs 3919 tests, including the portfolio's exact fee numbers as a
 golden vector (10,000 / 600 / 1.0x / −30 / +60 → 10,630). No network; the
 only randomness asserted is that two generated `eventId`s differ (UUID v4),
 everything else is deterministic.
